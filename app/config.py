@@ -3,8 +3,15 @@
 from __future__ import annotations
 
 import os
+import secrets
 from dataclasses import dataclass
 from typing import Optional
+
+_LOCAL_SESSION_SECRET = secrets.token_urlsafe(48)
+
+
+def require_login() -> bool:
+    return _truthy("LIFE_INBOX_REQUIRE_LOGIN") or os.getenv("LIFE_INBOX_ENV", "local") != "local"
 
 
 class ConfigError(RuntimeError):
@@ -81,7 +88,7 @@ def load_config(*, strict: Optional[bool] = None) -> AppConfig:
 
     if not session_secret:
         # Local/dev only fallback — never for strict environments.
-        session_secret = "local-dev-only-session-secret-change-me"
+        session_secret = _LOCAL_SESSION_SECRET
 
     return AppConfig(
         database_url=database_url,
@@ -97,8 +104,8 @@ def load_config(*, strict: Optional[bool] = None) -> AppConfig:
 
 def config_warnings(config: AppConfig) -> list[str]:
     warnings: list[str] = []
-    if config.session_secret.startswith("local-dev-only"):
-        warnings.append("Using default local session secret.")
+    if not os.getenv("LIFE_INBOX_SESSION_SECRET"):
+        warnings.append("Using a temporary local session secret; sessions expire on server restart.")
     if config.allow_dev_login:
         warnings.append("Dev login is enabled.")
     if config.is_sqlite and config.environment != "local":

@@ -82,6 +82,122 @@ TASK_STATUSES = {TASK_OPEN, TASK_COMPLETED, TASK_DISMISSED}
 DEFAULT_OWNER_EMAIL = "local@life-inbox.local"
 
 
+class AssistantExchangeRecord(Base):
+    __tablename__ = "assistant_exchanges"
+    __table_args__ = (UniqueConstraint("owner_user_id", "request_key", name="uq_assistant_request"),)
+
+    id = Column(Integer, primary_key=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    request_key = Column(Text, nullable=False)
+    user_text = Column(Text, nullable=False)
+    reply_text = Column(Text, nullable=False)
+    mode = Column(Text, nullable=False)
+    source_item_id = Column(Integer, ForeignKey("inbox_items.id", ondelete="SET NULL"))
+    citations_json = Column(Text, nullable=False, default="[]")
+    meta_json = Column(Text, nullable=False, default="{}")
+    created_at = Column(Text, nullable=False)
+
+
+class CommitmentRecord(Base):
+    __tablename__ = "assistant_commitments"
+    __table_args__ = (
+        CheckConstraint("status IN ('proposed','open','completed','cancelled')", name="ck_commitment_status"),
+        CheckConstraint("kind IN ('commitment','waiting','follow_up')", name="ck_commitment_kind"),
+    )
+
+    id = Column(Integer, primary_key=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    exchange_id = Column(Integer, ForeignKey("assistant_exchanges.id", ondelete="CASCADE"), nullable=False)
+    source_item_id = Column(Integer, ForeignKey("inbox_items.id", ondelete="SET NULL"))
+    title = Column(Text, nullable=False)
+    context = Column(Text, nullable=False, default="")
+    kind = Column(Text, nullable=False)
+    status = Column(Text, nullable=False, default="proposed")
+    timing_text = Column(Text)
+    due_on = Column(Text)
+    details_json = Column(Text, nullable=False, default="{}")
+    target_commitment_id = Column(Integer, ForeignKey("assistant_commitments.id", ondelete="SET NULL"))
+    created_at = Column(Text, nullable=False)
+    updated_at = Column(Text, nullable=False)
+
+
+class PersonalPreferenceRecord(Base):
+    __tablename__ = "personal_preferences"
+    owner_user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    preferences_json = Column(Text, nullable=False, default="{}")
+
+
+class NoteCategoryRecord(Base):
+    __tablename__ = "note_categories"
+    item_id = Column(Integer, ForeignKey("inbox_items.id", ondelete="CASCADE"), primary_key=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    category = Column(Text, nullable=False)
+    updated_at = Column(Text, nullable=False)
+
+
+class WorkSessionRecord(Base):
+    __tablename__ = "work_sessions"
+    id = Column(Integer, primary_key=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    commitment_id = Column(Integer, ForeignKey("assistant_commitments.id", ondelete="CASCADE"), nullable=False)
+    starts_at = Column(Text, nullable=False)
+    timezone_name = Column(Text, nullable=False)
+    minutes = Column(Integer, nullable=False)
+    first_step = Column(Text, nullable=False)
+    email_reminder = Column(Integer, nullable=False, default=0)
+    state = Column(Text, nullable=False, default="planned")
+    updated_at = Column(Text, nullable=False)
+
+
+class WorkProgressRecord(Base):
+    __tablename__ = "work_progress"
+    commitment_id = Column(Integer, ForeignKey("assistant_commitments.id", ondelete="CASCADE"), primary_key=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    stopped_after = Column(Text, nullable=False, default="")
+    next_step = Column(Text, nullable=False, default="")
+    resource_url = Column(Text, nullable=False, default="")
+    updated_at = Column(Text, nullable=False)
+
+
+class AssistantEmbeddingRecord(Base):
+    __tablename__ = "assistant_embeddings"
+    __table_args__ = (UniqueConstraint("owner_user_id", "fingerprint", "model", name="uq_assistant_embedding"),)
+    id = Column(Integer, primary_key=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    fingerprint = Column(Text, nullable=False)
+    model = Column(Text, nullable=False)
+    vector_json = Column(Text, nullable=False)
+
+
+class EmailAlertPreferenceRecord(Base):
+    __tablename__ = "email_alert_preferences"
+    owner_user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    address = Column(Text, nullable=False)
+    timezone_name = Column(Text, nullable=False)
+    daily_hour = Column(Integer, nullable=False)
+    enabled = Column(Integer, nullable=False, default=0)
+    include_titles = Column(Integer, nullable=False, default=0)
+
+
+class EmailAlertDeliveryRecord(Base):
+    __tablename__ = "email_alert_deliveries"
+    __table_args__ = (UniqueConstraint("owner_user_id", "dedupe_key", name="uq_email_alert_delivery"),)
+    id = Column(Integer, primary_key=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    dedupe_key = Column(Text, nullable=False)
+    local_day = Column(Text, nullable=False)
+    kind = Column(Text, nullable=False)
+    state = Column(Text, nullable=False)
+    created_at = Column(Text, nullable=False)
+
+
+class PasswordCredentialRecord(Base):
+    __tablename__ = "password_credentials"
+    user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    password_hash = Column(Text, nullable=False)
+    session_version = Column(Integer, nullable=False, default=0)
+
+
 class UserRecord(Base):
     __tablename__ = "users"
     __table_args__ = (
@@ -1858,3 +1974,484 @@ def get_organization_dashboard() -> dict:
             "related_items": relations[:20],
             "analysis": latest,
         }
+
+
+def _commitment_to_dict(row):
+    return {**{key: getattr(row, key) for key in (
+        "id", "exchange_id", "source_item_id", "title", "context", "kind",
+        "status", "timing_text", "due_on", "created_at", "updated_at", "target_commitment_id",
+    )}, "details": json.loads(row.details_json)}
+
+
+def _valid_assistant_citation(session, citation, owner):
+    if citation.get("commitment_id"):
+        item = session.get(CommitmentRecord, citation["commitment_id"])
+        if item is None or item.owner_user_id != owner:
+            return False
+    source_id = citation.get("item_id")
+    return (_owned_item(session, source_id, owner) is not None if source_id else
+            bool(citation.get("commitment_id")))
+
+
+def _exchange_to_dict(session, row, owner):
+    # Recheck citation ownership/existence when reading persisted model evidence.
+    citations = [c for c in json.loads(row.citations_json)
+                 if _valid_assistant_citation(session, c, owner)]
+    category = session.scalar(select(NoteCategoryRecord).where(NoteCategoryRecord.owner_user_id == owner,
+        NoteCategoryRecord.item_id == row.source_item_id)) if row.source_item_id else None
+    return {
+        "id": row.id, "text": row.user_text, "reply": row.reply_text,
+        "mode": row.mode, "source_item_id": row.source_item_id,
+        "created_at": row.created_at, "citations": citations,
+        "meta": json.loads(row.meta_json),
+        "note_category": category.category if category else None,
+    }
+
+
+def begin_assistant_exchange(text: str, intent: str, request_key: str):
+    """Save the original before interpretation; deduplicate retried submissions."""
+    from sqlalchemy.exc import IntegrityError
+
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        query = select(AssistantExchangeRecord).where(
+            AssistantExchangeRecord.owner_user_id == owner,
+            AssistantExchangeRecord.request_key == request_key,
+        )
+        existing = session.scalars(query).first()
+        if existing:
+            if existing.user_text != text or not existing.mode.startswith(intent):
+                raise ValueError("This request key already belongs to a different message.")
+            return _exchange_to_dict(session, existing, owner), False
+        now = datetime.now(timezone.utc).isoformat()
+        source_id = None
+        if intent == "capture":
+            item = InboxItemRecord(item_type="text", raw_text=text, processing_status="ready",
+                                   owner_user_id=owner, created_at=now)
+            session.add(item)
+            session.flush()
+            source_id = item.id
+        row = AssistantExchangeRecord(
+            owner_user_id=owner, request_key=request_key, user_text=text,
+            reply_text="Saved. Processing was interrupted; your original is safe." if source_id else
+                       "This question has not finished. Please ask again.",
+            mode=intent + "_pending", source_item_id=source_id, citations_json="[]", created_at=now,
+        )
+        session.add(row)
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            existing = session.scalars(query).first()
+            if existing is None:
+                raise
+            if existing.user_text != text or not existing.mode.startswith(intent):
+                raise ValueError("This request key already belongs to a different message.")
+            return _exchange_to_dict(session, existing, owner), False
+        return _exchange_to_dict(session, row, owner), True
+
+
+def finish_assistant_exchange(exchange_id, reply, mode, proposals=(), citations=(), meta=None):
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        row = session.scalars(select(AssistantExchangeRecord).where(
+            AssistantExchangeRecord.id == exchange_id,
+            AssistantExchangeRecord.owner_user_id == owner,
+        )).first()
+        if row is None:
+            return None
+        if not row.mode.endswith("_pending"):
+            return _exchange_to_dict(session, row, owner)
+        row.reply_text, row.mode = reply, mode
+        row.meta_json = json.dumps(meta or {})
+        row.citations_json = json.dumps([c for c in citations
+            if _valid_assistant_citation(session, c, owner)])
+        now = datetime.now(timezone.utc).isoformat()
+        for proposal in proposals:
+            proposal = dict(proposal)
+            target = proposal.get("target_commitment_id")
+            if target:
+                candidate = session.get(CommitmentRecord, target)
+                if candidate is None or candidate.owner_user_id != owner or candidate.status != "open":
+                    raise ValueError("Invalid commitment target")
+            proposal["details_json"] = json.dumps(proposal.pop("details", {}))
+            session.add(CommitmentRecord(
+                owner_user_id=owner, exchange_id=row.id, source_item_id=row.source_item_id,
+                status="proposed", created_at=now, updated_at=now, **proposal,
+            ))
+        session.commit()
+        return _exchange_to_dict(session, row, owner)
+
+
+def list_assistant_exchanges():
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        rows = session.scalars(select(AssistantExchangeRecord).where(
+            AssistantExchangeRecord.owner_user_id == owner,
+        ).order_by(AssistantExchangeRecord.id.desc()).limit(100)).all()
+        return [_exchange_to_dict(session, row, owner) for row in reversed(rows)]
+
+
+def list_commitments():
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        return [_commitment_to_dict(row) for row in session.scalars(
+            select(CommitmentRecord).where(CommitmentRecord.owner_user_id == owner)
+            .order_by(CommitmentRecord.id.desc())
+        )]
+
+
+def get_commitment(commitment_id):
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        row = session.scalars(select(CommitmentRecord).where(
+            CommitmentRecord.id == commitment_id, CommitmentRecord.owner_user_id == owner,
+        )).first()
+        return _commitment_to_dict(row) if row else None
+
+
+def update_commitment(commitment_id, changes):
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        row = session.scalars(select(CommitmentRecord).where(
+            CommitmentRecord.id == commitment_id, CommitmentRecord.owner_user_id == owner,
+        )).first()
+        if row is None:
+            return None
+        if row.target_commitment_id and row.status != "proposed":
+            raise ValueError("This change suggestion has already been reviewed. Edit the original plan instead.")
+        if row.status == "proposed" and changes["status"] == "open" and row.target_commitment_id:
+            target = session.get(CommitmentRecord, row.target_commitment_id)
+            if target is None or target.owner_user_id != owner or target.status != "open":
+                raise ValueError("The original commitment changed. Dismiss this suggestion and try again.")
+            # Compare against the reviewed version so another tab cannot silently overwrite it.
+            details = json.loads(row.details_json)
+            if details.get("target_updated_at") != target.updated_at:
+                raise ValueError("The original commitment changed. Dismiss this suggestion and try again.")
+            previous = _commitment_to_dict(target)
+            for key in ("title", "context", "kind", "due_on"):
+                setattr(target, key, changes[key])
+            merged = json.loads(target.details_json)
+            merged.update({k: details[k] for k in ("actor", "recipient", "dependency", "evidence", "clarification") if k in details})
+            if changes.get("dependency") is not None:
+                merged["dependency"] = changes["dependency"]
+            merged.update({"latest_update_source_id": row.source_item_id,
+                           "previous": {k: previous[k] for k in ("title", "context", "kind", "due_on")}})
+            target.details_json = json.dumps(merged)
+            target.updated_at = datetime.now(timezone.utc).isoformat()
+            row.status = "completed"
+            row.updated_at = target.updated_at
+            session.commit()
+            return _commitment_to_dict(target)
+        completed_now = row.status != "completed" and changes["status"] == "completed"
+        for key in ("title", "context", "kind", "status", "due_on"):
+            setattr(row, key, changes[key])
+        if changes.get("dependency") is not None or completed_now:
+            details = json.loads(row.details_json)
+            if changes.get("dependency") is not None:
+                details["dependency"] = changes["dependency"]
+            if completed_now:
+                details["completed_at"] = datetime.now(timezone.utc).isoformat()
+            row.details_json = json.dumps(details)
+        row.updated_at = datetime.now(timezone.utc).isoformat()
+        session.commit()
+        return _commitment_to_dict(row)
+
+
+def get_assistant_embeddings(model):
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        return {row.fingerprint: json.loads(row.vector_json) for row in session.scalars(
+            select(AssistantEmbeddingRecord).where(AssistantEmbeddingRecord.owner_user_id == owner,
+                                                   AssistantEmbeddingRecord.model == model))}
+
+
+def save_assistant_embeddings(model, entries, current_fingerprints):
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        rows = session.scalars(select(AssistantEmbeddingRecord).where(
+            AssistantEmbeddingRecord.owner_user_id == owner, AssistantEmbeddingRecord.model == model)).all()
+        by_key = {row.fingerprint: row for row in rows}
+        for row in rows:
+            if row.fingerprint not in current_fingerprints:
+                session.delete(row)
+        for fingerprint, vector in entries.items():
+            row = by_key.get(fingerprint)
+            if row is None:
+                session.add(AssistantEmbeddingRecord(owner_user_id=owner, fingerprint=fingerprint,
+                    model=model, vector_json=json.dumps(vector)))
+        session.commit()
+
+
+def get_email_alert_preferences():
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        row = session.get(EmailAlertPreferenceRecord, owner)
+        return {key: getattr(row, key) for key in (
+            "address", "timezone_name", "daily_hour", "enabled", "include_titles"
+        )} if row else None
+
+
+def save_email_alert_preferences(address, timezone_name, daily_hour, include_titles, enabled=True):
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        row = session.get(EmailAlertPreferenceRecord, owner)
+        if row is None:
+            row = EmailAlertPreferenceRecord(owner_user_id=owner)
+            session.add(row)
+        row.address, row.timezone_name, row.daily_hour = address, timezone_name, daily_hour
+        row.include_titles, row.enabled = int(include_titles), int(enabled)
+        session.commit()
+
+
+def list_email_alert_deliveries(local_day=None):
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        query = select(EmailAlertDeliveryRecord).where(EmailAlertDeliveryRecord.owner_user_id == owner)
+        if local_day:
+            query = query.where(EmailAlertDeliveryRecord.local_day == local_day)
+        return [{key: getattr(row, key) for key in ("id", "local_day", "kind", "state", "created_at")}
+                for row in session.scalars(query.order_by(EmailAlertDeliveryRecord.id.desc()).limit(20))]
+
+
+def reserve_email_alert(dedupe_key, local_day, kind):
+    """Durable attempt budget, including failed/uncertain attempts. Caller serializes sends."""
+    from sqlalchemy import func
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        existing = session.scalars(select(EmailAlertDeliveryRecord).where(
+            EmailAlertDeliveryRecord.owner_user_id == owner,
+            EmailAlertDeliveryRecord.dedupe_key == dedupe_key)).first()
+        if existing:
+            return None
+        used = session.scalar(select(func.count()).select_from(EmailAlertDeliveryRecord).where(
+            EmailAlertDeliveryRecord.owner_user_id == owner, EmailAlertDeliveryRecord.local_day == local_day))
+        if used >= 3:
+            return None
+        row = EmailAlertDeliveryRecord(owner_user_id=owner, dedupe_key=dedupe_key,
+            local_day=local_day, kind=kind, state="reserved", created_at=datetime.now(timezone.utc).isoformat())
+        session.add(row)
+        session.commit()
+        return row.id
+
+
+def finish_email_alert(delivery_id, state):
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        row = session.get(EmailAlertDeliveryRecord, delivery_id)
+        if row is None or row.owner_user_id != owner:
+            return False
+        row.state = state
+        session.commit()
+        return True
+
+
+def register_password_user(email, display_name, password_hash):
+    """Authentication-only creation. Never attach a password to an existing identity."""
+    from sqlalchemy.exc import IntegrityError
+    with SessionLocal() as session:
+        if session.scalar(select(UserRecord.id).where(UserRecord.email == email)) is not None:
+            raise ValueError("That address cannot be registered. Sign in or use another address.")
+        user = UserRecord(email=email, display_name=display_name or email.split("@", 1)[0],
+                          auth_provider="password", created_at=datetime.now(timezone.utc).isoformat())
+        try:
+            session.add(user)
+            session.flush()
+            session.add(PasswordCredentialRecord(user_id=user.id, password_hash=password_hash, session_version=0))
+            ensure_default_topics(session, owner_user_id=user.id)
+            session.commit()
+        except IntegrityError:
+            raise ValueError("That address cannot be registered. Sign in or use another address.") from None
+        return _user_to_dict(user)
+
+
+def password_login_record(email):
+    """Authentication-only lookup; never returned by a user-facing API."""
+    with SessionLocal() as session:
+        user = session.scalar(select(UserRecord).where(UserRecord.email == email))
+        row = session.get(PasswordCredentialRecord, user.id) if user else None
+        return (_user_to_dict(user), row.password_hash) if row else (None, None)
+
+
+def password_session_version(user_id):
+    with SessionLocal() as session:
+        row = session.get(PasswordCredentialRecord, user_id)
+        return row.session_version if row else 0
+
+
+def revoke_password_sessions():
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        row = session.get(PasswordCredentialRecord, owner)
+        if row:
+            row.session_version += 1
+            session.commit()
+
+
+def _work_dict(row):
+    return {key: getattr(row, key) for key in ("id", "commitment_id", "starts_at", "timezone_name",
+        "minutes", "first_step", "email_reminder", "state", "updated_at")}
+
+
+def list_work_sessions():
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        rows = session.scalars(select(WorkSessionRecord).where(WorkSessionRecord.owner_user_id == owner)
+            .order_by(WorkSessionRecord.starts_at.desc()).limit(200)).all()
+        return [_work_dict(row) for row in rows]
+
+
+def list_work_progress():
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        return [{key: getattr(row, key) for key in ("commitment_id", "stopped_after", "next_step", "resource_url", "updated_at")}
+            for row in session.scalars(select(WorkProgressRecord).where(WorkProgressRecord.owner_user_id == owner))]
+
+
+def get_personal_preferences():
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        row = session.get(PersonalPreferenceRecord, owner)
+        return json.loads(row.preferences_json) if row else {}
+
+
+def save_personal_preferences(preferences):
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        row = session.get(PersonalPreferenceRecord, owner)
+        if row is None:
+            row = PersonalPreferenceRecord(owner_user_id=owner)
+            session.add(row)
+        row.preferences_json = json.dumps(preferences)
+        session.commit()
+        return preferences
+
+
+def set_note_category(item_id, category):
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        if _owned_item(session, item_id, owner) is None:
+            return None
+        row = session.scalar(select(NoteCategoryRecord).where(NoteCategoryRecord.item_id == item_id,
+            NoteCategoryRecord.owner_user_id == owner))
+        if row is None:
+            row = NoteCategoryRecord(item_id=item_id, owner_user_id=owner)
+            session.add(row)
+        row.category = category; row.updated_at = datetime.now(timezone.utc).isoformat()
+        session.commit()
+        return {"item_id": item_id, "category": category, "updated_at": row.updated_at}
+
+
+def list_category_notes(category=None, search=None, limit=100, offset=0):
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        query = select(InboxItemRecord, NoteCategoryRecord).join(NoteCategoryRecord,
+            InboxItemRecord.id == NoteCategoryRecord.item_id).where(InboxItemRecord.owner_user_id == owner,
+                NoteCategoryRecord.owner_user_id == owner)
+        if category:
+            query = query.where(NoteCategoryRecord.category == category)
+        if search:
+            query = query.where(or_(InboxItemRecord.raw_text.contains(search, autoescape=True),
+                InboxItemRecord.title.contains(search, autoescape=True), InboxItemRecord.extracted_text.contains(search, autoescape=True)))
+        return [{**_item_to_dict(item), "note_category": note.category} for item, note in session.execute(
+            query.order_by(NoteCategoryRecord.updated_at.desc()).offset(offset).limit(limit))]
+
+
+def forget_personalization():
+    owner = require_owner_id()
+    from sqlalchemy import delete
+    with SessionLocal() as session:
+        session.execute(delete(PersonalPreferenceRecord).where(PersonalPreferenceRecord.owner_user_id == owner))
+        session.execute(delete(NoteCategoryRecord).where(NoteCategoryRecord.owner_user_id == owner))
+        session.commit()
+
+
+def _work_overlap(starts_at, minutes, other):
+    from datetime import timedelta
+    start, other_start = datetime.fromisoformat(starts_at), datetime.fromisoformat(other.starts_at)
+    return start < other_start + timedelta(minutes=other.minutes) and other_start < start + timedelta(minutes=minutes)
+
+
+def confirm_work_sessions(blocks):
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        existing = list(session.scalars(select(WorkSessionRecord).where(
+            WorkSessionRecord.owner_user_id == owner, WorkSessionRecord.state.in_(["planned", "active"])) ))
+        created = []
+        for block in blocks:
+            item = session.scalar(select(CommitmentRecord).where(CommitmentRecord.id == block["commitment_id"],
+                CommitmentRecord.owner_user_id == owner))
+            if item is None:
+                raise LookupError("Commitment not found.")
+            if item.status != "open" or item.kind == "waiting" or json.loads(item.details_json).get("dependency"):
+                raise ValueError("A plan is no longer ready to start. Review your commitments.")
+            for old in existing:
+                parent = session.get(CommitmentRecord, old.commitment_id)
+                if parent is None or parent.owner_user_id != owner or parent.status != "open":
+                    continue
+                if old.commitment_id == item.id or _work_overlap(block["starts_at"], block["minutes"], old):
+                    raise ValueError("This overlaps a saved session, or this plan already has a session. Move or skip the existing session first.")
+            fields = dict(block)
+            resource_url = fields.pop("resource_url", "")
+            note = session.scalar(select(WorkProgressRecord).where(WorkProgressRecord.owner_user_id == owner,
+                WorkProgressRecord.commitment_id == item.id))
+            if resource_url or note is not None:
+                if note is None:
+                    note = WorkProgressRecord(owner_user_id=owner, commitment_id=item.id, stopped_after="", next_step="")
+                    session.add(note)
+                note.resource_url = resource_url; note.updated_at = datetime.now(timezone.utc).isoformat()
+            row = WorkSessionRecord(owner_user_id=owner, state="planned",
+                updated_at=datetime.now(timezone.utc).isoformat(), **fields)
+            # Replanning paused work replaces its old session, not its resume note.
+            for paused in session.scalars(select(WorkSessionRecord).where(WorkSessionRecord.owner_user_id == owner,
+                    WorkSessionRecord.commitment_id == item.id, WorkSessionRecord.state == "paused")):
+                paused.state = "skipped"; paused.updated_at = row.updated_at
+            session.add(row); existing.append(row); created.append(row)
+        session.commit()
+        return [_work_dict(row) for row in created]
+
+
+def change_work_session(session_id, action, expected_version, progress=None, starts_at=None, minutes=None):
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        row = session.scalar(select(WorkSessionRecord).where(WorkSessionRecord.id == session_id,
+            WorkSessionRecord.owner_user_id == owner))
+        if row is None:
+            raise LookupError("Session not found.")
+        item = session.scalar(select(CommitmentRecord).where(CommitmentRecord.id == row.commitment_id,
+            CommitmentRecord.owner_user_id == owner))
+        if item is None:
+            raise LookupError("Commitment not found.")
+        if row.updated_at != expected_version or row.state in ("done", "skipped") or item.status != "open":
+            raise ValueError("This session changed. Refresh before making another change.")
+        if action in ("start", "move") and (item.kind == "waiting" or json.loads(item.details_json).get("dependency")):
+            raise ValueError("This plan is blocked. Review it before starting.")
+        stamp = datetime.now(timezone.utc).isoformat()
+        if action == "move":
+            for other in session.scalars(select(WorkSessionRecord).where(WorkSessionRecord.owner_user_id == owner,
+                    WorkSessionRecord.id != row.id, WorkSessionRecord.state.in_(["planned", "active"]))):
+                parent = session.get(CommitmentRecord, other.commitment_id)
+                if parent and parent.owner_user_id == owner and parent.status == "open" and _work_overlap(starts_at, minutes, other):
+                    raise ValueError("This time overlaps another saved session.")
+            row.starts_at, row.minutes, row.state = starts_at, minutes, "planned"
+        else:
+            row.state = {"start": "active", "pause": "paused", "done": "done", "skip": "skipped"}[action]
+        if progress is not None:
+            saved = session.scalar(select(WorkProgressRecord).where(WorkProgressRecord.commitment_id == item.id,
+                WorkProgressRecord.owner_user_id == owner))
+            if saved is None:
+                saved = WorkProgressRecord(commitment_id=item.id, owner_user_id=owner)
+                session.add(saved)
+            for key, value in progress.items():
+                setattr(saved, key, value)
+            saved.updated_at = stamp
+        if action == "done":
+            item.status = "completed"; item.updated_at = stamp
+            details = json.loads(item.details_json); details["completed_at"] = stamp; item.details_json = json.dumps(details)
+            for other in session.scalars(select(WorkSessionRecord).where(WorkSessionRecord.owner_user_id == owner,
+                    WorkSessionRecord.commitment_id == item.id, WorkSessionRecord.id != row.id,
+                    WorkSessionRecord.state.in_(["planned", "active", "paused"]))):
+                other.state = "skipped"; other.updated_at = stamp
+        row.updated_at = stamp
+        session.commit()
+        return _work_dict(row)

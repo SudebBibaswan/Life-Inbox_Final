@@ -9,6 +9,22 @@ from sqlalchemy.exc import IntegrityError
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
+def test_intelligence_upgrade_preserves_existing_assistant_data(tmp_path, monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    database_path = tmp_path / "existing_assistant.db"
+    config = alembic_config(database_path)
+    command.upgrade(config, "0013_assistant")
+    with sqlite3.connect(database_path) as connection:
+        owner = connection.execute("SELECT id FROM users ORDER BY id LIMIT 1").fetchone()[0]
+        connection.execute("INSERT INTO inbox_items (id,item_type,raw_text,processing_status,owner_user_id,created_at) VALUES (1,'text','Send Acme quote','ready',?,'2026-10-17T12:00:00+00:00')", (owner,))
+        connection.execute("INSERT INTO assistant_exchanges (id,owner_user_id,request_key,user_text,reply_text,mode,source_item_id,citations_json,created_at) VALUES (1,?,'test-request','Send Acme quote','Saved','capture_local',1,'[]','2026-10-17T12:00:00+00:00')", (owner,))
+        connection.execute("INSERT INTO assistant_commitments (id,owner_user_id,exchange_id,source_item_id,title,context,kind,status,due_on,created_at,updated_at) VALUES (1,?,1,1,'Send Acme quote','Acme','commitment','open','2026-12-01','2026-10-17T12:00:00+00:00','2026-10-17T12:00:00+00:00')", (owner,))
+    command.upgrade(config, "head")
+    with sqlite3.connect(database_path) as connection:
+        assert connection.execute("SELECT title,owner_user_id,due_on,details_json,target_commitment_id FROM assistant_commitments").fetchone() == ("Send Acme quote", owner, "2026-12-01", "{}", None)
+        assert connection.execute("SELECT user_text,meta_json FROM assistant_exchanges").fetchone() == ("Send Acme quote", "{}")
+
+
 def alembic_config(database_path: Path) -> Config:
     config = Config(str(PROJECT_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(PROJECT_ROOT / "migrations"))
@@ -37,6 +53,14 @@ def test_upgrade_creates_inbox_items_in_empty_database(tmp_path, monkeypatch):
             "topics",
             "calendar_action_receipts",
             "users",
+            "assistant_exchanges",
+            "assistant_commitments",
+            "assistant_embeddings",
+            "email_alert_preferences",
+            "email_alert_deliveries",
+            "password_credentials",
+            "work_sessions",
+            "work_progress",
         } <= set(inspector.get_table_names())
         columns = {
             column["name"]: column
@@ -132,7 +156,7 @@ def test_upgrade_creates_inbox_items_in_empty_database(tmp_path, monkeypatch):
                 text("SELECT version_num FROM alembic_version")
             )
             topic_count = connection.scalar(text("SELECT COUNT(*) FROM topics"))
-        assert revision == "0012_topics_per_owner_unique"
+        assert revision == "0017_daily_loop"
         assert topic_count >= 9
     finally:
         engine.dispose()
@@ -233,7 +257,7 @@ def test_upgrade_adopts_legacy_database_without_changing_notes(
             for note_id, note_text, created_at in existing_notes
         ]
         assert next_id == 10
-        assert revision == "0012_topics_per_owner_unique"
+        assert revision == "0017_daily_loop"
     finally:
         engine.dispose()
 
@@ -319,7 +343,7 @@ def test_upgrade_consolidates_tasks_that_share_a_source(tmp_path, monkeypatch):
             )
         ]
         assert [tuple(link) for link in links] == [(1, 1)]
-        assert revision == "0012_topics_per_owner_unique"
+        assert revision == "0017_daily_loop"
 
         # Milestone 2 drops the one-task-per-source unique index so one
         # inbox item may source multiple durable tasks.
@@ -451,7 +475,7 @@ def test_topic_uniqueness_is_per_owner_and_keeps_existing_rows(
         assert "UNIQUE (name)" not in create_sql
         assert [tuple(row) for row in migrated] == [tuple(row) for row in before]
         assert sequence >= max(row.id for row in before)
-        assert revision == "0012_topics_per_owner_unique"
+        assert revision == "0017_daily_loop"
 
         with engine.begin() as connection:
             connection.execute(

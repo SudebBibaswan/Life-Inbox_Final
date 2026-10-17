@@ -1,3 +1,4 @@
+from datetime import date, datetime
 from typing import List, Literal, Optional, Set
 
 from pydantic import (
@@ -7,6 +8,68 @@ from pydantic import (
     field_validator,
     model_validator,
 )
+
+
+class AssistantMessageCreate(BaseModel):
+    text: str = Field(min_length=1, max_length=2000)
+    intent: Literal["capture", "ask", "command"] = "capture"
+    request_key: str = Field(min_length=8, max_length=80)
+    commitment_id: Optional[int] = None
+    capture_category: Optional[Literal["work", "study", "personal", "ideas", "admin"]] = None
+
+    @field_validator("text")
+    @classmethod
+    def clean_text(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Please enter a message")
+        return value.strip()
+
+
+class CommitmentUpdate(BaseModel):
+    title: str = Field(min_length=1, max_length=500)
+    context: str = Field(default="", max_length=120)
+    kind: Literal["commitment", "waiting", "follow_up"]
+    status: Literal["proposed", "open", "completed", "cancelled"]
+    due_on: Optional[date] = None
+    dependency: Optional[str] = Field(default=None, max_length=700)
+
+    @field_validator("title")
+    @classmethod
+    def clean_title(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Please enter a commitment")
+        return value.strip()
+
+
+class AssistantAISettings(BaseModel):
+    api_key: str = Field(min_length=15, max_length=300)
+    model: str = Field(default="gpt-5-mini", min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9._-]+$")
+    consent: bool
+
+
+class AssistantDraftRequest(BaseModel):
+    instruction: str = Field(default="Write a short, polite follow-up.", min_length=1, max_length=500)
+    previous_draft: str = Field(default="", max_length=3000)
+
+
+class EmailAlertsSetup(BaseModel):
+    address: str = Field(min_length=6, max_length=200, pattern=r"^[a-zA-Z0-9._%+-]+@(gmail|googlemail)\.com$")
+    app_password: str = Field(default="", max_length=80)
+    timezone_name: str = Field(default="UTC", min_length=1, max_length=80)
+    daily_hour: int = Field(default=9, ge=8, le=19)
+    include_titles: bool = False
+    consent: bool
+
+
+class EmailAlertTestRequest(BaseModel):
+    request_key: str = Field(min_length=8, max_length=80, pattern=r"^[a-zA-Z0-9_-]+$")
+    confirm: bool
+
+
+class PasswordAccountRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=200, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+    password: str = Field(min_length=12, max_length=128)
+    display_name: str = Field(default="", max_length=80)
 
 
 class NoteText(BaseModel):
@@ -320,3 +383,86 @@ class AskResponse(BaseModel):
     citations: List[AskCitation]
     answer_kind: Literal["grounded_summary", "model_generated"]
     mode: Literal["llm_grounded", "extractive_fallback"] = "extractive_fallback"
+
+
+class DayPlanRequest(BaseModel):
+    day: date
+    start_time: str = Field(pattern=r"^\d{2}:\d{2}$")
+    timezone_name: str = Field(min_length=1, max_length=80)
+    available_minutes: int = Field(ge=10, le=180)
+    energy: Literal["low", "steady", "high"] = "steady"
+    context: str = Field(default="", max_length=700)
+
+
+class WorkBlockInput(BaseModel):
+    commitment_id: int = Field(gt=0)
+    starts_at: datetime
+    minutes: int = Field(ge=5, le=90)
+    first_step: str = Field(min_length=1, max_length=500)
+    email_reminder: bool = False
+    resource_url: str = Field(default="", max_length=2000)
+
+
+class DayPlanConfirm(BaseModel):
+    window_start: datetime
+    timezone_name: str = Field(min_length=1, max_length=80)
+    available_minutes: int = Field(ge=10, le=180)
+    blocks: List[WorkBlockInput] = Field(min_length=1, max_length=3)
+
+
+class WorkProgressInput(BaseModel):
+    stopped_after: str = Field(default="", max_length=1000)
+    next_step: str = Field(default="", max_length=500)
+    resource_url: str = Field(default="", max_length=2000)
+
+
+class WorkSessionChange(BaseModel):
+    action: Literal["start", "pause", "done", "move", "skip"]
+    expected_version: str = Field(min_length=1, max_length=80)
+    progress: Optional[WorkProgressInput] = None
+    starts_at: Optional[datetime] = None
+    minutes: Optional[int] = Field(default=None, ge=5, le=90)
+
+
+class PlanStepSuggestion(BaseModel):
+    commitment_id: int
+    steps: List[str] = Field(min_length=1, max_length=3)
+
+
+class DayPlanSuggestions(BaseModel):
+    suggestions: List[PlanStepSuggestion] = Field(max_length=10)
+
+
+NoteCategory = Literal["work", "study", "personal", "ideas", "admin"]
+
+
+class PersonalPreferences(BaseModel):
+    default_minutes: int = Field(default=30, ge=10, le=180)
+    default_energy: Literal["low", "steady", "high"] = "steady"
+    writing_style: Literal["plain", "concise", "warm"] = "plain"
+    priority_note: str = Field(default="", max_length=500)
+    learn_categories: bool = True
+
+
+class WritingCheck(BaseModel):
+    text: str = Field(min_length=3, max_length=2000)
+    live: bool = False
+    consent: bool = False
+
+
+class WritingIssue(BaseModel):
+    original: str = Field(min_length=1, max_length=150)
+    replacement: str = Field(max_length=200)
+    explanation: str = Field(min_length=1, max_length=200)
+
+
+class WritingResult(BaseModel):
+    issues: List[WritingIssue] = Field(max_length=5)
+    continuation: str = Field(max_length=180)
+    category: NoteCategory
+    question: str = Field(max_length=200)
+    rewrite: str = Field(default="", max_length=2000)
+
+
+class NoteCategoryChoice(BaseModel):
+    category: NoteCategory

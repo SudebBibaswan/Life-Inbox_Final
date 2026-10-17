@@ -25,8 +25,10 @@ def _signer_key() -> bytes:
 
 
 def create_session_token(user_id: int) -> str:
+    from app.database import password_session_version
     payload = {
         "uid": int(user_id),
+        "v": password_session_version(user_id),
         "iat": int(time.time()),
         "exp": int(time.time()) + SESSION_TTL_SECONDS,
     }
@@ -49,9 +51,16 @@ def parse_session_token(token: str) -> Optional[int]:
         payload = json.loads(body)
     except json.JSONDecodeError:
         return None
-    if int(payload.get("exp", 0)) < int(time.time()):
+    try:
+        from app.database import password_session_version
+        if not isinstance(payload, dict) or int(payload.get("exp", 0)) < int(time.time()):
+            return None
+        user_id = int(payload["uid"])
+        if int(payload.get("v", 0)) != password_session_version(user_id):
+            return None
+        return user_id
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
-    return int(payload["uid"])
 
 
 def set_session_cookie(response: Response, user_id: int) -> None:
@@ -103,14 +112,17 @@ def optional_current_user(
 
 
 def dev_login_user(email: str, display_name: Optional[str] = None) -> dict:
+    from app.config import require_login
     config = load_config(strict=False)
-    if not config.allow_dev_login:
+    if not config.allow_dev_login or require_login():
         raise HTTPException(status_code=403, detail="Dev login is disabled.")
     cleaned = email.strip().lower()
     if "@" not in cleaned or len(cleaned) < 5:
         raise HTTPException(status_code=400, detail="Valid email required.")
     existing = get_user_by_email(cleaned)
     if existing:
+        if existing["auth_provider"] == "password":
+            raise HTTPException(status_code=403, detail="Use password sign-in for this account.")
         return existing
     return ensure_user(
         email=cleaned,

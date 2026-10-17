@@ -1,5 +1,28 @@
 # Life Inbox
 
+The home page now includes a **follow-through assistant**: save a thought,
+review suggested commitments, track what you are waiting for, and return to
+confirmed work in Today. Ask questions of saved memory and prepare editable
+follow-up drafts. No API key is needed. In-app reminders work immediately; Gmail
+and calendar reminders need setup as described below.
+The original capture and analysis workspace remains at `/inbox`.
+Today now offers **Calm**, **One thing**, and **Overview** views, with an optional
+small first step and a pauseable focus timer. See [choose your pace](docs/choose-your-pace.md).
+For daily use, **Today → Plan my next free window** turns confirmed commitments
+into reviewed work sessions, with saved next steps, material links, optional
+session emails, and calendar alarms. See [the daily loop](docs/daily-loop.md).
+See [the assistant guide](docs/assistant.md) for scope and verification steps.
+For live AI, click **Local mode → Connect & test** in the app. Keys stay in server
+memory for this local session. See [AI setup and experience design](docs/assistant-experience.md)
+for the new meaning search, reviewed updates, briefing, usage checks, and limits.
+
+**Private accounts and free reminders:** password sign-in, Gmail self-reminders,
+and calendar reminder export are now available in **Apps**. Follow
+[the account and reminder setup](docs/accounts-and-reminders.md). For private mode,
+set `LIFE_INBOX_REQUIRE_LOGIN=true` and `LIFE_INBOX_ALLOW_DEV_LOGIN=false` before
+starting the server. Apply migrations first. Gmail needs your computer awake and
+the server running; calendar alerts need you to import and check the event.
+
 Life Inbox is a small web app for capturing things you want to remember and organizing them later. You can save text, links, PDFs, images, and voice notes. You can sort them into topics and tasks, search them, and ask questions that cite your own items.
 
 This repository is a working starting point, not a finished product. Your team may change the product, the interface, or the structure when you have a reason.
@@ -254,11 +277,14 @@ The `export` or `$env:` from step 7 must be in this same terminal. A new termina
 
 In a browser, open <http://127.0.0.1:8000>.
 
-Expected: a page titled Life Inbox, with a large text box and an **Add Note** button.
+Expected: a page titled Life Inbox, with Conversation, Today, Memory, and Activity.
 
 ### 11. Create a test note and refresh
 
-Type a sentence in the large text box. Click **Add Note**. The sentence appears under **Raw saved notes**. Refresh the browser. The sentence is still there.
+Type a sentence in Conversation and click **Save thought**. Refresh the browser.
+The conversation and original capture in Memory should still be there. Actionable
+sentences may produce suggestions: review them before confirming commitments.
+For the original **Add Note** workflow, open <http://127.0.0.1:8000/inbox>.
 
 ### 12. Run the tests
 

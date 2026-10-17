@@ -1,4 +1,6 @@
 import logging
+from contextlib import asynccontextmanager
+import threading
 from pathlib import Path
 from typing import List, Optional
 
@@ -6,6 +8,12 @@ from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, st
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
+from app.assistant import router as assistant_router
+from app.accounts import router as accounts_router
+from app.integrations.email_alerts import router as email_alerts_router
+from app.integrations.apps import router as apps_router
+from app.daily import router as daily_router
+from app.writing import router as writing_router
 from app.capture.image_extract import process_image_bytes, validate_image_upload
 from app.capture.pdf_extract import extract_pdf_text, validate_pdf_upload
 from app.capture.storage import (
@@ -106,7 +114,26 @@ from app.schemas import (
 APP_DIR = Path(__file__).resolve().parent
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Life Inbox")
+@asynccontextmanager
+async def lifespan(app):
+    from app.integrations.email_alerts import run_worker
+    stop = threading.Event()
+    worker = threading.Thread(target=run_worker, args=(stop,), daemon=True, name="life-inbox-email")
+    worker.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        worker.join(timeout=1)
+
+
+app = FastAPI(title="Life Inbox", lifespan=lifespan)
+app.include_router(assistant_router)
+app.include_router(accounts_router)
+app.include_router(email_alerts_router)
+app.include_router(apps_router)
+app.include_router(daily_router)
+app.include_router(writing_router)
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
 
 init_db()
@@ -148,13 +175,19 @@ async def owner_required_handler(request, exc):
 
 @app.middleware("http")
 async def bind_owner_from_session(request, call_next):
+    from urllib.parse import urlparse
     from app.database import (
         get_or_create_default_owner_id,
         set_current_owner_id,
     )
 
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        origin = request.headers.get("origin")
+        if request.headers.get("sec-fetch-site") == "cross-site" or (origin and urlparse(origin).netloc != request.url.netloc):
+            return JSONResponse(status_code=403, content={"detail": "Use this app to make changes."})
     owner_id = _session_owner_id(request)
-    if owner_id is None and _is_local_environment():
+    from app.config import require_login
+    if owner_id is None and _is_local_environment() and not require_login():
         # Single-user local mode: anonymous requests act as Local Owner.
         owner_id = get_or_create_default_owner_id()
     if owner_id is None and _is_protected_api_path(request.url.path):
@@ -195,27 +228,39 @@ def auth_me(request: Request):
     user_id = _session_owner_id(request)
     if user_id is not None:
         return get_user_by_id(user_id)
-    if not _is_local_environment():
+    from app.config import require_login
+    if not _is_local_environment() or require_login():
         raise HTTPException(status_code=401, detail="Authentication required.")
     return get_user_by_id(get_or_create_default_owner_id())
 
 
 @app.post("/api/auth/dev-login")
-def auth_dev_login(payload: dict, response: Response):
+def auth_dev_login(payload: dict, response: Response, request: Request):
     from app.auth import dev_login_user, set_session_cookie
 
     email = str(payload.get("email", "")).strip()
     display_name = payload.get("display_name")
     user = dev_login_user(email, display_name=display_name)
+    from app.assistant_ai import forget
+    forget(request, response)
+    from app.integrations.email_alerts import forget_owner
+    forget_owner()
     set_session_cookie(response, user["id"])
     return user
 
 
 @app.post("/api/auth/logout")
-def auth_logout(response: Response):
+def auth_logout(response: Response, request: Request):
     from app.auth import clear_session_cookie
 
     clear_session_cookie(response)
+    from app.assistant_ai import forget
+    forget(request, response)
+    from app.integrations.email_alerts import forget_owner
+    forget_owner()
+    from app.database import get_current_owner_id, revoke_password_sessions
+    if get_current_owner_id() is not None:
+        revoke_password_sessions()
     return {"status": "logged_out"}
 
 
@@ -1252,4 +1297,9 @@ def analyze_inbox():
 
 @app.get("/", response_class=HTMLResponse)
 def index():
+    return HTMLResponse((APP_DIR / "templates" / "assistant.html").read_text(encoding="utf-8"), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/inbox", response_class=HTMLResponse)
+def inbox_workspace():
     return (APP_DIR / "templates" / "index.html").read_text(encoding="utf-8")

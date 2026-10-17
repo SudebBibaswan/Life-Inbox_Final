@@ -590,7 +590,9 @@ def test_non_local_without_session_fails_closed(app_env, monkeypatch):
     ghost.cookies.set(SESSION_COOKIE, create_session_token(987654))
     assert ghost.get("/api/items").status_code == 401
 
-    user = _login(anon, "beta-user@example.com")
+    registered = anon.post("/api/auth/register", json={"email": "beta-user@example.com", "password": "test-only-long-password"})
+    assert registered.status_code == 200, registered.text
+    user = registered.json()
     items = anon.get("/api/items")
     assert items.status_code == 200
     assert items.json() == []
@@ -627,6 +629,13 @@ def test_require_owner_id_never_falls_back(app_env):
 
 
 _USER_DATA_MODELS = {
+    "WorkSessionRecord",
+    "WorkProgressRecord",
+    "AssistantExchangeRecord",
+    "CommitmentRecord",
+    "AssistantEmbeddingRecord",
+    "EmailAlertPreferenceRecord",
+    "EmailAlertDeliveryRecord",
     "InboxItemRecord",
     "TaskRecord",
     "TopicRecord",
