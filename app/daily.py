@@ -80,6 +80,8 @@ def daily_state():
     status = alert_status()
     return {"sessions": sessions, "progress": list(progress.values()), "now": now_utc().isoformat(),
         "email": {"connected": status["connected"], "enabled": bool((status["preferences"] or {}).get("enabled")),
+            "server_configured": status["server_configured"],
+            "provider": status.get("provider", "gmail"),
             "daily_cap": status["daily_cap"], "attempts_today": status["attempts_today"]}}
 
 

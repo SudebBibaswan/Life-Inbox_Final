@@ -10,7 +10,7 @@ from email.message import EmailMessage
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 
 from app.schemas import EmailAlertsSetup, EmailAlertTestRequest
 
@@ -24,6 +24,7 @@ DAILY_CAP = 3
 class GmailCredentials:
     address: str
     password: str = field(repr=False)
+    data_version: int = 0
 
 
 def local_request(request):
@@ -73,23 +74,47 @@ def alert_status(now=None):
     now = now or datetime.now(timezone.utc)
     local_day = now.astimezone(ZoneInfo(prefs["timezone_name"] if prefs else "UTC")).date().isoformat()
     with _send_lock:
-        connected = owner in _credentials
+        value = _credentials.get(owner)
+        connected = value is not None and value.data_version == db.get_user_by_id(owner)["data_version"]
+    provider = (prefs or {}).get("provider", "brevo")
+    setup_error = None
+    if provider == "brevo":
+        from app.integrations.brevo import configuration_error
+        setup_error = configuration_error()
+        connected = False  # Presence is not provider verification.
+    from app.integrations.brevo import configuration_error, configuration_details
     return {"configured": prefs is not None, "connected": connected,
+        "provider": provider, "setup_error": configuration_error(),
+        "server_configured": configuration_error() is None,
+        "configuration": configuration_details(),
         "preferences": prefs, "daily_cap": DAILY_CAP,
         "attempts_today": len(db.list_email_alert_deliveries(local_day)),
         "history": db.list_email_alert_deliveries(), "reminder_kind": "daily_digest_and_opt_in_sessions"}
 
 
 @router.get("/settings")
-def settings():
-    return alert_status()
+def settings(response: Response, request: Request):
+    response.headers["Cache-Control"] = "no-store"
+    result = alert_status()
+    worker = getattr(request.app.state, "email_worker", None)
+    result["worker"] = {"embedded_enabled": getattr(request.app.state, "email_worker_enabled", False),
+                        "embedded_running": bool(worker and worker.is_alive())}
+    return result
+
+
+@router.post("/verify")
+def verify_brevo(response: Response):
+    from app import database as db
+    from app.integrations.brevo import verify_configuration
+    db.require_owner_id()
+    response.headers["Cache-Control"] = "no-store"
+    return verify_configuration()
 
 
 @router.post("/settings")
 async def configure(request: Request):
     from starlette.concurrency import run_in_threadpool
     from app import database as db
-    local_request(request)
     try:
         raw = await request.json()
         if isinstance(raw, dict) and isinstance(raw.get("address"), str):
@@ -97,10 +122,24 @@ async def configure(request: Request):
         payload = EmailAlertsSetup.model_validate(raw)
         ZoneInfo(payload.timezone_name)
     except Exception:
-        raise HTTPException(422, "Enter your Gmail address, a valid timezone, an hour from 08 to 19, and consent.") from None
+        raise HTTPException(422, "Enter a valid email address, timezone, reminder hour, provider, and consent.") from None
     if not payload.consent:
-        raise HTTPException(400, "Confirm that the app may email reminders to your own Gmail address.")
+        raise HTTPException(400, "Confirm that the app may email reminders to the configured recipient.")
     owner = db.require_owner_id()
+    if payload.provider == "brevo":
+        from app.integrations.brevo import verify_configuration
+        verification = await run_in_threadpool(verify_configuration)
+        if verification["state"] != "valid":
+            raise HTTPException(409, verification["message"])
+        db.save_email_alert_preferences(payload.address, payload.timezone_name, payload.daily_hour,
+                                        payload.include_titles, provider="brevo")
+        forget_owner()
+        result = alert_status()
+        result["verification"] = verification
+        return result
+    local_request(request)
+    if not re.fullmatch(r"[a-zA-Z0-9._%+-]+@(gmail|googlemail)\.com", payload.address):
+        raise HTTPException(422, "Use a Gmail address for the Gmail provider.")
     password = re.sub(r"\s", "", payload.app_password)
     with _send_lock:
         previous = _credentials.get(owner)
@@ -108,7 +147,7 @@ async def configure(request: Request):
             password = previous.password
     if not re.fullmatch(r"[A-Za-z0-9]{16}", password):
         raise HTTPException(422, "Use a 16-character Google app password, not your normal password.")
-    value = GmailCredentials(payload.address, password)
+    value = GmailCredentials(payload.address, password, db.get_user_by_id(owner)["data_version"])
     try:
         await run_in_threadpool(verify_credentials, value)
     except Exception:
@@ -119,15 +158,47 @@ async def configure(request: Request):
     return alert_status()
 
 
+@router.post("/deliveries/{delivery_id}/retry")
+def retry_delivery(delivery_id: int, payload: dict):
+    from app import database as db
+    from sqlalchemy import update
+    from app.integrations.brevo import MAX_ATTEMPTS
+    owner = db.require_owner_id()
+    if payload.get("confirm") is not True:
+        raise HTTPException(400, "Confirm retrying this failed email.")
+    with db.SessionLocal() as session:
+        row = session.get(db.EmailAlertDeliveryRecord, delivery_id)
+        if row is None or row.owner_user_id != owner or row.provider != "brevo":
+            raise HTTPException(404, "Email attempt not found.")
+        if row.state != "failed" or row.attempts >= MAX_ATTEMPTS:
+            raise HTTPException(409, "Only a definite failure below the attempt limit can be retried. Uncertain sends need manual provider review.")
+        session.execute(update(db.EmailAlertDeliveryRecord).where(
+            db.EmailAlertDeliveryRecord.id == delivery_id, db.EmailAlertDeliveryRecord.owner_user_id == owner,
+            db.EmailAlertDeliveryRecord.state == "failed",
+        ).values(state="pending", next_attempt_at=datetime.now(timezone.utc).isoformat()))
+        session.commit()
+    return {"state": "pending", "message": "Queued for a safe retry."}
+
+
 @router.delete("/settings")
 def disable(request: Request):
     from app import database as db
-    local_request(request)
+    prefs = db.get_email_alert_preferences()
+    if not prefs or prefs.get("provider", "gmail") == "gmail":
+        local_request(request)
     with _send_lock:
         forget_owner()
         prefs = db.get_email_alert_preferences()
         if prefs:
-            db.save_email_alert_preferences(prefs["address"], prefs["timezone_name"], prefs["daily_hour"], prefs["include_titles"], enabled=False)
+            db.save_email_alert_preferences(prefs["address"], prefs["timezone_name"], prefs["daily_hour"], prefs["include_titles"], enabled=False, provider=prefs.get("provider", "gmail"))
+            if prefs.get("provider") == "brevo":
+                from sqlalchemy import update
+                with db.SessionLocal() as session:
+                    session.execute(update(db.EmailAlertDeliveryRecord).where(
+                        db.EmailAlertDeliveryRecord.owner_user_id == db.require_owner_id(),
+                        db.EmailAlertDeliveryRecord.provider == "brevo", db.EmailAlertDeliveryRecord.state == "pending",
+                    ).values(state="cancelled", next_attempt_at=None))
+                    session.commit()
     return alert_status()
 
 
@@ -149,10 +220,17 @@ def _attempt(value, key, day, kind, subject, text):
 @router.post("/test")
 def test_email(payload: EmailAlertTestRequest, request: Request):
     from app import database as db
-    local_request(request)
     if not payload.confirm:
         raise HTTPException(400, "Confirm sending this test email to yourself.")
     owner = db.require_owner_id()
+    prefs = db.get_email_alert_preferences()
+    if prefs and prefs.get("provider") == "brevo":
+        from app.integrations.brevo import test_email as brevo_test
+        try:
+            return brevo_test(payload.request_key)
+        except ValueError as error:
+            raise HTTPException(409, str(error)) from None
+    local_request(request)
     with _send_lock:
         prefs, value = db.get_email_alert_preferences(), _credentials.get(owner)
         if not prefs or not prefs["enabled"] or value is None:
@@ -177,7 +255,9 @@ def run_cycle(now=None):
             db.set_current_owner_id(owner)
             with _send_lock:
                 value, prefs = _credentials.get(owner), db.get_email_alert_preferences()
-                if not value or not prefs or not prefs["enabled"]:
+                if not value or not prefs or not prefs["enabled"] or prefs.get("provider", "gmail") != "gmail":
+                    continue
+                if value.data_version != db.get_user_by_id(owner)["data_version"]:
                     continue
                 local = now.astimezone(ZoneInfo(prefs["timezone_name"]))
                 if not 8 <= local.hour < 20:
@@ -220,8 +300,11 @@ def run_cycle(now=None):
 
 def run_worker(stop):
     while not stop.wait(60):
+        # Legacy Gmail records/helpers remain for compatibility; automatic sends
+        # use Brevo only. Enabling Brevo requires fresh recipient consent.
         try:
-            run_cycle()
+            from app.integrations.brevo import run_cycle as brevo_cycle
+            brevo_cycle()
         except Exception:
-            # Don't print exceptions that could contain credentials or private titles.
-            continue
+            import logging
+            logging.getLogger(__name__).error("Email worker cycle failed; check database migrations and availability.")

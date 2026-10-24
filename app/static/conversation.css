@@ -1,0 +1,60 @@
+/* Conversation owns its viewport; the composer stays in normal grid flow. */
+#view-conversation{max-width:960px}
+.conversation-layout{display:block}
+.conversation-main{display:grid;grid-template-rows:auto minmax(120px,1fr) auto auto;height:calc(100dvh - 110px);min-height:480px;max-width:780px;margin:auto}
+.conversation-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:16px 0 12px}
+.conversation-heading h1{font-family:inherit;font-weight:500;font-size:23px;line-height:1.3;letter-spacing:-.5px;margin:0}
+.conversation-scroll{overflow:auto;min-height:0;scrollbar-gutter:stable;padding:0 8px 12px 0;overscroll-behavior:contain}
+.conversation-scroll:focus-visible{outline:2px solid #477437;outline-offset:2px}
+.welcome-card{background:transparent;border:0;border-radius:0;padding:20px 0;text-align:left}
+.welcome-card h2{font-family:inherit;font-weight:500;font-size:20px;line-height:1.4;letter-spacing:-.3px;margin:0 0 12px}
+.suggestion-chips{display:flex;flex-wrap:wrap;gap:6px;max-width:none;margin:0}
+.suggestion-chips button,.prompt-shortcuts button{padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--white);font-size:12px;color:var(--green)}
+.prompt-shortcuts{margin-top:6px;gap:6px}
+.next-action-details{font-size:11px;margin-top:12px;color:var(--muted)}
+.next-action-details .pace-panel{margin:8px 0 0;padding:12px;border-radius:6px}
+.next-action-details h2{font-size:16px}
+.messages{display:flex;flex-direction:column;gap:0;margin:0}
+.exchange{padding:12px 0;border-bottom:1px solid var(--line);min-width:0}
+.exchange:last-child{border-bottom:0}
+.message-meta{display:block;font-size:10px;letter-spacing:0;color:#617368;margin:0 0 4px}
+.message-user{width:fit-content;max-width:100%;padding:8px 12px;margin:0 0 8px;background:#eaf0e5;border-radius:8px;font-size:13px;line-height:1.5;white-space:pre-wrap;overflow-wrap:anywhere}
+.message-reply{padding:0;margin:0;font-size:13px;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.saved-status{font-size:11px;color:#526b58}
+.message-sources{display:flex;flex-wrap:wrap;gap:2px 12px;align-items:center;margin-top:3px}
+.message-sources .source-link{font-size:11px;line-height:1.5;padding:3px 0;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.message-sources .note-delete{color:#884d43}
+.message-source-details{font-size:11px;margin-top:5px}
+.ai-message-meta.fallback{margin:5px 0 0;font-size:11px}
+.exchange .commitment-card{margin:8px 0 0;padding:12px;border-radius:8px;box-shadow:none}
+.exchange .commitment-card h3{margin:6px 0;line-height:1.5}
+.exchange .card-actions{margin-top:8px;gap:6px}
+.processing{margin:8px 0;font-size:12px}
+.composer{margin:0;padding:10px 12px;border:1px solid #b9c9b6;background:var(--white);border-radius:8px;box-shadow:none;min-width:0}
+.composer:focus-within{border-color:#608261}
+.composer-modes{display:flex;gap:4px;flex-wrap:wrap}
+.composer-modes button{padding:6px 8px;font-size:11px;border:0;border-radius:5px;background:transparent;color:#617368}
+.composer-modes .selected{background:var(--soft);color:var(--green)}
+#messageText{width:100%;border:0;background:transparent;color:var(--ink);font-size:13px;min-height:60px;max-height:160px;padding:9px 2px;line-height:1.5;resize:vertical}
+#messageText::placeholder{color:#617368}
+.composer .writing-controls{margin:2px 0 6px;gap:6px 10px}
+.composer .writing-tools{margin:6px 0;font-size:11px}
+.composer .writing-tools[open]{max-height:25dvh;overflow:auto}
+.composer .writing-help:not([hidden]){max-height:22dvh;overflow:auto}
+.composer-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:6px}
+.composer-footer>span{max-width:none;flex:1;line-height:1.4;font-size:10px;color:#617368}
+.composer-footer .primary{padding:8px 12px}
+.composer-note{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;margin:7px 0 8px;font-size:10px;line-height:1.5;color:#617368}
+.composer-note a{text-decoration:none}
+@media(max-width:640px){
+  .conversation-main{height:calc(100dvh - 205px);min-height:420px}
+  .conversation-heading{padding:12px 0 8px}
+  .conversation-heading h1{font-size:21px}
+  .conversation-scroll{padding-right:4px}
+  .exchange{padding:10px 0}
+  .composer{padding:8px 10px}
+  .composer-modes button{padding:6px;font-size:10px}
+  .composer-footer>span{font-size:10px;max-width:none}
+}
+/* At high zoom or in short windows, allow the page to grow instead of overlap. */
+@media(max-height:620px){.conversation-main{height:auto;min-height:0}.conversation-scroll{max-height:55dvh;min-height:120px}}

@@ -10,6 +10,7 @@ from typing import Optional
 _current_owner_id: ContextVar[Optional[int]] = ContextVar(
     "life_inbox_owner_id", default=None
 )
+_current_data_version: ContextVar[Optional[int]] = ContextVar("life_inbox_data_version", default=None)
 
 from sqlalchemy import (
     CheckConstraint,
@@ -24,7 +25,7 @@ from sqlalchemy import (
     select,
 )
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 from app.capture.pipeline import (
     ANALYZABLE_STATUSES,
@@ -121,6 +122,52 @@ class CommitmentRecord(Base):
     updated_at = Column(Text, nullable=False)
 
 
+class ActivityHistoryRecord(Base):
+    __tablename__ = "activity_history"
+    owner_user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
+    cleared_at = Column(Text, nullable=False)
+
+
+def clear_activity_history():
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        row = session.get(ActivityHistoryRecord, owner)
+        if row is None:
+            row = ActivityHistoryRecord(owner_user_id=owner)
+            session.add(row)
+        row.cleared_at = datetime.now(timezone.utc).isoformat()
+        session.commit()
+        return {"cleared_at": row.cleared_at}
+
+
+def list_activity_history():
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        row = session.get(ActivityHistoryRecord, owner)
+        cutoff = row.cleared_at if row else ""
+        events = []
+        for exchange in session.scalars(select(AssistantExchangeRecord).where(
+            AssistantExchangeRecord.owner_user_id == owner,
+            AssistantExchangeRecord.created_at > cutoff,
+            or_(~AssistantExchangeRecord.mode.like("capture%"),
+                AssistantExchangeRecord.source_item_id.in_(_owned_item_ids(owner))),
+        ).order_by(AssistantExchangeRecord.created_at.desc()).limit(100)):
+            source = _owned_item(session, exchange.source_item_id, owner) if exchange.source_item_id else None
+            if exchange.mode.startswith("capture") and source is None:
+                continue
+            events.append({"date": exchange.created_at, "title": source.raw_text if source and exchange.mode.startswith("capture") else exchange.user_text,
+                           "detail": "Saved capture" if exchange.mode.startswith("capture") else "Assistant request",
+                           "reply": exchange.reply_text})
+        for item in session.scalars(select(CommitmentRecord).where(
+            CommitmentRecord.owner_user_id == owner,
+            CommitmentRecord.updated_at > cutoff,
+        ).order_by(CommitmentRecord.updated_at.desc()).limit(100)):
+            events.append({"date": item.updated_at, "title": item.title,
+                           "detail": f"{item.status} · {item.kind.replace('_', ' ')} · {item.due_on or 'No date set'}"})
+        events.sort(key=lambda event: event["date"], reverse=True)
+        return {"items": events[:100]}
+
+
 class PersonalPreferenceRecord(Base):
     __tablename__ = "personal_preferences"
     owner_user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
@@ -177,6 +224,7 @@ class EmailAlertPreferenceRecord(Base):
     daily_hour = Column(Integer, nullable=False)
     enabled = Column(Integer, nullable=False, default=0)
     include_titles = Column(Integer, nullable=False, default=0)
+    provider = Column(Text, nullable=False, default="gmail", server_default="gmail")
 
 
 class EmailAlertDeliveryRecord(Base):
@@ -189,6 +237,14 @@ class EmailAlertDeliveryRecord(Base):
     kind = Column(Text, nullable=False)
     state = Column(Text, nullable=False)
     created_at = Column(Text, nullable=False)
+    provider = Column(Text, nullable=False, default="gmail", server_default="gmail")
+    due_at = Column(Text)
+    next_attempt_at = Column(Text)
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    message_id = Column(Text)
+    error_code = Column(Text)
+    updated_at = Column(Text)
+    payload_json = Column(Text, nullable=False, default="{}", server_default="{}")
 
 
 class PasswordCredentialRecord(Base):
@@ -209,6 +265,7 @@ class UserRecord(Base):
     email = Column(Text, nullable=False)
     display_name = Column(Text, nullable=False)
     auth_provider = Column(Text, nullable=False)
+    data_version = Column(Integer, nullable=False, default=0, server_default="0")
     created_at = Column(Text, nullable=False)
 
 
@@ -397,6 +454,9 @@ DEFAULT_TOPIC_NAMES = (
 
 def set_current_owner_id(owner_user_id: Optional[int]) -> None:
     _current_owner_id.set(owner_user_id)
+    with SessionLocal() as session:
+        version = session.scalar(select(UserRecord.data_version).where(UserRecord.id == owner_user_id)) if owner_user_id is not None else None
+    _current_data_version.set(version)
 
 
 def get_current_owner_id() -> Optional[int]:
@@ -409,6 +469,7 @@ def _user_to_dict(user: UserRecord) -> dict:
         "email": user.email,
         "display_name": user.display_name,
         "auth_provider": user.auth_provider,
+        "data_version": user.data_version,
         "created_at": user.created_at,
     }
 
@@ -463,6 +524,24 @@ class OwnerRequiredError(PermissionError):
     """No owner is bound to the current request; user data is off limits."""
 
 
+class PersonalDataResetError(RuntimeError):
+    """A request predates the owner's personal-data reset."""
+
+
+@event.listens_for(Session, "before_commit")
+def _reject_pre_reset_commit(session):
+    """Serialize local commits against reset, including requests already waiting on SQLite."""
+    owner = _current_owner_id.get()
+    if owner is None or session.info.get("personal_data_reset"):
+        return
+    connection = session.connection()
+    if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+        connection.exec_driver_sql("BEGIN IMMEDIATE")
+    current = connection.execute(select(UserRecord.data_version).where(UserRecord.id == owner)).scalar()
+    if current != _current_data_version.get():
+        raise PersonalDataResetError("Your personal data was cleared. Reload before continuing.")
+
+
 def require_owner_id() -> int:
     """Return the bound owner. Never falls back to Local Owner.
 
@@ -472,6 +551,10 @@ def require_owner_id() -> int:
     owner = get_current_owner_id()
     if owner is None:
         raise OwnerRequiredError("Authentication required.")
+    with SessionLocal() as session:
+        current = session.scalar(select(UserRecord.data_version).where(UserRecord.id == owner))
+    if current != _current_data_version.get():
+        raise PersonalDataResetError("Your personal data was cleared. Reload before continuing.")
     return owner
 
 
@@ -1999,8 +2082,11 @@ def _exchange_to_dict(session, row, owner):
                  if _valid_assistant_citation(session, c, owner)]
     category = session.scalar(select(NoteCategoryRecord).where(NoteCategoryRecord.owner_user_id == owner,
         NoteCategoryRecord.item_id == row.source_item_id)) if row.source_item_id else None
+    source = _owned_item(session, row.source_item_id, owner) if row.source_item_id else None
     return {
-        "id": row.id, "text": row.user_text, "reply": row.reply_text,
+        "id": row.id, "text": source.raw_text if source and row.mode.startswith("capture") else row.user_text, "reply": row.reply_text,
+        "can_manage_note": bool(source and source.item_type == "text"),
+        "note_deleted": row.mode.startswith("capture") and source is None,
         "mode": row.mode, "source_item_id": row.source_item_id,
         "created_at": row.created_at, "citations": citations,
         "meta": json.loads(row.meta_json),
@@ -2088,6 +2174,8 @@ def list_assistant_exchanges():
     with SessionLocal() as session:
         rows = session.scalars(select(AssistantExchangeRecord).where(
             AssistantExchangeRecord.owner_user_id == owner,
+            or_(~AssistantExchangeRecord.mode.like("capture%"),
+                AssistantExchangeRecord.source_item_id.in_(_owned_item_ids(owner))),
         ).order_by(AssistantExchangeRecord.id.desc()).limit(100)).all()
         return [_exchange_to_dict(session, row, owner) for row in reversed(rows)]
 
@@ -2188,11 +2276,11 @@ def get_email_alert_preferences():
     with SessionLocal() as session:
         row = session.get(EmailAlertPreferenceRecord, owner)
         return {key: getattr(row, key) for key in (
-            "address", "timezone_name", "daily_hour", "enabled", "include_titles"
+            "address", "timezone_name", "daily_hour", "enabled", "include_titles", "provider"
         )} if row else None
 
 
-def save_email_alert_preferences(address, timezone_name, daily_hour, include_titles, enabled=True):
+def save_email_alert_preferences(address, timezone_name, daily_hour, include_titles, enabled=True, provider="gmail"):
     owner = require_owner_id()
     with SessionLocal() as session:
         row = session.get(EmailAlertPreferenceRecord, owner)
@@ -2201,6 +2289,7 @@ def save_email_alert_preferences(address, timezone_name, daily_hour, include_tit
             session.add(row)
         row.address, row.timezone_name, row.daily_hour = address, timezone_name, daily_hour
         row.include_titles, row.enabled = int(include_titles), int(enabled)
+        row.provider = provider
         session.commit()
 
 
@@ -2210,7 +2299,7 @@ def list_email_alert_deliveries(local_day=None):
         query = select(EmailAlertDeliveryRecord).where(EmailAlertDeliveryRecord.owner_user_id == owner)
         if local_day:
             query = query.where(EmailAlertDeliveryRecord.local_day == local_day)
-        return [{key: getattr(row, key) for key in ("id", "local_day", "kind", "state", "created_at")}
+        return [{key: getattr(row, key) for key in ("id", "local_day", "kind", "state", "created_at", "provider", "attempts", "message_id", "error_code", "due_at", "next_attempt_at")}
                 for row in session.scalars(query.order_by(EmailAlertDeliveryRecord.id.desc()).limit(20))]
 
 

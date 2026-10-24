@@ -32,9 +32,9 @@
       data = await request('');
       if (forceRender === true || !byId('workSessions').querySelector('.session-editor')) renderSessions();
       const email = data.email;
-      byId('dayDeliveryStatus').textContent = email.connected && email.enabled ?
-        `Gmail connected · ${email.attempts_today}/${email.daily_cap} attempts today. Each session needs email opt-in. Emails and the digest share this cap.` :
-        'Session reminders are in-app. Connect Gmail in Apps for optional emails, or export a calendar alarm. Nothing is sent just by planning.';
+      byId('dayDeliveryStatus').textContent = email.provider === 'brevo' ?
+        (email.server_configured && email.enabled ? 'Brevo reminders enabled · verify the provider in Email reminders. Approve email per session; the server must stay running.' : 'Brevo is paused or needs configuration. Open Email reminders.') :
+        'Session reminders are in-app. Set up Brevo in Email reminders for optional emails, or export a calendar alarm. Nothing is sent just by planning.';
     } catch (error) { tell(error.message); }
     finally { loading = false; }
   }
@@ -85,7 +85,7 @@
       const resource = input('url', block.resource_url || '', 2000); resource.placeholder = 'https://…';
       const stamp = node('p', undefined, 'muted');
       const email = input('checkbox', '');
-      const consent = node('label', undefined, 'consent-label'); consent.append(email, document.createTextNode('Email me at this session time (optional). Uses my Gmail connection, privacy setting and shared daily cap.'));
+      const consent = node('label', undefined, 'consent-label'); consent.append(email, document.createTextNode('Email me at this session time (optional). Uses my configured email provider and privacy setting.'));
       const details = node('details'); details.append(node('summary', 'Suggested steps'));
       const list = node('ol'); for (const step of block.steps) list.append(node('li', step)); details.append(list);
       card.append(chosen, stamp, field('A first step I can actually start', first), field('Minutes for this session', length),
@@ -134,7 +134,7 @@
       if (note.stopped_after) card.append(node('p', 'Last time: ' + note.stopped_after, 'muted'));
       if (note.resource_url) { const link = node('a', 'Open my saved material ↗', 'source-link'); link.href = note.resource_url; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link); }
       card.append(node('p', !session.ready ? 'This commitment is now blocked. Review it before starting.' : session.email_reminder ?
-        'Email requested · requires Gmail connected, server awake, 08:00–20:00 in Gmail timezone, and quota remaining. No late email after 15 minutes.' :
+        (data.email.provider === 'brevo' ? 'Email requested · Brevo sends when due or catches up after server downtime. Check Email reminders for status.' : 'Email requested · enable Brevo in Email reminders before scheduled emails can send.') :
         'In-app session · email not requested. Calendar export is available.', 'muted'));
       const controls = node('div', undefined, 'card-actions');
       if (session.ready && session.state !== 'active') controls.append(action('Start this step', () => changeSession(session, 'start'), 'primary'));

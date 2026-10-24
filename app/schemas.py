@@ -46,6 +46,15 @@ class AssistantAISettings(BaseModel):
     model: str = Field(default="gpt-5-mini", min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9._-]+$")
     consent: bool
 
+    @field_validator("api_key", "model", mode="before")
+    @classmethod
+    def strip_ai_settings(cls, value):
+        if isinstance(value, str):
+            value = value.strip()
+            if any(character.isspace() or ord(character) < 32 for character in value):
+                raise ValueError("Key and model must not contain whitespace or control characters.")
+        return value
+
 
 class AssistantDraftRequest(BaseModel):
     instruction: str = Field(default="Write a short, polite follow-up.", min_length=1, max_length=500)
@@ -53,7 +62,8 @@ class AssistantDraftRequest(BaseModel):
 
 
 class EmailAlertsSetup(BaseModel):
-    address: str = Field(min_length=6, max_length=200, pattern=r"^[a-zA-Z0-9._%+-]+@(gmail|googlemail)\.com$")
+    address: str = Field(min_length=6, max_length=200, pattern=r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$")
+    provider: Literal["gmail", "brevo"] = "gmail"
     app_password: str = Field(default="", max_length=80)
     timezone_name: str = Field(default="UTC", min_length=1, max_length=80)
     daily_hour: int = Field(default=9, ge=8, le=19)
@@ -273,6 +283,18 @@ class TaskSnoozeRequest(BaseModel):
 
 class TaskReminderRequest(BaseModel):
     reminder_at: str = Field(min_length=8, max_length=32)
+
+    @field_validator("reminder_at")
+    @classmethod
+    def valid_reminder_time(cls, value):
+        from datetime import date, datetime
+        if len(value) == 10:
+            date.fromisoformat(value)  # Preserve existing date-only in-app reminders.
+        else:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if parsed.tzinfo is None:
+                raise ValueError("Include a timezone offset with the reminder time")
+        return value
 
 
 class CalendarPreviewRequest(BaseModel):

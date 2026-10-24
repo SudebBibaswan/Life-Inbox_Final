@@ -1,4 +1,5 @@
 import logging
+import os
 from contextlib import asynccontextmanager
 import threading
 from pathlib import Path
@@ -9,6 +10,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.assistant import router as assistant_router
+from app.personal_data import router as personal_data_router
+from app.note_management import router as note_management_router
 from app.accounts import router as accounts_router
 from app.integrations.email_alerts import router as email_alerts_router
 from app.integrations.apps import router as apps_router
@@ -54,6 +57,7 @@ from app.database import (
     get_organization_dashboard,
     init_db,
     OwnerRequiredError,
+    PersonalDataResetError,
     require_owner_id,
     list_items_from_db,
     list_notes_from_db,
@@ -116,19 +120,28 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app):
+    from app.personal_data import recover_interrupted_resets
+    recover_interrupted_resets()
     from app.integrations.email_alerts import run_worker
     stop = threading.Event()
     worker = threading.Thread(target=run_worker, args=(stop,), daemon=True, name="life-inbox-email")
-    worker.start()
+    enabled = os.getenv("LIFE_INBOX_EMAIL_WORKER_ENABLED", "true").lower() not in {"false", "0", "no"}
+    app.state.email_worker_enabled = enabled
+    app.state.email_worker = worker if enabled else None
+    if enabled:
+        worker.start()
     try:
         yield
     finally:
         stop.set()
-        worker.join(timeout=1)
+        if enabled:
+            worker.join(timeout=1)
 
 
 app = FastAPI(title="Life Inbox", lifespan=lifespan)
 app.include_router(assistant_router)
+app.include_router(personal_data_router)
+app.include_router(note_management_router)
 app.include_router(accounts_router)
 app.include_router(email_alerts_router)
 app.include_router(apps_router)
@@ -171,6 +184,11 @@ def _is_local_environment() -> bool:
 @app.exception_handler(OwnerRequiredError)
 async def owner_required_handler(request, exc):
     return JSONResponse(status_code=401, content={"detail": "Authentication required."})
+
+
+@app.exception_handler(PersonalDataResetError)
+async def personal_data_reset_handler(request, exc):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
 
 
 @app.middleware("http")

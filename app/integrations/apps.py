@@ -13,7 +13,9 @@ def apps(request: Request):
     from app import assistant_ai as ai
     from app.integrations.email_alerts import alert_status
     email = alert_status()
-    return {"gmail": {"connected": email["connected"], "enabled": bool((email["preferences"] or {}).get("enabled")),
+    return {"email": {"provider": "brevo", "server_configured": email["server_configured"],
+                       "enabled": bool((email["preferences"] or {}).get("enabled")) and email["provider"] == "brevo"},
+            "gmail": {"connected": email["connected"], "provider": email.get("provider", "gmail"), "enabled": bool((email["preferences"] or {}).get("enabled")),
                       "attempts_today": email["attempts_today"], "daily_cap": email["daily_cap"]},
             "calendar": {"mode": "file_export", "live_connected": False}, "ai": ai.status(request)}
 

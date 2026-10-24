@@ -26,11 +26,11 @@ function notify(message) {
 async function api(path, options = {}) {
   const response = await fetch(path, options);
   if (!response.ok) {
-    let detail;
-    try { detail = (await response.json()).detail; } catch { /* Keep a readable fallback. */ }
+    let detail, aiError;
+    try { const body = await response.json(); detail = body.detail; aiError = body.ai_error; } catch { /* Keep a readable fallback. */ }
     const failure = new Error(typeof detail === 'string' ? detail :
       response.status === 401 ? 'Please sign in to open this workspace.' : 'That didn’t work. Please try again.');
-    failure.status = response.status; throw failure;
+    failure.status = response.status; failure.aiError = aiError; throw failure;
   }
   return response.status === 204 ? null : response.json();
 }
@@ -123,24 +123,43 @@ function commitmentCard(item) {
 }
 function renderMessages() {
   const root = $('messages'); root.replaceChildren();
-  $('conversationEmpty').hidden = state.messages.length > 0;
-  for (const message of state.messages) {
+  const visible = state.messages.filter(message => !message.note_deleted);
+  $('conversationEmpty').hidden = visible.length > 0;
+  for (const message of visible) {
     const row = el('article', 'exchange');
-    row.append(el('div', 'message-meta', `YOU · ${dateLabel(message.created_at)}`), el('div', 'message-user', message.text));
-    const name = el('div', 'assistant-label'); name.append(el('span', '', '✦'), document.createTextNode('Life Inbox'));
-    row.append(name, el('p', 'message-reply', message.reply));
+    const time = el('time', 'message-meta', dateLabel(message.created_at));
+    time.dateTime = message.created_at;
+    row.append(time, el('div', 'message-user', message.text));
+    const genericSave = new Set([
+      'Saved to your memory. No new commitments were suggested.',
+      'Saved to your memory. No new commitments were suggested; matching confirmed plans stay unchanged.'
+    ]);
+    const reply = el('p', genericSave.has(message.reply) ? 'message-reply saved-status' : 'message-reply',
+      genericSave.has(message.reply) ? 'Saved' : message.reply);
+    reply.setAttribute('aria-label', 'Assistant response');
+    row.append(reply);
+    const sources = el('div', 'message-sources');
     if (message.source_item_id) {
-      row.append(button('Saved original ↗', 'source-link message-source', () => showSource(message.source_item_id)),
+      sources.append(button('View note ↗', 'source-link', () => showSource(message.source_item_id)),
         button(message.note_category ? `Category: ${message.note_category} · change` : 'Choose a note category', 'source-link', () =>
           document.dispatchEvent(new CustomEvent('lifeInbox:category', {detail: {itemId: message.source_item_id, category: message.note_category}}))));
+      if (message.can_manage_note) sources.append(
+        button('Edit', 'source-link', () => editSavedNote(message.source_item_id)),
+        button('Delete', 'source-link note-delete', () => deleteSavedNote(message.source_item_id)));
     }
-    for (const citation of message.citations) {
-      row.append(button(`Source: ${citation.title || 'Saved item'}${citation.commitment_id ? ' · Confirmed plan' : ''}`, 'source-link citation', () => citation.commitment_id ? showCommitment(citation.commitment_id) : showSource(citation.item_id)));
+    const seen = new Set(message.source_item_id ? [`item:${message.source_item_id}`] : []);
+    for (const citation of message.citations || []) {
+      const key = citation.commitment_id ? `plan:${citation.commitment_id}` : `item:${citation.item_id}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      sources.append(button(`Source: ${citation.title || 'Saved item'}${citation.commitment_id ? ' · Confirmed plan' : ''}`, 'source-link', () => citation.commitment_id ? showCommitment(citation.commitment_id) : showSource(citation.item_id)));
     }
+    if (seen.size > 3) {
+      const details = el('details', 'message-source-details');
+      details.append(el('summary', '', `${seen.size} sources`), sources); row.append(details);
+    } else if (sources.childElementCount) row.append(sources);
     const meta = message.meta || {};
-    const modeLabel = message.mode.includes('live') ? 'Live AI' : message.mode === 'ask_commitments' ? 'Confirmed records' : 'Local mode';
-    row.append(el('p', 'ai-message-meta' + (meta.fallback ? ' fallback' : ''),
-      [modeLabel, meta.retrieval === 'hybrid' ? 'Meaning + word search' : '', meta.cache_hits ? `${meta.cache_hits} cached passages` : '', meta.fallback || ''].filter(Boolean).join(' · ')));
+    if (meta.fallback) row.append(el('p', 'ai-message-meta fallback', meta.fallback));
     for (const item of state.commitments.filter((item) => item.exchange_id === message.id && item.status === 'proposed')) row.append(commitmentCard(item));
     root.append(row);
   }
@@ -252,20 +271,50 @@ function updateFocusClock() {
 }
 document.querySelectorAll('[data-pace]').forEach((node) => node.addEventListener('click', () => setPace(node.dataset.pace)));
 setInterval(updateFocusClock, 1000);
-function renderActivity() {
-  const events = state.messages.map((m) => ({date: m.created_at, title: m.text, detail:
-    m.mode.startsWith('capture') ? 'Original saved to Memory' : m.mode.startsWith('command') ? 'Requested a plan change' : 'Asked your saved memory', reply: m.reply}));
-  for (const item of state.commitments) events.push({date: item.updated_at, title: item.title,
-    detail: `${statusLabel(item)} · ${kindLabel(item.kind)} · ${dateLabel(item.due_on)}`});
-  events.sort((a, b) => b.date.localeCompare(a.date));
+let activityGeneration = 0;
+let activityClearing = false;
+async function renderActivity(throwOnError = false) {
+  if (activityClearing && !throwOnError) return;
+  const generation = ++activityGeneration;
+  try {
+  const {items: events} = await api('/api/assistant/activity', {cache: 'no-store'});
+  if (generation !== activityGeneration) return;
   $('activityList').replaceChildren(...events.slice(0, 100).map((event) => {
     const row = el('article', 'activity-item'), content = el('div');
     content.append(el('h3', '', event.title), el('p', '', `${event.detail} · ${dateLabel(event.date)}`));
     if (event.reply) content.append(el('p', '', event.reply));
     row.append(el('span', 'activity-dot'), content); return row;
   }));
-  if (!events.length) $('activityList').append(emptyState('A fresh start.', 'Your saved thoughts and commitment updates will appear here.'));
+  if (!events.length) $('activityList').append(emptyState("You're all caught up.", 'New activity will appear here.'));
+  } catch (error) {
+    if (generation !== activityGeneration) return;
+    if (throwOnError === true) throw error;
+    $('activityList').replaceChildren(el('p', 'error', error.message), button('Retry', 'secondary', renderActivity));
+  }
 }
+function confirmClearActivity() {
+  const root = openDialog('Clear your activity history?');
+  root.append(el('p', '', 'This will remove old entries from your Activity feed. Your original notes, tasks, commitments, and saved information will remain unchanged.'));
+  const status = el('p', 'error'); status.setAttribute('role', 'status');
+  const actions = el('div', 'dialog-actions');
+  const cancel = button('Cancel', 'secondary', () => $('detailDialog').close());
+  const clear = button('Clear Activity', 'secondary clear-activity', async () => {
+    if (activityClearing) return;
+    activityClearing = true;
+    ++activityGeneration;
+    clear.disabled = true; cancel.disabled = true; status.textContent = 'Clearing activity…';
+    try {
+      await api('/api/assistant/activity/clear', jsonOptions('POST', {confirm: true}));
+      await renderActivity(true);
+      $('detailDialog').close();
+      notify('Activity history cleared.');
+    } catch (error) { status.textContent = error.message; }
+    finally { activityClearing = false; clear.disabled = false; cancel.disabled = false; }
+  });
+  actions.append(cancel, clear); root.append(status, actions);
+  cancel.focus();
+}
+$('clearActivity').addEventListener('click', confirmClearActivity);
 async function refreshCommitments() {
   const result = await api('/api/assistant/commitments');
   state.commitments = result.items; state.today = result.reference_date;
@@ -394,6 +443,7 @@ function switchView() {
   $('breadcrumb').textContent = `Your space / ${view[0].toUpperCase() + view.slice(1)}`;
   if (view === 'memory' && state.user) loadMemory();
   if (view === 'apps' && state.user) loadApps();
+  if (view === 'activity' && state.user) renderActivity();
 }
 async function showCommitment(id) {
   const root = openDialog('Your confirmed plan');
@@ -476,9 +526,13 @@ async function openAISettings() {
     event.preventDefault(); connect.disabled = true; error.textContent = 'Testing connection…';
     const candidate = key.value; key.value = '';
     try {
-      await api('/api/assistant/ai/settings', jsonOptions('POST', {api_key: candidate, model: model.value, consent: consent.checked}));
-      await refreshAI(); $('detailDialog').close(); notify('AI connected. Your next request can use live AI.');
-    } catch (failure) { error.textContent = failure.message; }
+      const result = await api('/api/assistant/ai/settings', jsonOptions('POST', {api_key: candidate, model: model.value, consent: consent.checked}));
+      await refreshAI(); $('detailDialog').close(); notify('AI connected. ' + (result.notice || 'Your next request can use live AI.'));
+    } catch (failure) {
+      const diagnostic = failure.aiError;
+      error.textContent = failure.message + (diagnostic ? '\n' + [diagnostic.category, diagnostic.stage,
+        diagnostic.code, diagnostic.diagnostic_id && 'Diagnostic ' + diagnostic.diagnostic_id].filter(Boolean).join(' · ') : '');
+    }
     finally { connect.disabled = false; }
   });
   root.append(form);
@@ -489,65 +543,10 @@ async function openAISettings() {
   }));
 }
 async function openEmailSettings() {
-  const root = openDialog('A gentle email check-in.');
-  root.append(el('p', 'ai-settings-copy', 'Use your existing personal Gmail account to send reminders to yourself. No paid service, SMS credits, domain, or AI calls are required. Your computer must be awake and Life Inbox running; the browser can be closed.'));
-  let result;
-  try { result = await api('/api/alerts/email/settings'); }
-  catch (error) { root.append(el('p', 'error', error.message)); return; }
-  const prefs = result.preferences || {};
-  const stateLabel = result.connected && prefs.enabled ? 'Connected' : prefs.enabled ? 'Reconnect after server restart or sign-out' : 'Off';
-  root.append(el('div', 'ai-usage', `${stateLabel} · ${result.attempts_today}/${result.daily_cap} email attempts today. One digest a day for due or overdue plans, plus session emails you separately approve in Today. Sends run between 08:00 and 20:00 in your chosen timezone. All emails, tests and failures share the three-attempt cap.`));
-  const help = el('a', 'source-link', 'Create a Google app password ↗');
-  help.href = 'https://support.google.com/accounts/answer/185833'; help.target = '_blank'; help.rel = 'noopener noreferrer';
-  root.append(help, el('p', 'ai-settings-copy', 'Google requires 2-Step Verification for an app password. Some accounts do not support it. Use a dedicated app password, never your normal Gmail password. It stays in server memory and is forgotten on sign-out, pause, or restart.'));
-  const form = el('form', 'edit-form');
-  function field(label, input) { const wrapper = el('label', '', label); wrapper.append(input); return wrapper; }
-  const address = el('input'); address.type = 'email'; address.required = true; address.value = prefs.address || ''; address.placeholder = 'you@gmail.com'; address.maxLength = 200;
-  const password = el('input'); password.type = 'password'; password.autocomplete = 'off'; password.maxLength = 80; password.placeholder = result.connected ? 'Leave blank to keep the current connection' : '16-character Google app password'; password.required = !result.connected;
-  const zone = el('input'); zone.value = prefs.timezone_name || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'; zone.required = true; zone.maxLength = 80;
-  const hour = el('select');
-  for (let value = 8; value <= 19; value++) { const option = el('option', '', String(value).padStart(2, '0') + ':00'); option.value = String(value); hour.append(option); }
-  hour.value = String(prefs.daily_hour ?? 9);
-  const titles = el('input'); titles.type = 'checkbox'; titles.checked = !!prefs.include_titles;
-  const titlesLabel = el('label', 'consent-label'); titlesLabel.append(titles, document.createTextNode('Include titles, next steps and saved resource links in my emails. Leave off for counts and generic reminders only.'));
-  const consent = el('input'); consent.type = 'checkbox'; consent.required = true;
-  const consentLabel = el('label', 'consent-label'); consentLabel.append(consent, document.createTextNode('Allow Life Inbox to email my own Gmail account with a daily digest of due and overdue confirmed plans.'));
-  const status = el('p', 'error'); status.setAttribute('role', 'status');
-  const save = el('button', 'primary', result.connected ? 'Save email settings' : 'Connect Gmail & enable reminders'); save.type = 'submit';
-  form.append(field('My Gmail address (sender and recipient)', address), field('Google app password', password), field('My timezone', zone), field('Daily check-in hour', hour), titlesLabel, consentLabel, status, save);
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault(); save.disabled = true; status.textContent = 'Checking the Gmail connection. No test email is sent yet…';
-    const candidate = password.value; password.value = '';
-    try {
-      await api('/api/alerts/email/settings', jsonOptions('POST', {address: address.value, app_password: candidate,
-        timezone_name: zone.value, daily_hour: Number(hour.value), include_titles: titles.checked, consent: consent.checked}));
-      await openEmailSettings();
-    } catch (error) { status.textContent = error.message; }
-    finally { save.disabled = false; }
-  });
-  root.append(form);
-  if (result.connected && prefs.enabled) {
-    const actions = el('div', 'dialog-actions');
-    const testKey = crypto.randomUUID();
-    actions.append(button('Send a test email to myself', 'secondary', async (event) => {
-      const control = event.currentTarget; control.disabled = true; status.textContent = 'Sending the test you requested…';
-      try { const sent = await api('/api/alerts/email/test', jsonOptions('POST', {request_key: testKey, confirm: true})); status.textContent = sent.message; }
-      catch (error) { status.textContent = error.message; }
-      finally { control.disabled = false; }
-    }));
-    actions.append(button('Pause & forget app password', 'secondary', async (event) => {
-      const control = event.currentTarget; control.disabled = true;
-      try { await api('/api/alerts/email/settings', {method: 'DELETE'}); await openEmailSettings(); }
-      catch (error) { status.textContent = error.message; control.disabled = false; }
-    }));
-    root.append(actions);
-  }
-  if (result.history.length) {
-    const history = el('details', 'workspace-details'); history.append(el('summary', '', 'Recent email attempts'));
-    for (const item of result.history.slice(0, 5)) history.append(el('p', '', `${item.local_day} · ${item.kind} · ${item.state}`));
-    history.append(el('p', '', 'Accepted means Gmail accepted the message, not proof that it reached your inbox. Uncertain attempts are not retried automatically.'));
-    root.append(history);
-  }
+  const root = openDialog('Email reminders · Brevo');
+  root.append(el('p', 'muted', 'Loading reminder settings…'));
+  try { renderBrevoSettings(await api('/api/alerts/email/settings', {cache: 'no-store'})); }
+  catch (error) { root.replaceChildren(el('p', 'error', error.message), button('Retry', 'secondary', openEmailSettings)); }
 }
 function showAccountGate() {
   $('authGate').hidden = false; $('workspaceShell').hidden = true;
@@ -561,7 +560,7 @@ function openAccountSettings() {
   if (!state.user || state.user.auth_provider !== 'password') { showAccountGate(); return; }
   const root = openDialog('Your private account');
   root.append(el('p', 'ai-settings-copy', `${state.user.display_name} · ${state.user.email}`),
-    el('p', 'ai-settings-copy', 'Signing out revokes your password-account sessions and forgets the connected AI key and Gmail app password. Your saved plans remain.'),
+    el('p', 'ai-settings-copy', 'Signing out revokes your password-account sessions and forgets connected session credentials. Your saved plans remain.'),
     button('Sign out', 'primary', async () => {
       try { await api('/api/auth/logout', {method: 'POST'}); location.reload(); } catch (error) { notify(error.message); }
     }));
@@ -595,8 +594,9 @@ async function loadApps() {
       const node = el('article', 'app-card');
       node.append(el('span', 'pill', badge), el('h2', '', name), el('p', '', text), button(label, 'primary', action)); root.append(node);
     }
-    card('Gmail reminders', apps.gmail.connected && apps.gmail.enabled ? 'Connected · self-email' : 'Not connected',
-      `A daily digest and separately approved work-session reminders. ${apps.gmail.attempts_today}/${apps.gmail.daily_cap} shared attempts today. Existing personal Gmail account required. No AI or paid messaging service.`, 'Manage email reminders', openEmailSettings);
+    const email = apps.email || apps.gmail;
+    card('Email reminders · Brevo', email.server_configured ? 'Server settings present · verify' : 'Server setup required',
+      'Approved session emails and timed task reminders. Pending work survives server restarts. Review configuration and delivery history.', 'Manage email reminders', openEmailSettings);
     card('Calendar reminders', 'File export · not live sync',
       'Export a confirmed plan with an alarm for Google, Apple or Outlook Calendar. Import the file and check notifications in that calendar. No account access or automatic calendar writes.', 'Prepare a calendar reminder', () => openCalendarExport());
     card('OpenAI', apps.ai.connected ? 'Connected · API use may be billed' : 'Optional · local mode available',
@@ -692,6 +692,12 @@ $('composer').addEventListener('submit', async (event) => {
   finally { state.busy = false; $('sendMessage').disabled = false; $('processing').hidden = true; }
 });
 $('messageText').addEventListener('keydown', (event) => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) $('composer').requestSubmit(); });
+function resizeComposer() {
+  const text = $('messageText');
+  text.style.height = 'auto'; text.style.height = Math.min(text.scrollHeight || 64, 160) + 'px';
+}
+$('messageText').addEventListener('input', resizeComposer);
+document.addEventListener('lifeInbox:draftSaved', resizeComposer);
 document.querySelectorAll('[data-intent]').forEach((node) => node.addEventListener('click', () => setIntent(node.dataset.intent)));
 document.querySelectorAll('[data-example]').forEach((node) => node.addEventListener('click', () => { setIntent('capture'); $('messageText').value = node.dataset.example; $('messageText').focus(); }));
 document.querySelectorAll('[data-filter]').forEach((node) => node.addEventListener('click', () => {

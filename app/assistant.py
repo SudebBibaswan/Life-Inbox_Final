@@ -17,6 +17,31 @@ def settings():
     return {"timezone": str(configured_timezone()), "reminder_delivery": "in_app"}
 
 
+@router.get("/activity")
+def activity(response: Response):
+    from app import database as db
+    response.headers["Cache-Control"] = "no-store"
+    return db.list_activity_history()
+
+
+@router.post("/activity/clear")
+def clear_activity(payload: dict, request: Request):
+    from app import database as db
+    from urllib.parse import urlparse
+    db.require_owner_id()
+    origin = request.headers.get("origin")
+    if request.headers.get("sec-fetch-site") == "cross-site" or (
+        origin and (urlparse(origin).netloc != request.url.netloc or urlparse(origin).scheme != request.url.scheme)
+    ):
+        raise HTTPException(403, "Clear activity from this application.")
+    if payload.get("confirm") is not True:
+        raise HTTPException(400, "Confirm before clearing your activity history.")
+    try:
+        return db.clear_activity_history()
+    except Exception:
+        raise HTTPException(500, "Unable to clear activity. Please try again.") from None
+
+
 @router.get("/ai/settings")
 def ai_settings(request: Request, response: Response):
     from app import assistant_ai as ai
@@ -38,11 +63,18 @@ async def connect_ai(request: Request, response: Response):
         raise HTTPException(400, "Please confirm that selected content can be sent to OpenAI.")
     try:
         tested = await run_in_threadpool(ai.test_key, payload.api_key.strip(), payload.model)
-    except Exception:
-        raise HTTPException(400, "Connection failed. Check your key, model access, connection and API balance. The key was not saved.") from None
-    ai.remember(request, response, payload.api_key.strip(), payload.model, tested)
+    except Exception as error:
+        from app.ai_diagnostics import connection_error_response
+        return connection_error_response(error, payload.api_key.strip())
+    try:
+        ai.remember(request, response, payload.api_key.strip(), payload.model, tested)
+    except HTTPException:
+        raise
+    except Exception as error:
+        from app.ai_diagnostics import connection_error_response
+        return connection_error_response(error, payload.api_key.strip(), "credential_storage")
     response.headers["Cache-Control"] = "no-store"
-    return {"connected": True, "model": payload.model, "mode": "live"}
+    return {"connected": True, "model": payload.model, "mode": "live", "notice": tested.connection_notice}
 
 
 @router.delete("/ai/settings")

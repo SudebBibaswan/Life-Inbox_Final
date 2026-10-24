@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -30,6 +31,21 @@ def alembic_config(database_path: Path) -> Config:
     config.set_main_option("script_location", str(PROJECT_ROOT / "migrations"))
     config.set_main_option("sqlalchemy.url", f"sqlite:///{database_path}")
     return config
+
+
+def test_brevo_upgrade_preserves_existing_gmail_preferences_and_receipts(tmp_path, monkeypatch):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    database_path = tmp_path / "gmail_before_brevo.db"
+    config = alembic_config(database_path)
+    command.upgrade(config, "0019_activity_history")
+    with sqlite3.connect(database_path) as connection:
+        owner = connection.execute("SELECT id FROM users ORDER BY id LIMIT 1").fetchone()[0]
+        connection.execute("INSERT INTO email_alert_preferences (owner_user_id,address,timezone_name,daily_hour,enabled,include_titles) VALUES (?,'owner@gmail.com','UTC',9,1,0)", (owner,))
+        connection.execute("INSERT INTO email_alert_deliveries (owner_user_id,dedupe_key,local_day,kind,state,created_at) VALUES (?,'existing-test','2030-01-02','test','accepted','2030-01-02T12:00:00+00:00')", (owner,))
+    command.upgrade(config, "head")
+    with sqlite3.connect(database_path) as connection:
+        assert connection.execute("SELECT address,enabled,provider FROM email_alert_preferences").fetchone() == ("owner@gmail.com", 1, "gmail")
+        assert connection.execute("SELECT state,provider,attempts,payload_json FROM email_alert_deliveries").fetchone() == ("accepted", "gmail", 0, "{}")
 
 
 def test_upgrade_creates_inbox_items_in_empty_database(tmp_path, monkeypatch):
@@ -156,7 +172,7 @@ def test_upgrade_creates_inbox_items_in_empty_database(tmp_path, monkeypatch):
                 text("SELECT version_num FROM alembic_version")
             )
             topic_count = connection.scalar(text("SELECT COUNT(*) FROM topics"))
-        assert revision == "0017_daily_loop"
+        assert revision == ScriptDirectory.from_config(alembic_config(database_path)).get_current_head()
         assert topic_count >= 9
     finally:
         engine.dispose()
@@ -257,7 +273,7 @@ def test_upgrade_adopts_legacy_database_without_changing_notes(
             for note_id, note_text, created_at in existing_notes
         ]
         assert next_id == 10
-        assert revision == "0017_daily_loop"
+        assert revision == ScriptDirectory.from_config(alembic_config(database_path)).get_current_head()
     finally:
         engine.dispose()
 
@@ -343,7 +359,7 @@ def test_upgrade_consolidates_tasks_that_share_a_source(tmp_path, monkeypatch):
             )
         ]
         assert [tuple(link) for link in links] == [(1, 1)]
-        assert revision == "0017_daily_loop"
+        assert revision == ScriptDirectory.from_config(alembic_config(database_path)).get_current_head()
 
         # Milestone 2 drops the one-task-per-source unique index so one
         # inbox item may source multiple durable tasks.
@@ -475,7 +491,7 @@ def test_topic_uniqueness_is_per_owner_and_keeps_existing_rows(
         assert "UNIQUE (name)" not in create_sql
         assert [tuple(row) for row in migrated] == [tuple(row) for row in before]
         assert sequence >= max(row.id for row in before)
-        assert revision == "0017_daily_loop"
+        assert revision == ScriptDirectory.from_config(alembic_config(database_path)).get_current_head()
 
         with engine.begin() as connection:
             connection.execute(

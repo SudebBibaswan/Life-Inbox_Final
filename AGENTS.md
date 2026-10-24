@@ -47,7 +47,7 @@ Explain the existing behavior and the smallest plan. Wait for approval when the 
 
 Canonical routes include `/api/items`, `/api/analyze`, `/api/tasks`, `/api/search`, and `/api/ask`. `/api/notes` is a deprecated adapter over the same items. Deeper notes are in `docs/architecture.md`.
 
-Local defaults when variables are unset: SQLite at `sqlite:///./data/life_inbox.db` (Alembic’s `alembic.ini` uses `sqlite:///data/life_inbox.db` from the repo root), uploads in `data/uploads/`, `LIFE_INBOX_ENV=local`. Dev Login is **on** unless `LIFE_INBOX_ALLOW_DEV_LOGIN` is `false`, `0`, or `no`. The student quick start turns it off for the first run and documents how to turn it on. It is passwordless local sign-in, not production authentication. The process does not load a `.env` file.
+Local defaults when variables are unset: SQLite at `sqlite:///./data/life_inbox.db` (Alembic’s `alembic.ini` uses `sqlite:///data/life_inbox.db` from the repo root), uploads in `data/uploads/`, `LIFE_INBOX_ENV=local`. Dev Login is **on** unless `LIFE_INBOX_ALLOW_DEV_LOGIN` is `false`, `0`, or `no`. The student quick start turns it off for the first run and documents how to turn it on. It is passwordless local sign-in, not production authentication. Startup loads the repository-root `.env` before application imports; nonempty process credentials take precedence. Blank Brevo variables may fall back to `.env`; precedence for database/auth/other variables is unchanged. Restart after changing the file. Tests disable developer `.env` loading.
 
 On your own laptop, at `127.0.0.1` only, an unset `LIFE_INBOX_SESSION_SECRET` may use the built-in local default. If the app is reachable by another person, or it is deployed, set a private `LIFE_INBOX_SESSION_SECRET` and do not commit it.
 

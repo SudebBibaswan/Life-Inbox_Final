@@ -36,8 +36,9 @@ def documents():
         docs.append({"id": f"item-{passage.item_id}-{index}", "item_id": passage.item_id,
             "commitment_id": None, "title": passage.title, "text": passage.passage + note,
             "kind": "historical capture" if linked else passage.source_kind, "updated_at": ""})
-    # Bound work per request. Commitments come first; no paid whole-inbox prompt.
-    return docs[:400]
+    # Lexical recall covers every owned source, including older edited notes.
+    # Embedding generation remains independently bounded in retrieve().
+    return docs
 
 
 def terms(text):

@@ -144,6 +144,7 @@
     if (results[1].status === 'fulfilled') setDefaults(results[1].value);
     if (results[0].status === 'fulfilled') {
       const next = results[0].value, root = $('nextAction'); root.hidden = false;
+      root.closest('.next-action-details').hidden = false;
       root.replaceChildren(el('p', 'A USEFUL PLACE TO PICK UP', 'eyebrow'), el('h2', next.title), el('p', next.next_step), el('p', next.reason, 'muted'), button(next.label, () => {
         if (next.action === 'capture') { text.focus(); return; }
         location.hash = 'today';

@@ -5,11 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#244d40">
   <title>Life Inbox</title>
-  <link rel="stylesheet" href="/static/assistant.css">
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1">
+  <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon-32x32.png?v=1">
+  <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48 64x64" href="/static/favicon.ico?v=1">
+  <link rel="stylesheet" href="/static/assistant.css?v=compact-conversation-1">
+  <link rel="stylesheet" href="/static/conversation.css?v=1">
   <script src="/static/pagination_state.js" defer></script>
-  <script src="/static/assistant.js" defer></script>
-  <script src="/static/day_loop.js" defer></script>
-  <script src="/static/writing_help.js" defer></script>
+  <script src="/static/assistant.js?v=ai-diagnostics-1" defer></script>
+  <script src="/static/note_management.js?v=1" defer></script>
+  <script src="/static/brevo_settings.js?v=verified-enable-2" defer></script>
+  <script src="/static/day_loop.js?v=brevo-only-1" defer></script>
+  <script src="/static/writing_help.js?v=compact-conversation-1" defer></script>
+  <script src="/static/data_management.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -47,27 +54,28 @@
       <section id="view-conversation" class="view">
         <div class="conversation-layout">
           <div class="conversation-main">
-            <div class="page-heading"><p id="personalGreeting" class="eyebrow">ROOM TO THINK</p><h1>A little less on your mind.</h1><p>Remember the context. Notice what changed. Take the next step.</p></div>
-            <a href="#today" class="daily-entry">Have a little time? Plan a work session →</a>
-            <section id="nextAction" class="pace-panel" aria-label="Your next useful action" hidden></section>
+            <header class="conversation-heading"><h1>Assistant</h1><span id="personalGreeting" class="sr-only">ROOM TO THINK</span><a href="#today" class="source-link">Plan my day →</a></header>
+            <div class="conversation-scroll" tabindex="0" role="region" aria-label="Conversation messages">
             <div id="conversationEmpty" class="welcome-card">
-              <span class="welcome-symbol" aria-hidden="true">✦</span><h2>Your loose ends have a home.</h2>
-              <p>A promise, a passing idea, something you’re waiting for.<br>Start wherever you are.</p>
+              <h2>What can I help you with?</h2>
               <div class="suggestion-chips">
                 <button type="button" data-example="Send Meera the revised proposal tomorrow. Waiting for Acme to send the brand assets Friday.">Keep track of a promise <span>↗</span></button>
                 <button type="button" data-example="Remind me to renew my insurance next Friday.">Bring something back later <span>↗</span></button>
                 <button type="button" data-example="The book Priya recommended is The Design of Everyday Things.">Remember a small detail <span>↗</span></button>
               </div>
+              <div class="prompt-shortcuts"><button type="button" data-question="What needs attention today?">What needs me today?</button><button type="button" data-question="What am I waiting for?">What am I waiting for?</button></div>
+              <details class="next-action-details" hidden><summary>A useful next step</summary><section id="nextAction" class="pace-panel" aria-label="Your next useful action" hidden></section></details>
             </div>
             <div id="messages" class="messages" aria-label="Saved conversation"></div>
-            <div id="processing" class="processing" role="status" hidden><span class="pulse"></span> Making a little room…</div>
+            <div id="processing" class="processing" role="status" hidden><span class="pulse"></span> Working…</div>
+            </div>
             <form id="composer" class="composer">
               <div class="composer-modes" role="group" aria-label="Message purpose"><button type="button" class="selected" data-intent="capture" aria-pressed="true">Save a thought</button><button type="button" data-intent="ask" aria-pressed="false">Ask my memory</button><button type="button" data-intent="command" aria-pressed="false">Change a plan</button></div>
               <div id="commandContext" class="command-context" hidden></div>
               <label class="sr-only" for="messageText">Your message</label>
-              <textarea id="messageText" rows="3" maxlength="2000" spellcheck="true" placeholder="What would you like to get off your mind?" required></textarea>
-              <div id="captureCategoryField" class="writing-controls"><label for="captureCategory">Where should this note go?</label><select id="captureCategory"><option value="">Leave unfiled</option><option value="work">Work</option><option value="study">Study</option><option value="personal">Personal</option><option value="ideas">Ideas</option><option value="admin">Life admin</option></select></div>
-              <details id="writingTools" class="writing-tools"><summary>Writing help · suggestions stay optional</summary>
+              <textarea id="messageText" rows="2" maxlength="2000" spellcheck="true" placeholder="What would you like to get off your mind?" required aria-describedby="composerHint"></textarea>
+              <div id="captureCategoryField" class="writing-controls"><label for="captureCategory">Where should this note go?</label><select id="captureCategory" class="note-destination"><option value="">Leave unfiled</option><option value="work">Work</option><option value="study">Study</option><option value="personal">Personal</option><option value="ideas">Ideas</option><option value="admin">Life admin</option></select></div>
+              <details id="writingTools" class="writing-tools"><summary>Writing help</summary>
                 <div class="card-actions"><button id="checkWriting" type="button" class="secondary">Check with AI</button><button id="openPersonalization" type="button" class="secondary">What helps me</button></div>
                 <label class="consent-label"><input id="autoWriting" type="checkbox">Live AI while typing this session. Send unsaved drafts and selected saved context after a pause; API use may be billed.</label>
                 <p class="muted">Local hints appear after a pause. Check with AI asks for permission before sending. Suggestions never change your words automatically.</p>
@@ -75,10 +83,8 @@
               <div id="writingHelp" class="writing-help" aria-label="Optional writing suggestions" hidden></div>
               <div class="composer-footer"><span id="composerHint">Thoughts stay saved. You decide which suggestions become commitments.</span><button id="sendMessage" class="primary" type="submit">Save thought <span aria-hidden="true">↑</span></button></div>
             </form>
-            <p class="composer-note"><span id="aiExplanation">Local suggestions. Source-backed answers. Connect AI for deeper understanding.</span><a href="/inbox">Voice & file capture ↗</a></p>
-            <div class="prompt-shortcuts"><button type="button" data-question="What needs attention today?">What needs me today?</button><button type="button" data-question="What am I waiting for?">What’s holding things up?</button><span>⌘ / Ctrl + Enter to send</span></div>
+            <p class="composer-note"><span><span id="aiExplanation" class="sr-only">Local suggestions. Source-backed answers. Connect AI for deeper understanding.</span>Ctrl / ⌘ + Enter to send</span><a href="/inbox">Voice & file capture ↗</a></p>
           </div>
-          <aside class="day-preview"><div class="preview-heading"><span class="eyebrow">A GENTLE HEAD START</span><span aria-hidden="true">☀</span></div><h2>Your day, at a glance.</h2><p id="previewDate" class="muted"></p><div id="daySummary"></div><div id="progressNote" class="progress-note"></div><a class="text-link" href="#today">Make room for today <span>→</span></a><div class="preview-footnote">Want an email check-in? Enable Email reminders. Your computer must be awake and this server running.</div></aside>
         </div>
       </section>
 
@@ -105,6 +111,7 @@
         <section id="oneThing" class="pace-panel" aria-label="One thing at a time" hidden></section>
         <div id="smartBriefing" class="smart-briefing"></div>
         <div id="todayStats" class="stats-row"></div>
+        <details class="day-preview"><summary>Day summary and progress</summary><p id="previewDate" class="muted"></p><div id="daySummary"></div><div id="progressNote" class="progress-note"></div></details>
         <div class="filter-bar" role="group" aria-label="Filter commitments">
           <button data-filter="focus" class="selected">Today & overdue</button><button data-filter="proposed">To review <span id="reviewCount"></span></button><button data-filter="waiting">Waiting for</button><button data-filter="upcoming">Upcoming</button><button data-filter="all">All open</button><button data-filter="completed">Completed</button>
         </div>
@@ -122,7 +129,7 @@
       </section>
 
       <section id="view-activity" class="view" hidden>
-        <div class="page-heading"><p class="eyebrow">CLEAR, NOT MYSTERIOUS</p><h1>Here’s where things stand.</h1><p>Recent messages and the latest state of your commitments.</p></div>
+        <div class="page-heading"><p class="eyebrow">CLEAR, NOT MYSTERIOUS</p><div class="activity-heading"><h1>Here’s where things stand.</h1><button id="clearActivity" class="secondary clear-activity" type="button">Clear Activity</button></div><p>Recent messages and the latest state of your commitments.</p></div>
         <div class="activity-banner"><span aria-hidden="true">✦</span><div><strong>You’re in control.</strong><p>Drafts are yours to review and copy. Nothing is sent, booked, or added to an external calendar here.</p></div></div>
         <div id="activityList" class="activity-list"></div>
         <details class="session-settings"><summary>Local session settings</summary><p>Dev Login is passwordless and intended for local testing only. It may be disabled on this computer.</p><form id="sessionForm"><label for="loginEmail">Dev login email</label><input id="loginEmail" type="email" required placeholder="you@example.com"><button class="secondary" type="submit">Sign in</button><button class="secondary" id="signOut" type="button">Sign out</button></form></details>
@@ -130,8 +137,13 @@
       <section id="view-apps" class="view" hidden>
         <div class="page-heading"><p class="eyebrow">A FEW USEFUL CONNECTIONS</p><h1>A little help beyond this tab.</h1><p>Real capabilities, clear limits. Connect only what you need.</p></div>
         <div id="appsList" class="apps-grid"></div>
-        <div class="activity-banner"><span aria-hidden="true">✦</span><div><strong>Know what keeps running.</strong><p>Gmail reminders need this computer awake and the server running. Imported calendar events live in your calendar; check its notification settings. Calendar files don't sync later changes. No SMS service is connected.</p></div></div>
+        <div class="activity-banner"><span aria-hidden="true">✦</span><div><strong>Know what keeps running.</strong><p>Brevo reminders need this computer awake and the server running. Imported calendar events live in your calendar; check its notification settings. Calendar files don't sync later changes. No SMS service is connected.</p></div></div>
         <button id="appsAccountButton" class="secondary" type="button">Account settings</button>
+        <section class="data-management" aria-labelledby="dataManagementTitle">
+          <h2 id="dataManagementTitle">Data management</h2>
+          <p>Remove your personal application data and disconnect saved integration settings. Your account remains.</p>
+          <button id="clearAllMyData" class="secondary clear-activity" type="button">Clear All My Data</button>
+        </section>
       </section>
       <footer class="page-footer">A place for your thoughts. A little help with what follows.<span>Life Inbox · First edition</span></footer>
     </main>

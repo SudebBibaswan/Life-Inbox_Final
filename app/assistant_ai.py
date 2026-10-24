@@ -24,6 +24,21 @@ class Credentials:
     calls: int = 0
     tokens: int = 0
     last_ms: int = 0
+    data_version: int = 0
+    connection_notice: Optional[str] = None
+
+
+class ConnectionTestFailure(Exception):
+    def __init__(self, stage, original):
+        super().__init__("AI connection test failed")
+        self.stage, self.original = stage, original
+
+
+class ProbeResponseError(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code, self.message = code, message
+        self.status_code = 200
 
 
 def _prune():
@@ -40,7 +55,8 @@ def credentials(request: Request):
     with _lock:
         _prune()
         candidate = _sessions.get(token)
-        return candidate if candidate and candidate.owner == owner else None
+        version = db.get_user_by_id(owner)["data_version"]
+        return candidate if candidate and candidate.owner == owner and candidate.data_version == version else None
 
 
 def local_settings_request(request):
@@ -67,6 +83,7 @@ def remember(request, response, key, model, tested):
         if len(_sessions) >= 100:
             raise HTTPException(429, "Too many active test sessions. Please try later.")
         tested.owner, tested.expires = owner, time.time() + TTL
+        tested.data_version = db.get_user_by_id(owner)["data_version"]
         _sessions[token] = tested
     response.set_cookie(COOKIE, token, httponly=True, samesite="strict",
                         secure=request.url.scheme == "https", max_age=TTL)
@@ -156,9 +173,26 @@ def test_key(key, model):
     value = Credentials(key, model, 0, time.time() + TTL)
     # Small paid test; no inbox information is transmitted.
     started = time.monotonic()
-    result = client(value).responses.create(model=model, input="Reply with OK.", store=False,
-                                          max_output_tokens=1024)
-    account(value, result, started)
-    if not getattr(result, "output_text", "").strip():
-        raise ValueError("No test response")
+    stage = "client_initialization"
+    try:
+        with client(value) as provider:
+            stage = "provider_request"
+            result = provider.responses.create(model=model, input="Reply with OK.", store=False,
+                                               max_output_tokens=1024)
+            stage = "response_validation"
+            account(value, result, started)
+            error = getattr(result, "error", None)
+            if error:
+                raise ProbeResponseError(getattr(error, "code", "response_failed"),
+                                         getattr(error, "message", "OpenAI could not complete the test."))
+            reason = getattr(getattr(result, "incomplete_details", None), "reason", None)
+            if result.status == "incomplete" and reason == "max_output_tokens":
+                # HTTP 200 proves the key/model request was accepted. Reasoning
+                # can consume the test budget before any visible text exists.
+                # Do not retry or silently increase the user's paid test budget.
+                value.connection_notice = "OpenAI accepted the connection test, but it reached the test output-token limit. No complete test answer was produced."
+            elif result.status != "completed" or not getattr(result, "output_text", "").strip():
+                raise ProbeResponseError("unusable_test_response", "OpenAI returned no usable completed test response.")
+    except Exception as error:
+        raise ConnectionTestFailure(stage, error) from None
     return value

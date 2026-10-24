@@ -40,6 +40,97 @@ def update(client, item, **changes):
     return client.patch(f"/api/assistant/commitments/{item['id']}", json={**item, **changes})
 
 
+def test_clear_activity_preserves_sources_and_allows_new_activity(assistant_env):
+    client, app, db = assistant_env
+    capture(client, "Call Meera tomorrow.")
+    before = {path: client.get(path).json() for path in (
+        "/api/items", "/api/tasks?status=all", "/api/assistant/messages", "/api/assistant/commitments")}
+    assert client.get("/api/assistant/activity").json()["items"]
+    assert client.post("/api/assistant/activity/clear", json={"confirm": False}).status_code == 400
+    assert client.get("/api/assistant/activity").json()["items"]
+    assert client.post("/api/assistant/activity/clear", json={"confirm": True}).status_code == 200
+    assert client.get("/api/assistant/activity").json() == {"items": []}
+    db.engine.dispose()
+    with TestClient(app) as fresh:
+        assert fresh.get("/api/assistant/activity").json() == {"items": []}
+    for path, original in before.items():
+        assert client.get(path).json() == original
+    assert client.post("/api/assistant/activity/clear", json={"confirm": True}).status_code == 200
+    capture(client, "A new saved detail")
+    events = client.get("/api/assistant/activity").json()["items"]
+    assert len(events) == 1 and events[0]["title"] == "A new saved detail"
+
+
+def test_clear_activity_exact_old_note_scenario_persists_after_reconnect(assistant_env):
+    client, app, db = assistant_env
+    titles = ["The book Priya recommended is The Design of Everyday Things.",
+              "Need to prepare for stats quiz.", "Meet deepesh for morning jog at 5 am."]
+    originals = [capture(client, title) for title in titles]
+    capture(client, "What am I waiting for?", intent="ask")
+    feed = client.get("/api/assistant/activity").json()["items"]
+    assert set(titles + ["What am I waiting for?"]) <= {event["title"] for event in feed}
+    before = client.get("/api/assistant/messages").json()
+    assert client.post("/api/assistant/activity/clear", json={"confirm": False}).status_code == 400
+    assert client.get("/api/assistant/activity").json()["items"] == feed
+    assert client.post("/api/assistant/activity/clear", json={"confirm": True}).status_code == 200
+    for _ in range(2):
+        assert client.get("/api/assistant/activity").json()["items"] == []
+        assert client.get("/api/items").status_code == 200
+        assert client.get("/api/assistant/activity").json()["items"] == []
+    db.engine.dispose()
+    with TestClient(app) as restarted:
+        assert restarted.get("/api/assistant/activity").json()["items"] == []
+        assert restarted.get("/api/assistant/messages").json() == before
+        # A new Python process has no shared ORM session or frontend memory.
+        import subprocess
+        import json
+        output = subprocess.check_output([sys.executable, "-c",
+            "import json; from app import database as db; "
+            "db.set_current_owner_id(db.get_or_create_default_owner_id()); "
+            "print(json.dumps(db.list_activity_history()))"], text=True)
+        assert json.loads(output) == {"items": []}
+        for original, title in zip(originals, titles):
+            assert restarted.get(f"/api/items/{original['source_item_id']}").json()["raw_text"] == title
+        capture(restarted, "A genuinely new activity")
+        assert [event["title"] for event in restarted.get("/api/assistant/activity").json()["items"]] == ["A genuinely new activity"]
+
+
+def test_clear_activity_is_owner_scoped_and_rejects_cross_site(assistant_env):
+    client, _, _ = assistant_env
+    client.post("/api/auth/dev-login", json={"email": "activity-a@example.com"})
+    capture(client, "Owner A private detail")
+    a_feed = client.get("/api/assistant/activity").json()
+    client.post("/api/auth/dev-login", json={"email": "activity-b@example.com"})
+    capture(client, "Owner B private detail")
+    assert client.post("/api/assistant/activity/clear", json={"confirm": True},
+                       headers={"Origin": "https://foreign.example"}).status_code == 403
+    assert client.get("/api/assistant/activity").json()["items"]
+    assert client.post("/api/assistant/activity/clear", json={"confirm": True, "owner_user_id": 1}).status_code == 200
+    assert client.get("/api/assistant/activity").json()["items"] == []
+    client.post("/api/auth/dev-login", json={"email": "activity-a@example.com"})
+    assert client.get("/api/assistant/activity").json() == a_feed
+
+
+def test_activity_without_session_fails_closed(assistant_env, monkeypatch):
+    client, _, _ = assistant_env
+    monkeypatch.setenv("LIFE_INBOX_REQUIRE_LOGIN", "true")
+    assert client.get("/api/assistant/activity").status_code == 401
+    assert client.post("/api/assistant/activity/clear", json={"confirm": True}).status_code == 401
+
+
+def test_activity_clear_failure_keeps_feed(assistant_env, monkeypatch):
+    client, _, db = assistant_env
+    capture(client, "Keep this saved information")
+    original = client.get("/api/assistant/activity").json()
+    def fail():
+        raise RuntimeError("private database details")
+    monkeypatch.setattr(db, "clear_activity_history", fail)
+    response = client.post("/api/assistant/activity/clear", json={"confirm": True})
+    assert response.status_code == 500
+    assert "private database details" not in response.text
+    assert client.get("/api/assistant/activity").json() == original
+
+
 def test_capture_review_complete_reopen_persists(assistant_env):
     client, app, _ = assistant_env
     text = "Send Meera the proposal tomorrow. Waiting for Acme to send assets Friday."

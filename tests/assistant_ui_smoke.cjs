@@ -17,7 +17,7 @@ w.HTMLElement.prototype.scrollIntoView = function () {};
 w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
 w.HTMLDialogElement.prototype.close = function () { this.open = false; };
 Object.defineProperty(w.crypto, 'randomUUID', {value: randomUUID});
-let messages = [], commitments = [], captures = [], copied = '', connected = false;
+let messages = [], commitments = [], captures = [], copied = '', connected = false, firstAIFailure = true;
 let emailConnected = false, emailPrefs = null;
 Object.defineProperty(w.navigator, 'clipboard', {value: {writeText: async (text) => { copied = text; }}});
 w.fetch = async (input, options = {}) => {
@@ -28,16 +28,22 @@ w.fetch = async (input, options = {}) => {
   else if (route === '/api/alerts/email/settings') {
     if (options.method === 'POST') {
       const payload = JSON.parse(options.body); assert.equal(payload.consent, true);
-      emailConnected = true; emailPrefs = {address: payload.address, timezone_name: payload.timezone_name,
+      assert.equal(payload.provider, 'brevo');
+      emailConnected = true; emailPrefs = {provider:'brevo', address: payload.address, timezone_name: payload.timezone_name,
         daily_hour: payload.daily_hour, include_titles: payload.include_titles, enabled: 1};
     }
     if (options.method === 'DELETE') { emailConnected = false; emailPrefs.enabled = 0; }
-    body = {connected: emailConnected, preferences: emailPrefs, attempts_today: 0, daily_cap: 3, history: []};
+    body = {provider:'brevo', connected:false, server_configured:true, preferences: emailPrefs, attempts_today: 0, daily_cap: 3, history: []};
   }
-  else if (route === '/api/alerts/email/test') body = {state: 'accepted', message: 'Accepted by Gmail.'};
+  else if (route === '/api/alerts/email/test') body = {state: 'sent', message: 'Accepted by Brevo.'};
   else if (route === '/api/integrations/apps') body = {gmail: {connected: emailConnected, enabled: emailConnected, attempts_today: 0, daily_cap: 3}, calendar: {mode: 'file_export', live_connected: false}, ai: {connected}};
   else if (/^\/api\/integrations\/calendar-file\/\d+\/preview$/.test(route)) body = {title: 'Send the revised quote', local_start: '2026-10-17T09:00:00+00:00', utc_start: '2026-10-17T09:00:00+00:00'};
   else if (route === '/api/assistant/ai/settings') {
+    if (options.method === 'POST' && firstAIFailure) {
+      firstAIFailure = false;
+      return {ok:false,status:429,json:async()=>({detail:'OpenAI API quota reached. The new key was not saved.',
+        ai_error:{category:'quota',stage:'provider_request',code:'insufficient_quota',diagnostic_id:'test-diagnostic'}})};
+    }
     if (options.method === 'POST') { assert.equal(JSON.parse(options.body).consent, true); connected = true; }
     if (options.method === 'DELETE') connected = false;
     body = {connected, mode: connected ? 'live' : 'local', model: 'gpt-5-mini', calls: 0, tokens: 0, last_ms: 0};
@@ -71,7 +77,9 @@ const clickText = (root, text) => {
 };
 const submit = (form) => form.dispatchEvent(new w.Event('submit', {bubbles: true, cancelable: true}));
 (async () => {
-  w.eval(fs.readFileSync(path.join(root, 'app/static/assistant.js'), 'utf8') + '\nwindow.testClock = updateFocusClock; window.testRefresh = refreshCommitments;');
+  w.eval(fs.readFileSync(path.join(root, 'app/static/assistant.js'), 'utf8') + '\n' +
+    fs.readFileSync(path.join(root, 'app/static/brevo_settings.js'), 'utf8') +
+    '\nwindow.testClock = updateFocusClock; window.testRefresh = refreshCommitments;');
   await wait();
   assert.equal(d.getElementById('ownerName').textContent, 'Test Owner');
   assert.equal(d.querySelector('[data-view="conversation"]').getAttribute('aria-current'), 'page');
@@ -79,6 +87,11 @@ const submit = (form) => form.dispatchEvent(new w.Event('submit', {bubbles: true
   const settings = d.querySelector('#detailDialog form');
   settings.querySelector('input[type="password"]').value = 'sk-fixture-not-a-real-key';
   settings.querySelector('input[type="checkbox"]').checked = true;
+  submit(settings); await wait();
+  assert.equal(d.getElementById('aiModeLabel').textContent, 'Local mode');
+  assert.equal(settings.querySelector('input[type="password"]').value, '');
+  assert.match(settings.querySelector('[role=status]').textContent, /quota.*\n.*provider_request.*insufficient_quota.*test-diagnostic/);
+  settings.querySelector('input[type="password"]').value = 'sk-fixture-not-a-real-key';
   submit(settings); await wait();
   assert.equal(d.getElementById('aiModeLabel').textContent, 'Live AI');
   assert.equal(settings.querySelector('input[type="password"]').value, '');
@@ -89,15 +102,19 @@ const submit = (form) => form.dispatchEvent(new w.Event('submit', {bubbles: true
   d.getElementById('openEmailSettings').click(); await wait();
   const emailForm = d.querySelector('#detailDialog form');
   emailForm.querySelector('input[type="email"]').value = 'fixture@gmail.com';
-  emailForm.querySelector('input[type="password"]').value = 'abcdefghijklmnop';
+  assert.equal(emailForm.querySelector('input[type="password"]'), null);
   emailForm.querySelectorAll('input[type="checkbox"]')[1].checked = true;
   submit(emailForm); await wait();
   assert.equal(emailConnected, true);
-  assert.equal(emailForm.querySelector('input[type="password"]').value, '');
-  clickText(d.getElementById('dialogContent'), 'Send a test email to myself'); await wait();
-  assert.match(d.getElementById('dialogContent').textContent, /Accepted by Gmail/);
-  clickText(d.getElementById('dialogContent'), 'Pause & forget app password'); await wait();
+  clickText(d.getElementById('dialogContent'), 'Send Test Email'); await wait();
+  assert.match(d.getElementById('dialogContent').textContent, /Accepted by Brevo/);
+  clickText(d.getElementById('dialogContent'), 'Pause email reminders'); await wait();
   assert.equal(emailConnected, false);
+  d.getElementById('closeDialog').click();
+  d.getElementById('emailStatusButton').click(); await wait();
+  assert.equal(d.getElementById('dialogTitle').textContent, 'Email reminders · Brevo');
+  assert.equal(d.querySelector('#dialogContent input[type=password]'), null);
+  assert(!/Google app password|Configure Gmail/i.test(d.getElementById('dialogContent').textContent));
   d.getElementById('closeDialog').click();
   const text = 'Send <img src=x onerror="alert(1)"> the proposal today.';
   d.getElementById('messageText').value = text;

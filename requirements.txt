@@ -6,6 +6,7 @@ sqlalchemy
 alembic
 openai
 requests
+python-dotenv>=1.2,<2
 pytest
 httpx
 pypdf

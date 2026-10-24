@@ -4,4 +4,5 @@ __pycache__/
 .env
 data/*.db
 data/uploads/
+data/reset-backups/
 .DS_Store

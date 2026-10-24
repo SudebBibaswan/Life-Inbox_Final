@@ -214,6 +214,7 @@ class GoogleCalendarPreviewAdapter(CalendarAdapter):
 
 _ADAPTER: Optional[CalendarAdapter] = None
 _DRAFTS: dict[str, tuple[int, CalendarEventDraft]] = {}
+_DRAFT_VERSIONS: dict[str, int] = {}
 
 
 def get_calendar_adapter() -> CalendarAdapter:
@@ -231,10 +232,13 @@ def reset_calendar_adapter_for_tests() -> None:
     global _ADAPTER, _DRAFTS
     _ADAPTER = None
     _DRAFTS = {}
+    _DRAFT_VERSIONS.clear()
 
 
 def store_draft(draft: CalendarEventDraft, owner_user_id: int) -> CalendarEventDraft:
+    from app.database import get_user_by_id
     _DRAFTS[draft.draft_id] = (owner_user_id, draft)
+    _DRAFT_VERSIONS[draft.draft_id] = get_user_by_id(owner_user_id)["data_version"]
     return draft
 
 
@@ -242,5 +246,9 @@ def get_draft(draft_id: str, owner_user_id: int) -> Optional[CalendarEventDraft]
     """Return the draft only to the owner who previewed it."""
     entry = _DRAFTS.get(draft_id)
     if entry is None or entry[0] != owner_user_id:
+        return None
+    from app.database import get_user_by_id
+    user = get_user_by_id(owner_user_id)
+    if not user or _DRAFT_VERSIONS.get(draft_id) != user["data_version"]:
         return None
     return entry[1]

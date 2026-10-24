@@ -81,7 +81,7 @@ def test_key_errors_never_echo_secrets_and_cross_origin_is_blocked(assistant_env
         raise RuntimeError(secret)
     monkeypatch.setattr(ai, "test_key", fail)
     failed = client.post("/api/assistant/ai/settings", json={"api_key": secret, "consent": True})
-    assert failed.status_code == 400 and secret not in failed.text
+    assert failed.status_code == 500 and secret not in failed.text
     assert not client.get("/api/assistant/ai/settings").json()["connected"]
 
 

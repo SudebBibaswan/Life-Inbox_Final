@@ -3,9 +3,15 @@
 The home page now includes a **follow-through assistant**: save a thought,
 review suggested commitments, track what you are waiting for, and return to
 confirmed work in Today. Ask questions of saved memory and prepare editable
-follow-up drafts. No API key is needed. In-app reminders work immediately; Gmail
+follow-up drafts. No API key is needed. In-app reminders work immediately; Brevo email
 and calendar reminders need setup as described below.
 The original capture and analysis workspace remains at `/inbox`.
+To start fresh without deleting your account or other users' records, use
+**Apps → Data management → Clear All My Data**. Review the
+[reset scope and recovery policy](docs/clear-personal-data.md) first.
+Brevo can send timed task reminders and explicitly approved session emails using
+server-side API credentials. See [Brevo reminder setup](docs/brevo-reminders.md)
+for environment variables, migrations, retry guarantees, and deployment commands.
 Today now offers **Calm**, **One thing**, and **Overview** views, with an optional
 small first step and a pauseable focus timer. See [choose your pace](docs/choose-your-pace.md).
 For daily use, **Today → Plan my next free window** turns confirmed commitments
@@ -16,11 +22,11 @@ For live AI, click **Local mode → Connect & test** in the app. Keys stay in se
 memory for this local session. See [AI setup and experience design](docs/assistant-experience.md)
 for the new meaning search, reviewed updates, briefing, usage checks, and limits.
 
-**Private accounts and free reminders:** password sign-in, Gmail self-reminders,
+**Private accounts and reminders:** password sign-in, Brevo email reminders,
 and calendar reminder export are now available in **Apps**. Follow
 [the account and reminder setup](docs/accounts-and-reminders.md). For private mode,
 set `LIFE_INBOX_REQUIRE_LOGIN=true` and `LIFE_INBOX_ALLOW_DEV_LOGIN=false` before
-starting the server. Apply migrations first. Gmail needs your computer awake and
+starting the server. Apply migrations first. Brevo needs your computer awake and
 the server running; calendar alerts need you to import and check the event.
 
 Life Inbox is a small web app for capturing things you want to remember and organizing them later. You can save text, links, PDFs, images, and voice notes. You can sort them into topics and tasks, search them, and ask questions that cite your own items.
