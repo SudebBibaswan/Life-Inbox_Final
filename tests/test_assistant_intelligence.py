@@ -168,7 +168,7 @@ def test_embeddings_are_cached_invalidated_and_answers_validate_citations(assist
     assert batch_sizes[-1] == 1 and cached["meta"]["cache_hits"] == 2
     client.put(f"/api/items/{first['source_item_id']}", json={"raw_text": "Acme invoice was paid yesterday."})
     capture(client, "Which receivables remain?", intent="ask")
-    assert batch_sizes[-1] == 2
+    assert batch_sizes[-1] == 3  # Edits now physically invalidate the owner's derived vector cache.
     monkeypatch.setattr(ai, "generate", lambda *args: ai.AnswerResult(answer="Made up", citation_ids=["foreign-id"], insufficient=False))
     rejected = capture(client, "Acme invoice", intent="ask")
     assert rejected["mode"] == "ask_local" and "Made up" not in rejected["reply"]

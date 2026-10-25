@@ -90,14 +90,14 @@ def test_package_startup_loads_dotenv_before_config_from_another_directory(tmp_p
     root = tmp_path / 'project'; package = root / 'app'; package.mkdir(parents=True)
     for filename in ('__init__.py','environment.py','config.py'):
         shutil.copyfile(Path('app') / filename, package / filename)
-    (root / '.env').write_text('BREVO_API_KEY=fake-startup-key\nBREVO_SENDER_EMAIL=sender@example.com\n')
+    (root / '.env').write_text('BREVO_API_KEY=fake-startup-key\nBREVO_SENDER_EMAIL=sender@example.com\nLIFE_INBOX_ENV= LOCAL \nDATABASE_URL=sqlite:///isolated.db\n')
     outside = tmp_path / 'elsewhere'; outside.mkdir()
     env = os.environ.copy()
-    for key in ('PYTHON_DOTENV_DISABLED','BREVO_API_KEY','BREVO_SENDER_EMAIL'):
+    for key in ('PYTHON_DOTENV_DISABLED','BREVO_API_KEY','BREVO_SENDER_EMAIL','LIFE_INBOX_ENV','DATABASE_URL'):
         env.pop(key,None)
     env['PYTHONPATH'] = str(root)
     run = subprocess.run([sys.executable,'-c',
-        "import app.config,os; assert os.environ['BREVO_API_KEY']=='fake-startup-key'; print('startup-config-ok')"],
+        "import app.config,os; assert os.environ['BREVO_API_KEY']=='fake-startup-key'; assert app.config.load_config(strict=False).environment=='local'; assert app.config.load_config(strict=False).database_url=='sqlite:///isolated.db'; print('startup-config-ok')"],
         cwd=outside,env=env,capture_output=True,text=True,timeout=20)
     assert run.returncode == 0 and run.stdout.strip() == 'startup-config-ok'
 

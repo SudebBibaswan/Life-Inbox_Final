@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {createRequire} = require('node:module');
 const {JSDOM} = createRequire(path.resolve('.venv/ui-check/package.json'))('jsdom');
-const source = fs.readFileSync('app/static/assistant.js', 'utf8');
+const source = fs.readFileSync('app/static/timestamps.js', 'utf8') + '\n' + fs.readFileSync('app/static/assistant.js', 'utf8');
 function setup(messages = []) {
   const dom = new JSDOM(fs.readFileSync('app/templates/assistant.html', 'utf8'), {runScripts:'outside-only'});
   const w = dom.window;
@@ -35,6 +35,24 @@ test('empty welcome collapses for saved messages; known save boilerplate becomes
   s.d.addEventListener('lifeInbox:category', e => { category = e.detail; });
   s.d.querySelectorAll('.message-sources button')[1].click(); assert.equal(category.itemId, 42);
   assert.equal(s.d.querySelector('#captureCategory option').textContent, 'Leave unfiled'); s.close();
+});
+
+test('message and reply have distinct persisted instants and share the selected display timezone', () => {
+  const s = setup([message({created_at:'2026-10-25T09:05:00Z', replied_at:'2026-10-25T09:06:00Z'})]);
+  s.w.LifeInboxTime.setTimezone('Asia/Kolkata');
+  const times = [...s.d.querySelectorAll('.exchange time')];
+  assert.equal(times[0].textContent, 'Oct 25, 2026 · 2:35 PM');
+  assert.equal(times[1].textContent, 'Oct 25, 2026 · 2:36 PM');
+  assert.equal(times[1].dateTime, '2026-10-25T09:06:00Z');
+  s.w.LifeInboxTime.setTimezone('America/New_York');
+  assert.equal(times[0].textContent, 'Oct 25, 2026 · 5:05 AM'); s.close();
+});
+
+test('date-only and broken message times render without guessed historical hours', () => {
+  const s = setup([message({created_at:'2026-10-25'}), message({id:2,created_at:'broken',replied_at:null})]);
+  assert.equal(s.d.querySelector('time').textContent, 'Oct 25, 2026 · time not recorded');
+  assert.match(s.d.querySelectorAll('.exchange')[1].textContent, /Time not recorded/);
+  assert.equal(s.d.querySelectorAll('.exchange')[1].querySelector('time').getAttribute('datetime'), null); s.close();
 });
 
 test('eligible notes expose compact Edit/Delete with stable IDs; ineligible and deleted entries do not', () => {

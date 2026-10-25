@@ -1,4 +1,5 @@
 .venv/
+.venv-gemini/
 __pycache__/
 *.py[cod]
 .env

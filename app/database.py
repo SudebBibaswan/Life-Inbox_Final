@@ -20,12 +20,15 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     create_engine,
+    delete,
     event,
     or_,
     select,
 )
 from sqlalchemy.engine import Engine
-from sqlalchemy.orm import Session, declarative_base, sessionmaker
+from sqlalchemy.orm import Session, declarative_base, sessionmaker, object_session
+from sqlalchemy import inspect as sa_inspect
+from app.timestamps import utc_now_iso, parse_instant
 
 from app.capture.pipeline import (
     ANALYZABLE_STATUSES,
@@ -83,6 +86,21 @@ TASK_STATUSES = {TASK_OPEN, TASK_COMPLETED, TASK_DISMISSED}
 DEFAULT_OWNER_EMAIL = "local@life-inbox.local"
 
 
+class LifecycleTimes:
+    created_at = Column(Text, nullable=True)
+    updated_at = Column(Text, nullable=True)
+
+
+class ActivityEventRecord(Base):
+    __tablename__ = "activity_events"
+    id = Column(Integer, primary_key=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    entity_kind = Column(Text, nullable=False)
+    entity_id = Column(Integer)
+    action = Column(Text, nullable=False)
+    occurred_at = Column(Text, nullable=False)
+
+
 class AssistantExchangeRecord(Base):
     __tablename__ = "assistant_exchanges"
     __table_args__ = (UniqueConstraint("owner_user_id", "request_key", name="uq_assistant_request"),)
@@ -97,6 +115,8 @@ class AssistantExchangeRecord(Base):
     citations_json = Column(Text, nullable=False, default="[]")
     meta_json = Column(Text, nullable=False, default="{}")
     created_at = Column(Text, nullable=False)
+    updated_at = Column(Text)
+    replied_at = Column(Text)
 
 
 class CommitmentRecord(Base):
@@ -135,7 +155,7 @@ def clear_activity_history():
         if row is None:
             row = ActivityHistoryRecord(owner_user_id=owner)
             session.add(row)
-        row.cleared_at = datetime.now(timezone.utc).isoformat()
+        row.cleared_at = utc_now_iso()
         session.commit()
         return {"cleared_at": row.cleared_at}
 
@@ -146,35 +166,56 @@ def list_activity_history():
         row = session.get(ActivityHistoryRecord, owner)
         cutoff = row.cleared_at if row else ""
         events = []
+        recorded = list(session.scalars(select(ActivityEventRecord).where(
+            ActivityEventRecord.owner_user_id == owner).order_by(ActivityEventRecord.occurred_at.desc()).limit(500)))
+        tracked_plans = {event.entity_id for event in recorded if event.entity_kind == "commitment"}
+        captured_notes = set(session.scalars(select(AssistantExchangeRecord.source_item_id).where(
+            AssistantExchangeRecord.owner_user_id == owner, AssistantExchangeRecord.mode.like("capture%"))))
+        for event in recorded:
+            if event.entity_kind == "note" and event.action == "created" and event.entity_id in captured_notes:
+                continue  # The conversation's saved-capture entry already represents this event.
+            if event.occurred_at > cutoff:
+                events.append({"date": event.occurred_at, "occurred_at": event.occurred_at,
+                    "title": event.entity_kind.replace("_", " ").capitalize(),
+                    "detail": event.action.replace("_", " "), "entity_id": event.entity_id})
         for exchange in session.scalars(select(AssistantExchangeRecord).where(
             AssistantExchangeRecord.owner_user_id == owner,
-            AssistantExchangeRecord.created_at > cutoff,
+            or_(AssistantExchangeRecord.created_at > cutoff, AssistantExchangeRecord.replied_at > cutoff),
             or_(~AssistantExchangeRecord.mode.like("capture%"),
                 AssistantExchangeRecord.source_item_id.in_(_owned_item_ids(owner))),
         ).order_by(AssistantExchangeRecord.created_at.desc()).limit(100)):
             source = _owned_item(session, exchange.source_item_id, owner) if exchange.source_item_id else None
             if exchange.mode.startswith("capture") and source is None:
                 continue
-            events.append({"date": exchange.created_at, "title": source.raw_text if source and exchange.mode.startswith("capture") else exchange.user_text,
+            current = _exchange_to_dict(session, exchange, owner)
+            if exchange.created_at > cutoff:
+                events.append({"date": exchange.created_at, "replied_at": exchange.replied_at, "title": source.raw_text if source and exchange.mode.startswith("capture") else exchange.user_text,
                            "detail": "Saved capture" if exchange.mode.startswith("capture") else "Assistant request",
-                           "reply": exchange.reply_text})
+                           "reply": current["reply"], "verification": current["meta"].get("verification"),
+                               "recovery": current["meta"].get("recovery")})
+            elif exchange.replied_at and exchange.replied_at > cutoff:
+                events.append({"date": exchange.replied_at, "occurred_at": exchange.replied_at,
+                    "title": "Assistant response", "detail": "Response persisted", "reply": current["reply"]})
         for item in session.scalars(select(CommitmentRecord).where(
             CommitmentRecord.owner_user_id == owner,
             CommitmentRecord.updated_at > cutoff,
         ).order_by(CommitmentRecord.updated_at.desc()).limit(100)):
+            if item.id in tracked_plans:
+                continue
             events.append({"date": item.updated_at, "title": item.title,
-                           "detail": f"{item.status} · {item.kind.replace('_', ' ')} · {item.due_on or 'No date set'}"})
+                           "detail": f"{item.status} · {item.kind.replace('_', ' ')} · {item.due_on or 'No date set'}",
+                           "verification": json.loads(item.details_json).get("verification")})
         events.sort(key=lambda event: event["date"], reverse=True)
         return {"items": events[:100]}
 
 
-class PersonalPreferenceRecord(Base):
+class PersonalPreferenceRecord(LifecycleTimes, Base):
     __tablename__ = "personal_preferences"
     owner_user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
     preferences_json = Column(Text, nullable=False, default="{}")
 
 
-class NoteCategoryRecord(Base):
+class NoteCategoryRecord(LifecycleTimes, Base):
     __tablename__ = "note_categories"
     item_id = Column(Integer, ForeignKey("inbox_items.id", ondelete="CASCADE"), primary_key=True)
     owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
@@ -182,7 +223,7 @@ class NoteCategoryRecord(Base):
     updated_at = Column(Text, nullable=False)
 
 
-class WorkSessionRecord(Base):
+class WorkSessionRecord(LifecycleTimes, Base):
     __tablename__ = "work_sessions"
     id = Column(Integer, primary_key=True)
     owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
@@ -196,7 +237,7 @@ class WorkSessionRecord(Base):
     updated_at = Column(Text, nullable=False)
 
 
-class WorkProgressRecord(Base):
+class WorkProgressRecord(LifecycleTimes, Base):
     __tablename__ = "work_progress"
     commitment_id = Column(Integer, ForeignKey("assistant_commitments.id", ondelete="CASCADE"), primary_key=True)
     owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
@@ -216,7 +257,7 @@ class AssistantEmbeddingRecord(Base):
     vector_json = Column(Text, nullable=False)
 
 
-class EmailAlertPreferenceRecord(Base):
+class EmailAlertPreferenceRecord(LifecycleTimes, Base):
     __tablename__ = "email_alert_preferences"
     owner_user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
     address = Column(Text, nullable=False)
@@ -244,17 +285,20 @@ class EmailAlertDeliveryRecord(Base):
     message_id = Column(Text)
     error_code = Column(Text)
     updated_at = Column(Text)
+    last_attempt_at = Column(Text)
+    accepted_at = Column(Text)
+    delivered_at = Column(Text)
     payload_json = Column(Text, nullable=False, default="{}", server_default="{}")
 
 
-class PasswordCredentialRecord(Base):
+class PasswordCredentialRecord(LifecycleTimes, Base):
     __tablename__ = "password_credentials"
     user_id = Column(Integer, ForeignKey("users.id"), primary_key=True)
     password_hash = Column(Text, nullable=False)
     session_version = Column(Integer, nullable=False, default=0)
 
 
-class UserRecord(Base):
+class UserRecord(LifecycleTimes, Base):
     __tablename__ = "users"
     __table_args__ = (
         UniqueConstraint("email", name="uq_users_email"),
@@ -319,7 +363,7 @@ class TopicRecord(Base):
     archived = Column(Integer, nullable=False, default=0)
 
 
-class ItemInsightRecord(Base):
+class ItemInsightRecord(LifecycleTimes, Base):
     __tablename__ = "item_insights"
 
     item_id = Column(
@@ -346,7 +390,7 @@ class ItemInsightRecord(Base):
     updated_at = Column(Text, nullable=False)
 
 
-class ItemRelationRecord(Base):
+class ItemRelationRecord(LifecycleTimes, Base):
     __tablename__ = "item_relations"
     __table_args__ = (
         UniqueConstraint(
@@ -504,7 +548,7 @@ def ensure_user(
                 email=cleaned,
                 display_name=display_name.strip() or cleaned,
                 auth_provider=auth_provider,
-                created_at=datetime.now(timezone.utc).isoformat(),
+                created_at=utc_now_iso(),
             )
             session.add(user)
             session.commit()
@@ -610,7 +654,7 @@ def ensure_default_topics(session, owner_user_id: Optional[int] = None) -> None:
     ]
     if not missing:
         return
-    now = datetime.now(timezone.utc).isoformat()
+    now = utc_now_iso()
     for name in missing:
         session.add(
             TopicRecord(
@@ -664,7 +708,7 @@ def _item_to_dict(item: InboxItemRecord) -> dict:
 
 
 def add_item_to_db(raw_text: str) -> dict:
-    now = datetime.now(timezone.utc).isoformat()
+    now = utc_now_iso()
     owner_id = require_owner_id()
     with SessionLocal() as session:
         item = InboxItemRecord(
@@ -784,9 +828,13 @@ def update_item_in_db(item_id: int, raw_text: str) -> Optional[dict]:
         if item is None or item.item_type != TEXT_ITEM_TYPE:
             return None
 
+        from app.note_management import record_edit
+        record_edit(session, item, owner_id)
         item.raw_text = raw_text
-        item.updated_at = datetime.now(timezone.utc).isoformat()
+        item.updated_at = utc_now_iso()
         session.commit()
+        from app.harness import verify_saved
+        verify_saved(get_item_from_db, item_id, {"raw_text": raw_text})
         return _item_to_dict(item)
 
 
@@ -838,7 +886,9 @@ def delete_item_from_db(item_id: int) -> bool:
         storage_path = item.storage_path
         session.delete(item)
         session.commit()
-        delete_stored_file(storage_path)
+        delete_unreferenced_stored_file(storage_path)
+        from app.harness import verify_deleted
+        verify_deleted(get_item_from_db, item_id)
         return True
 
 
@@ -847,6 +897,7 @@ def _item_to_note(item: dict) -> dict:
         "id": item["id"],
         "text": item["raw_text"],
         "created_at": item["created_at"],
+        "updated_at": item["updated_at"],
     }
 
 
@@ -885,7 +936,7 @@ def delete_note_from_db(note_id: int) -> bool:
 
 
 def start_analysis_run() -> int:
-    started_at = datetime.now(timezone.utc).isoformat()
+    started_at = utc_now_iso()
     owner_id = require_owner_id()
     with SessionLocal() as session:
         run = AnalysisRunRecord(
@@ -910,7 +961,7 @@ def _topic_id_by_name(session, name: str) -> Optional[int]:
     ).first()
     if topic is not None:
         return topic.id
-    now = datetime.now(timezone.utc).isoformat()
+    now = utc_now_iso()
     topic = TopicRecord(
         name=name,
         description="Created from AI organization",
@@ -930,7 +981,7 @@ def _normalize_task_text(text: str) -> str:
 
 
 def complete_analysis_run(run_id: int, result: dict) -> dict:
-    completed_at = datetime.now(timezone.utc).isoformat()
+    completed_at = utc_now_iso()
     owner_id = require_owner_id()
     with SessionLocal() as session:
         run = session.get(AnalysisRunRecord, run_id)
@@ -1163,7 +1214,7 @@ def _refresh_owner_relations(session, owner_id: int, now: str) -> None:
 
 
 def fail_analysis_run(run_id: int) -> None:
-    completed_at = datetime.now(timezone.utc).isoformat()
+    completed_at = utc_now_iso()
     owner_id = require_owner_id()
     with SessionLocal() as session:
         run = session.get(AnalysisRunRecord, run_id)
@@ -1233,7 +1284,12 @@ def _ensure_task_due_fields(task: TaskRecord) -> None:
 
 
 def _task_to_dict(session, task: TaskRecord) -> dict:
-    _ensure_task_due_fields(task)
+    # Response normalization must not dirty ORM records during a read.
+    due_on, confidence = task.due_on, task.due_confidence
+    if not due_on or not confidence:
+        from app.attention.dates import parse_timing_phrase
+        parsed = parse_timing_phrase(task.timing_text)
+        due_on, confidence = parsed.normalized_iso, parsed.confidence
     source_item_ids = session.scalars(
         select(TaskSourceItemRecord.item_id)
         .where(TaskSourceItemRecord.task_id == task.id)
@@ -1246,8 +1302,8 @@ def _task_to_dict(session, task: TaskRecord) -> dict:
         "timing_text": task.timing_text,
         "ai_timing_text": task.ai_timing_text,
         "timing_confirmed": bool(task.timing_confirmed),
-        "due_on": task.due_on,
-        "due_confidence": task.due_confidence,
+        "due_on": due_on,
+        "due_confidence": confidence,
         "snoozed_until": task.snoozed_until,
         "reminder_at": task.reminder_at,
         "status": task.status,
@@ -1274,6 +1330,13 @@ def list_tasks_from_db(status_filter: str = TASK_OPEN) -> list[dict]:
         return [_task_to_dict(session, task) for task in tasks]
 
 
+def get_task_from_db(task_id):
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        row = _owned_task(session, task_id, owner)
+        return _task_to_dict(session, row) if row else None
+
+
 def set_task_status(task_id: int, task_status: str) -> Optional[dict]:
     if task_status not in TASK_STATUSES:
         raise ValueError("Unsupported task status")
@@ -1285,7 +1348,7 @@ def set_task_status(task_id: int, task_status: str) -> Optional[dict]:
             return None
         if task.status != task_status:
             task.status = task_status
-            task.updated_at = datetime.now(timezone.utc).isoformat()
+            task.updated_at = utc_now_iso()
             session.commit()
         return _task_to_dict(session, task)
 
@@ -1296,7 +1359,7 @@ def add_pdf_item_to_db(
     mime_type: str,
 ) -> dict:
     """Persist uploaded PDF metadata before text extraction."""
-    now = datetime.now(timezone.utc).isoformat()
+    now = utc_now_iso()
     with SessionLocal() as session:
         item = InboxItemRecord(
             item_type=PDF_ITEM_TYPE,
@@ -1331,7 +1394,7 @@ def complete_pdf_item_processing(
         item.mime_type = mime_type
         item.processing_status = STATUS_READY
         item.error_message = None
-        item.updated_at = datetime.now(timezone.utc).isoformat()
+        item.updated_at = utc_now_iso()
         session.commit()
         return _item_to_dict(item)
 
@@ -1342,7 +1405,7 @@ def add_image_item_to_db(
     mime_type: str,
 ) -> dict:
     """Persist uploaded image metadata before OCR/description."""
-    now = datetime.now(timezone.utc).isoformat()
+    now = utc_now_iso()
     with SessionLocal() as session:
         item = InboxItemRecord(
             item_type=IMAGE_ITEM_TYPE,
@@ -1379,7 +1442,7 @@ def complete_image_item_processing(
         item.mime_type = mime_type
         item.processing_status = STATUS_READY
         item.error_message = None
-        item.updated_at = datetime.now(timezone.utc).isoformat()
+        item.updated_at = utc_now_iso()
         session.commit()
         return _item_to_dict(item)
 
@@ -1390,7 +1453,7 @@ def add_voice_item_to_db(
     mime_type: str,
 ) -> dict:
     """Persist uploaded voice note metadata before transcription."""
-    now = datetime.now(timezone.utc).isoformat()
+    now = utc_now_iso()
     with SessionLocal() as session:
         item = InboxItemRecord(
             item_type=VOICE_ITEM_TYPE,
@@ -1425,7 +1488,7 @@ def complete_voice_item_processing(
         item.mime_type = mime_type
         item.processing_status = STATUS_READY
         item.error_message = None
-        item.updated_at = datetime.now(timezone.utc).isoformat()
+        item.updated_at = utc_now_iso()
         session.commit()
         return _item_to_dict(item)
 
@@ -1452,14 +1515,14 @@ def update_item_extracted_text(
             )
         else:
             item.raw_text = cleaned
-        item.updated_at = datetime.now(timezone.utc).isoformat()
+        item.updated_at = utc_now_iso()
         session.commit()
         return _item_to_dict(item)
 
 
 def add_url_item_to_db(url: str) -> dict:
     """Persist URL first (captured), then return the row for processing."""
-    now = datetime.now(timezone.utc).isoformat()
+    now = utc_now_iso()
     with SessionLocal() as session:
         item = InboxItemRecord(
             item_type=URL_ITEM_TYPE,
@@ -1481,7 +1544,7 @@ def mark_item_processing(item_id: int) -> Optional[dict]:
             return None
         item.processing_status = STATUS_PROCESSING
         item.error_message = None
-        item.updated_at = datetime.now(timezone.utc).isoformat()
+        item.updated_at = utc_now_iso()
         session.commit()
         return _item_to_dict(item)
 
@@ -1507,7 +1570,7 @@ def complete_url_item_processing(
             item.source_url = final_url
         item.processing_status = STATUS_READY
         item.error_message = None
-        item.updated_at = datetime.now(timezone.utc).isoformat()
+        item.updated_at = utc_now_iso()
         session.commit()
         return _item_to_dict(item)
 
@@ -1520,7 +1583,7 @@ def fail_item_processing(item_id: int, error_message: str) -> Optional[dict]:
             return None
         item.processing_status = STATUS_FAILED
         item.error_message = error_message[:1000]
-        item.updated_at = datetime.now(timezone.utc).isoformat()
+        item.updated_at = utc_now_iso()
         session.commit()
         return _item_to_dict(item)
 
@@ -1551,7 +1614,7 @@ def confirm_task_timing(
         task.due_on = parsed.normalized_iso
         task.due_confidence = "high" if parsed.due_date else parsed.confidence
         task.timing_confirmed = 1
-        task.updated_at = datetime.now(timezone.utc).isoformat()
+        task.updated_at = utc_now_iso()
         session.commit()
         return _task_to_dict(session, task)
 
@@ -1564,7 +1627,7 @@ def snooze_task_in_db(task_id: int, until_iso_date: str) -> Optional[dict]:
             return None
         task.snoozed_until = until_iso_date
         task.reminder_at = until_iso_date
-        task.updated_at = datetime.now(timezone.utc).isoformat()
+        task.updated_at = utc_now_iso()
         session.commit()
         return _task_to_dict(session, task)
 
@@ -1576,7 +1639,7 @@ def set_task_reminder_in_db(task_id: int, reminder_iso_date: str) -> Optional[di
         if task is None:
             return None
         task.reminder_at = reminder_iso_date
-        task.updated_at = datetime.now(timezone.utc).isoformat()
+        task.updated_at = utc_now_iso()
         session.commit()
         return _task_to_dict(session, task)
 
@@ -1688,7 +1751,7 @@ def save_calendar_receipt(
     status: str,
     payload: dict,
 ) -> dict:
-    now = datetime.now(timezone.utc).isoformat()
+    now = utc_now_iso()
     owner_id = require_owner_id()
     with SessionLocal() as session:
         if _owned_task(session, task_id, owner_id) is None:
@@ -1754,7 +1817,7 @@ def list_topics_from_db(include_archived: bool = False) -> list[dict]:
 
 
 def create_topic_in_db(name: str, description: Optional[str] = None) -> dict:
-    now = datetime.now(timezone.utc).isoformat()
+    now = utc_now_iso()
     owner_id = require_owner_id()
     with SessionLocal() as session:
         ensure_default_topics(session, owner_user_id=owner_id)
@@ -1804,7 +1867,7 @@ def update_topic_in_db(
             topic.description = description
         if archived is not None:
             topic.archived = 1 if archived else 0
-        topic.updated_at = datetime.now(timezone.utc).isoformat()
+        topic.updated_at = utc_now_iso()
         session.commit()
         return _topic_to_dict(topic)
 
@@ -1930,7 +1993,7 @@ def update_item_insight_overrides(
                 )
         if needs_review is not None:
             insight.needs_review = 1 if needs_review else 0
-        insight.updated_at = datetime.now(timezone.utc).isoformat()
+        insight.updated_at = utc_now_iso()
         if insight.user_title:
             item.title = insight.user_title
         session.commit()
@@ -2060,36 +2123,73 @@ def get_organization_dashboard() -> dict:
 
 
 def _commitment_to_dict(row):
+    details = json.loads(row.details_json)
+    session = object_session(row)
+    if session is not None and row.status == "proposed" and details.get("evidence"):
+        source = _owned_item(session, row.source_item_id, row.owner_user_id) if row.source_item_id else None
+        exchange = session.get(AssistantExchangeRecord, row.exchange_id)
+        original = source.raw_text if source else (exchange.user_text if exchange and not exchange.mode.startswith("capture") else "")
+        if details["evidence"] not in original:
+            from app.harness import outcome
+            details["source_changed"] = True
+            details["verification"] = outcome("needs_review", "The source changed or was deleted. Dismiss this outdated suggestion and capture it again.")
     return {**{key: getattr(row, key) for key in (
         "id", "exchange_id", "source_item_id", "title", "context", "kind",
         "status", "timing_text", "due_on", "created_at", "updated_at", "target_commitment_id",
-    )}, "details": json.loads(row.details_json)}
+    )}, "details": details}
 
 
 def _valid_assistant_citation(session, citation, owner):
+    if citation.get("task_id"):
+        if _owned_task(session, citation["task_id"], owner) is None:
+            return False
+    if citation.get("session_id"):
+        work = session.get(WorkSessionRecord, citation["session_id"])
+        if work is None or work.owner_user_id != owner:
+            return False
     if citation.get("commitment_id"):
         item = session.get(CommitmentRecord, citation["commitment_id"])
         if item is None or item.owner_user_id != owner:
             return False
     source_id = citation.get("item_id")
     return (_owned_item(session, source_id, owner) is not None if source_id else
-            bool(citation.get("commitment_id")))
+            bool(citation.get("commitment_id") or citation.get("session_id") or citation.get("task_id")))
 
 
 def _exchange_to_dict(session, row, owner):
+    from app.harness import citation_current, outcome
     # Recheck citation ownership/existence when reading persisted model evidence.
-    citations = [c for c in json.loads(row.citations_json)
-                 if _valid_assistant_citation(session, c, owner)]
+    original_citations = json.loads(row.citations_json)
+    citations = [c for c in original_citations
+                 if _valid_assistant_citation(session, c, owner) and citation_current(session, c, owner)]
+    meta = json.loads(row.meta_json)
+    stale = len(citations) != len(original_citations)
+    if stale:
+        meta.pop("grounding", None)
+        meta["verification"] = outcome("needs_review", "Saved evidence changed or was deleted. Ask again for a current answer.")
+        meta["stale_evidence"] = True
+    reply = "The evidence for this earlier answer changed or was deleted. Please ask again to use your current saved information." if stale else row.reply_text
+    if row.mode.startswith('ask') and row.mode != 'ask_commitments':
+        from app.retrieval.answer_quality import INTERNAL
+        if INTERNAL.search(reply) or (not meta.get('response_quality') and ('\n' in reply or len(reply) > 320)):
+            reply = "That earlier answer wasn't checked for relevance; please ask again to search your saved memory."
+            citations = []
+            meta.pop('grounding', None)
+            meta['response_quality'] = {'version': 2, 'status': 'legacy_answer_needs_refresh'}
     category = session.scalar(select(NoteCategoryRecord).where(NoteCategoryRecord.owner_user_id == owner,
         NoteCategoryRecord.item_id == row.source_item_id)) if row.source_item_id else None
     source = _owned_item(session, row.source_item_id, owner) if row.source_item_id else None
     return {
-        "id": row.id, "text": source.raw_text if source and row.mode.startswith("capture") else row.user_text, "reply": row.reply_text,
+        "id": row.id, "text": source.raw_text if source and row.mode.startswith("capture") else row.user_text,
+        "reply": reply,
         "can_manage_note": bool(source and source.item_type == "text"),
         "note_deleted": row.mode.startswith("capture") and source is None,
         "mode": row.mode, "source_item_id": row.source_item_id,
-        "created_at": row.created_at, "citations": citations,
-        "meta": json.loads(row.meta_json),
+        "created_at": row.created_at, "updated_at": row.updated_at,
+        "replied_at": row.replied_at,
+        "note_saved_at": source.created_at if source else None,
+        "note_updated_at": source.updated_at if source else None, "citations": citations,
+        "meta": meta,
         "note_category": category.category if category else None,
     }
 
@@ -2109,7 +2209,7 @@ def begin_assistant_exchange(text: str, intent: str, request_key: str):
             if existing.user_text != text or not existing.mode.startswith(intent):
                 raise ValueError("This request key already belongs to a different message.")
             return _exchange_to_dict(session, existing, owner), False
-        now = datetime.now(timezone.utc).isoformat()
+        now = utc_now_iso()
         source_id = None
         if intent == "capture":
             item = InboxItemRecord(item_type="text", raw_text=text, processing_status="ready",
@@ -2138,8 +2238,10 @@ def begin_assistant_exchange(text: str, intent: str, request_key: str):
 
 
 def finish_assistant_exchange(exchange_id, reply, mode, proposals=(), citations=(), meta=None):
+    from app.harness import outcome, verify_saved, citation_current
     owner = require_owner_id()
     with SessionLocal() as session:
+        _lock_owner_write(session, owner)
         row = session.scalars(select(AssistantExchangeRecord).where(
             AssistantExchangeRecord.id == exchange_id,
             AssistantExchangeRecord.owner_user_id == owner,
@@ -2149,23 +2251,48 @@ def finish_assistant_exchange(exchange_id, reply, mode, proposals=(), citations=
         if not row.mode.endswith("_pending"):
             return _exchange_to_dict(session, row, owner)
         row.reply_text, row.mode = reply, mode
-        row.meta_json = json.dumps(meta or {})
-        row.citations_json = json.dumps([c for c in citations
-            if _valid_assistant_citation(session, c, owner)])
-        now = datetime.now(timezone.utc).isoformat()
+        row.replied_at = utc_now_iso()
+        row.updated_at = row.replied_at
+        metadata = dict(meta or {})
+        metadata.setdefault("verification", outcome("failed" if mode.endswith("_failed") else "needs_review" if proposals else "verified",
+            "Processing failed; the original capture remains saved." if mode.endswith("_failed") else
+            "Proposals saved for your review; no confirmed plan changed." if proposals else "The exchange was saved; no action was executed."))
+        current_citations = [c for c in citations if _valid_assistant_citation(session, c, owner)
+                             and citation_current(session, c, owner)]
+        if mode.startswith('ask') and len(current_citations) != len(citations):
+            # Do not drop a deleted source and accidentally publish its obsolete
+            # answer as an uncited fact. Check while holding the owner write lock.
+            row.reply_text = 'The evidence for this answer changed or was deleted. Please ask again to use your current saved information.'
+            metadata['stale_evidence'] = True
+            metadata['verification'] = outcome('needs_review', 'Evidence changed during generation; the old answer was withheld.')
+        row.meta_json = json.dumps(metadata)
+        row.citations_json = json.dumps(current_citations)
+        now = utc_now_iso()
+        created_rows = []
+        existing_proposals = list(session.scalars(select(CommitmentRecord).where(
+            CommitmentRecord.owner_user_id == owner, CommitmentRecord.status.in_(["proposed", "open"]))))
         for proposal in proposals:
             proposal = dict(proposal)
+            if any(old.title == proposal["title"] and old.due_on == proposal.get("due_on") and
+                   old.target_commitment_id == proposal.get("target_commitment_id") for old in existing_proposals):
+                continue
             target = proposal.get("target_commitment_id")
             if target:
                 candidate = session.get(CommitmentRecord, target)
                 if candidate is None or candidate.owner_user_id != owner or candidate.status != "open":
                     raise ValueError("Invalid commitment target")
             proposal["details_json"] = json.dumps(proposal.pop("details", {}))
-            session.add(CommitmentRecord(
+            suggested = CommitmentRecord(
                 owner_user_id=owner, exchange_id=row.id, source_item_id=row.source_item_id,
                 status="proposed", created_at=now, updated_at=now, **proposal,
-            ))
+            )
+            session.add(suggested)
+            created_rows.append(suggested)
+            existing_proposals.append(suggested)
         session.commit()
+        for suggested in created_rows:
+            verify_saved(get_commitment, suggested.id, {"title": suggested.title, "due_on": suggested.due_on,
+                                                        "status": "proposed", "exchange_id": row.id})
         return _exchange_to_dict(session, row, owner)
 
 
@@ -2201,11 +2328,26 @@ def get_commitment(commitment_id):
 def update_commitment(commitment_id, changes):
     owner = require_owner_id()
     with SessionLocal() as session:
+        _lock_owner_write(session, owner)
         row = session.scalars(select(CommitmentRecord).where(
             CommitmentRecord.id == commitment_id, CommitmentRecord.owner_user_id == owner,
         )).first()
         if row is None:
             return None
+        expected_version = changes.get("expected_version")
+        if expected_version and expected_version != row.updated_at:
+            raise ValueError("This commitment changed elsewhere. Reopen it before saving.")
+        details = json.loads(row.details_json)
+        previous = _commitment_to_dict(row)
+        if row.status == "proposed":
+            if changes["status"] not in {"open", "cancelled", "proposed"}:
+                raise ValueError("Review and confirm a suggestion before marking it complete.")
+            if changes["status"] == "open":
+                exchange = session.get(AssistantExchangeRecord, row.exchange_id)
+                source = _owned_item(session, row.source_item_id, owner) if row.source_item_id else None
+                original = source.raw_text if source else (exchange.user_text if exchange and not exchange.mode.startswith("capture") else "")
+                if details.get("evidence") and details["evidence"] not in original:
+                    raise ValueError("The source changed or was deleted. Dismiss this suggestion and capture it again.")
         if row.target_commitment_id and row.status != "proposed":
             raise ValueError("This change suggestion has already been reviewed. Edit the original plan instead.")
         if row.status == "proposed" and changes["status"] == "open" and row.target_commitment_id:
@@ -2225,8 +2367,9 @@ def update_commitment(commitment_id, changes):
                 merged["dependency"] = changes["dependency"]
             merged.update({"latest_update_source_id": row.source_item_id,
                            "previous": {k: previous[k] for k in ("title", "context", "kind", "due_on")}})
+            _record_commitment_review(merged, previous, "approved_update")
             target.details_json = json.dumps(merged)
-            target.updated_at = datetime.now(timezone.utc).isoformat()
+            target.updated_at = utc_now_iso()
             row.status = "completed"
             row.updated_at = target.updated_at
             session.commit()
@@ -2234,16 +2377,82 @@ def update_commitment(commitment_id, changes):
         completed_now = row.status != "completed" and changes["status"] == "completed"
         for key in ("title", "context", "kind", "status", "due_on"):
             setattr(row, key, changes[key])
-        if changes.get("dependency") is not None or completed_now:
-            details = json.loads(row.details_json)
-            if changes.get("dependency") is not None:
-                details["dependency"] = changes["dependency"]
-            if completed_now:
-                details["completed_at"] = datetime.now(timezone.utc).isoformat()
-            row.details_json = json.dumps(details)
-        row.updated_at = datetime.now(timezone.utc).isoformat()
+        if changes.get("dependency") is not None:
+            details["dependency"] = changes["dependency"]
+        if completed_now:
+            details["completed_at"] = utc_now_iso()
+        _record_commitment_review(details, previous, "dismissed" if changes["status"] == "cancelled" else "user_approved")
+        row.details_json = json.dumps(details)
+        row.updated_at = utc_now_iso()
         session.commit()
         return _commitment_to_dict(row)
+
+
+def delete_unreferenced_stored_file(storage_path):
+    """Internal cross-owner reference check protects shared bytes, never returns data."""
+    if not storage_path:
+        return False
+    from app.capture.storage import resolve_storage_path, upload_root
+    try:
+        target = resolve_storage_path(storage_path)
+    except (ValueError, FileNotFoundError):
+        return False
+    with SessionLocal() as session:
+        _lock_owner_write(session, require_owner_id())
+        root = upload_root().resolve()
+        references = session.scalars(select(InboxItemRecord.storage_path).where(
+            InboxItemRecord.storage_path.is_not(None)))
+        if any((root / relative).resolve() == target for relative in references):
+            return False
+        delete_stored_file(storage_path)
+        session.commit()
+    return True
+
+
+def _lock_owner_write(session, owner):
+    if session.bind.dialect.name == "sqlite":
+        session.connection().exec_driver_sql("BEGIN IMMEDIATE")
+    else:
+        session.scalar(select(UserRecord).where(UserRecord.id == owner).with_for_update())
+
+
+def _record_commitment_review(details, previous, action):
+    """Bounded audit history inside existing details; corrections can be restored by editing."""
+    from app.harness import outcome
+    history = details.get("review_history", [])[-9:]
+    history.append({"at": utc_now_iso(), "action": action,
+                    "previous": {k: previous[k] for k in ("title", "context", "kind", "status", "due_on")}})
+    details["review_history"] = history
+    details["verification"] = outcome("rejected" if action == "dismissed" else "verified",
+        "Dismissed by you; no suggested action was applied." if action == "dismissed" else
+        "User-approved fields saved. The response separately checks the persisted record.")
+
+
+@event.listens_for(SessionLocal, "before_flush")
+def _invalidate_changed_memory(session, flush_context, instances):
+    """Cover both interfaces, not just the Enhanced note editor.
+
+    Content hashes prevent old vectors being used; remove this owner's physical
+    cache too so an offline provider cannot leave obsolete vectors behind.
+    """
+    models = (InboxItemRecord, CommitmentRecord, TaskRecord, WorkSessionRecord)
+    owners = {row.owner_user_id for row in list(session.dirty) + list(session.deleted)
+              if isinstance(row, models) and row.owner_user_id is not None
+              and (row in session.deleted or session.is_modified(row, include_collections=False))}
+    if owners:
+        session.execute(delete(AssistantEmbeddingRecord).where(AssistantEmbeddingRecord.owner_user_id.in_(owners)))
+    for row in list(session.dirty) + list(session.deleted):
+        if isinstance(row, InboxItemRecord) and (row in session.deleted or session.is_modified(row, include_collections=False)):
+            session.execute(delete(ItemRelationRecord).where(or_(ItemRelationRecord.item_id_a == row.id,
+                                                                 ItemRelationRecord.item_id_b == row.id)))
+            if row not in session.deleted:
+                from sqlalchemy import inspect
+                state = inspect(row)
+                if state.attrs.raw_text.history.has_changes() or state.attrs.extracted_text.history.has_changes():
+                    insight = session.get(ItemInsightRecord, row.id)
+                    if insight is not None:
+                        insight.needs_review = 1
+                        insight.rationale = "Source content changed. Re-analyze to refresh derived information."
 
 
 def get_assistant_embeddings(model):
@@ -2257,6 +2466,13 @@ def get_assistant_embeddings(model):
 def save_assistant_embeddings(model, entries, current_fingerprints):
     owner = require_owner_id()
     with SessionLocal() as session:
+        _lock_owner_write(session, owner)
+        from app.retrieval.assistant_memory import documents, fingerprint
+        # The provider may finish after an edit/deletion. Do not resurrect its
+        # obsolete vectors after the edit transaction has invalidated the cache.
+        fresh_keys = {fingerprint(doc) for doc in documents()}
+        if fresh_keys != current_fingerprints:
+            raise ValueError("Saved memory changed during retrieval; retry with current evidence")
         rows = session.scalars(select(AssistantEmbeddingRecord).where(
             AssistantEmbeddingRecord.owner_user_id == owner, AssistantEmbeddingRecord.model == model)).all()
         by_key = {row.fingerprint: row for row in rows}
@@ -2299,7 +2515,7 @@ def list_email_alert_deliveries(local_day=None):
         query = select(EmailAlertDeliveryRecord).where(EmailAlertDeliveryRecord.owner_user_id == owner)
         if local_day:
             query = query.where(EmailAlertDeliveryRecord.local_day == local_day)
-        return [{key: getattr(row, key) for key in ("id", "local_day", "kind", "state", "created_at", "provider", "attempts", "message_id", "error_code", "due_at", "next_attempt_at")}
+        return [{key: getattr(row, key) for key in ("id", "local_day", "kind", "state", "created_at", "updated_at", "provider", "attempts", "message_id", "error_code", "due_at", "next_attempt_at", "last_attempt_at", "accepted_at", "delivered_at")}
                 for row in session.scalars(query.order_by(EmailAlertDeliveryRecord.id.desc()).limit(20))]
 
 
@@ -2318,7 +2534,7 @@ def reserve_email_alert(dedupe_key, local_day, kind):
         if used >= 3:
             return None
         row = EmailAlertDeliveryRecord(owner_user_id=owner, dedupe_key=dedupe_key,
-            local_day=local_day, kind=kind, state="reserved", created_at=datetime.now(timezone.utc).isoformat())
+            local_day=local_day, kind=kind, state="reserved", created_at=utc_now_iso())
         session.add(row)
         session.commit()
         return row.id
@@ -2331,6 +2547,9 @@ def finish_email_alert(delivery_id, state):
         if row is None or row.owner_user_id != owner:
             return False
         row.state = state
+        row.updated_at = utc_now_iso()
+        if state == "accepted":
+            row.accepted_at = row.updated_at
         session.commit()
         return True
 
@@ -2342,7 +2561,7 @@ def register_password_user(email, display_name, password_hash):
         if session.scalar(select(UserRecord.id).where(UserRecord.email == email)) is not None:
             raise ValueError("That address cannot be registered. Sign in or use another address.")
         user = UserRecord(email=email, display_name=display_name or email.split("@", 1)[0],
-                          auth_provider="password", created_at=datetime.now(timezone.utc).isoformat())
+                          auth_provider="password", created_at=utc_now_iso())
         try:
             session.add(user)
             session.flush()
@@ -2379,7 +2598,7 @@ def revoke_password_sessions():
 
 def _work_dict(row):
     return {key: getattr(row, key) for key in ("id", "commitment_id", "starts_at", "timezone_name",
-        "minutes", "first_step", "email_reminder", "state", "updated_at")}
+        "minutes", "first_step", "email_reminder", "state", "created_at", "updated_at")}
 
 
 def list_work_sessions():
@@ -2388,6 +2607,14 @@ def list_work_sessions():
         rows = session.scalars(select(WorkSessionRecord).where(WorkSessionRecord.owner_user_id == owner)
             .order_by(WorkSessionRecord.starts_at.desc()).limit(200)).all()
         return [_work_dict(row) for row in rows]
+
+
+def get_work_session(session_id):
+    owner = require_owner_id()
+    with SessionLocal() as session:
+        row = session.scalar(select(WorkSessionRecord).where(WorkSessionRecord.id == session_id,
+                                                            WorkSessionRecord.owner_user_id == owner))
+        return _work_dict(row) if row else None
 
 
 def list_work_progress():
@@ -2426,7 +2653,7 @@ def set_note_category(item_id, category):
         if row is None:
             row = NoteCategoryRecord(item_id=item_id, owner_user_id=owner)
             session.add(row)
-        row.category = category; row.updated_at = datetime.now(timezone.utc).isoformat()
+        row.category = category; row.updated_at = utc_now_iso()
         session.commit()
         return {"item_id": item_id, "category": category, "updated_at": row.updated_at}
 
@@ -2488,9 +2715,9 @@ def confirm_work_sessions(blocks):
                 if note is None:
                     note = WorkProgressRecord(owner_user_id=owner, commitment_id=item.id, stopped_after="", next_step="")
                     session.add(note)
-                note.resource_url = resource_url; note.updated_at = datetime.now(timezone.utc).isoformat()
+                note.resource_url = resource_url; note.updated_at = utc_now_iso()
             row = WorkSessionRecord(owner_user_id=owner, state="planned",
-                updated_at=datetime.now(timezone.utc).isoformat(), **fields)
+                updated_at=utc_now_iso(), **fields)
             # Replanning paused work replaces its old session, not its resume note.
             for paused in session.scalars(select(WorkSessionRecord).where(WorkSessionRecord.owner_user_id == owner,
                     WorkSessionRecord.commitment_id == item.id, WorkSessionRecord.state == "paused")):
@@ -2515,7 +2742,7 @@ def change_work_session(session_id, action, expected_version, progress=None, sta
             raise ValueError("This session changed. Refresh before making another change.")
         if action in ("start", "move") and (item.kind == "waiting" or json.loads(item.details_json).get("dependency")):
             raise ValueError("This plan is blocked. Review it before starting.")
-        stamp = datetime.now(timezone.utc).isoformat()
+        stamp = utc_now_iso()
         if action == "move":
             for other in session.scalars(select(WorkSessionRecord).where(WorkSessionRecord.owner_user_id == owner,
                     WorkSessionRecord.id != row.id, WorkSessionRecord.state.in_(["planned", "active"]))):
@@ -2544,3 +2771,58 @@ def change_work_session(session_id, action, expected_version, progress=None, sta
         row.updated_at = stamp
         session.commit()
         return _work_dict(row)
+
+
+@event.listens_for(Session, "before_flush")
+def _timestamp_lifecycle(session, flush_context, instances):
+    """Only changed persistent records write times. No request/keystroke logging."""
+    stamp = utc_now_iso()
+    tracked = {InboxItemRecord: "note", TaskRecord: "task", CommitmentRecord: "commitment",
+        WorkSessionRecord: "work_session", WorkProgressRecord: "resume_note", TopicRecord: "topic",
+        NoteCategoryRecord: "note_category", CalendarActionReceiptRecord: "calendar_receipt"}
+    for row in list(session.new) + list(session.dirty) + list(session.deleted):
+        if not isinstance(row, Base) or isinstance(row, ActivityEventRecord):
+            continue
+        new, deleted = row in session.new, row in session.deleted
+        state = sa_inspect(row)
+        changed = new or deleted or session.is_modified(row, include_collections=False)
+        if not changed:
+            continue
+        if not deleted:
+            if new and "created_at" in state.attrs and getattr(row, "created_at", None) is None:
+                row.created_at = stamp
+            if "updated_at" in state.attrs:
+                explicit = state.attrs.updated_at.history.has_changes() and row.updated_at is not None
+                if not explicit:
+                    row.updated_at = stamp
+            # Canonicalize only explicit aware instants. Never turn a date into midnight.
+            for attr in state.mapper.column_attrs:
+                if attr.key.endswith("_at") and state.attrs[attr.key].history.has_changes():
+                    instant = parse_instant(getattr(row, attr.key, None))
+                    if instant is not None:
+                        setattr(row, attr.key, instant.isoformat())
+        kind = tracked.get(type(row))
+        owner = getattr(row, "owner_user_id", None)
+        if not kind or owner is None or owner != get_current_owner_id():
+            continue
+        action = "deleted" if deleted else "created" if new else "updated"
+        if isinstance(row, InboxItemRecord):
+            kind = "note" if row.item_type == "text" else row.item_type + "_capture"
+            if not new and not deleted and state.attrs.processing_status.history.has_changes():
+                action = "processing_" + row.processing_status
+        if not new and not deleted and "status" in state.attrs and state.attrs.status.history.has_changes():
+            action = row.status
+        if not new and not deleted and isinstance(row, WorkSessionRecord) and state.attrs.state.history.has_changes():
+            action = row.state
+        entry = ActivityEventRecord(owner_user_id=owner, entity_kind=kind,
+            entity_id=getattr(row, "id", getattr(row, "commitment_id", getattr(row, "item_id", None))),
+            action=action, occurred_at=stamp)
+        session.add(entry)
+        if new:
+            session.info.setdefault("timestamp_event_ids", []).append((entry, row))
+
+
+@event.listens_for(Session, "after_flush_postexec")
+def _timestamp_event_ids(session, flush_context):
+    for entry, row in session.info.pop("timestamp_event_ids", []):
+        entry.entity_id = getattr(row, "id", getattr(row, "commitment_id", getattr(row, "item_id", None)))

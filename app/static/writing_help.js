@@ -105,6 +105,7 @@
     const prefs = profile.preferences;
     $('dailyLoop').dataset.defaultMinutes = prefs.default_minutes; $('dailyLoop').dataset.defaultEnergy = prefs.default_energy;
     $('dailyLoop').dataset.priorityNote = prefs.priority_note;
+    if (prefs.display_timezone) LifeInboxTime.setTimezone(prefs.display_timezone);
   }
   async function openProfile() {
     const root = dialog('What helps me'); root.append(el('p', 'Loading your choices…'));
@@ -116,16 +117,19 @@
       for (const value of ['low', 'steady', 'high']) { const option = el('option', value); option.value = value; energy.append(option); } energy.value = prefs.default_energy;
       for (const value of ['plain', 'concise', 'warm']) { const option = el('option', value); option.value = value; style.append(option); } style.value = prefs.writing_style;
       const goal = el('textarea'); goal.maxLength = 500; goal.value = prefs.priority_note; goal.rows = 2;
+      const zone = el('input'); zone.value = prefs.display_timezone || ''; zone.maxLength = 80; zone.placeholder = 'Workspace default (UTC unless configured)';
       const learn = el('input'); learn.type = 'checkbox'; learn.checked = prefs.learn_categories;
       const learnLabel = el('label', undefined, 'consent-label'); learnLabel.append(learn, document.createTextNode('Suggest categories from similar notes I classified.'));
       const status = el('p'); status.setAttribute('role', 'status');
       const save = el('button', 'Save my preferences', 'primary'); save.type = 'submit';
-      form.append(label('Usual free-window minutes', minutes), label('Default energy (change it any day)', energy), label('AI writing style', style), label('What should planning keep in mind?', goal), learnLabel, status, save);
+      form.append(label('Usual free-window minutes', minutes), label('Default energy (change it any day)', energy), label('AI writing style', style), label('What should planning keep in mind?', goal), label('Display timezone (e.g. Asia/Kolkata)', zone), learnLabel, status, save);
       if (profile.pattern) form.append(el('p', profile.pattern.reason, 'muted'), button(`Try ${profile.pattern.suggested_minutes} minutes as my default`, () => { minutes.value = profile.pattern.suggested_minutes; status.textContent = 'Selected. Save to make it your default.'; }));
       form.addEventListener('submit', async event => {
         event.preventDefault(); save.disabled = true;
         try { const result = await api('/profile', 'PUT', {default_minutes: Number(minutes.value), default_energy: energy.value,
-          writing_style: style.value, priority_note: goal.value, learn_categories: learn.checked}); setDefaults(result); status.textContent = 'Saved. These are defaults, not rules about you.'; }
+          writing_style: style.value, priority_note: goal.value, learn_categories: learn.checked, display_timezone: zone.value.trim() || null});
+          const settings = await fetch('/api/assistant/settings').then(r => r.json());
+          LifeInboxTime.setTimezone(settings.display_timezone || settings.timezone); setDefaults(result); status.textContent = 'Saved. These are defaults, not rules about you.'; }
         catch (error) { status.textContent = error.message; }
         finally { save.disabled = false; }
       });

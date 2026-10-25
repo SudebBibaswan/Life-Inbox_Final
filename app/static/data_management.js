@@ -32,6 +32,8 @@ async function openClearAllMyData() {
   const status = el('p', 'muted', 'Checking your account and data…'); status.setAttribute('role', 'status'); root.append(status);
   try {
     const scope = await api('/api/assistant/data/prepare', jsonOptions('POST', {}));
+    if (scope.diagnostics) root.append(el('p', 'muted',
+      'Local development · Life Inbox SQLite database · permitted data directory. Only your account’s data will be cleared.'));
     const names = {inbox_items:'Saved notes, links and rich captures', assistant_exchanges:'Assistant messages',
       assistant_commitments:'Commitments, waiting-for items and suggestions', work_sessions:'Planned sessions', work_progress:'Saved work progress',
       tasks:'Tasks and reminders', email_alert_deliveries:'Email jobs and history', email_alert_preferences:'Email settings',

@@ -23,7 +23,7 @@
   function dateInput(date) { return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`; }
   function clockInput(date) { return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`; }
   function displayTime(value, zone) {
-    return new Date(value).toLocaleString(undefined, {timeZone: zone, month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'});
+    return LifeInboxTime.format(value, zone);
   }
   async function refresh(forceRender = false) {
     if (loading) return;
@@ -112,8 +112,9 @@
     const approve = action('Approve these sessions', async () => {
       approve.disabled = true; tell('');
       try {
-        await request('/confirm', 'POST', {window_start: plan.window_start, timezone_name: plan.timezone_name,
-          available_minutes: plan.available_minutes, blocks: collect()});
+        const saved = await request('/confirm', 'POST', {window_start: plan.window_start, timezone_name: plan.timezone_name,
+            available_minutes: plan.available_minutes, blocks: collect()});
+        if (saved.verification && saved.verification.status !== 'verified') throw new Error(saved.verification.reason);
         byId('dayPlanEditor').hidden = true; byId('dayPlanEditor').replaceChildren();
         tell('Sessions saved. Start one below, or export its calendar reminder.'); await refresh();
       } catch (error) { tell(error.message); approve.disabled = false; }
@@ -132,6 +133,7 @@
       card.append(node('p', `${session.state === 'active' ? 'Working' : session.state === 'paused' ? 'Ready to resume' : late ? 'Time passed · make a new plan' : 'Planned'} · ${displayTime(session.starts_at, session.timezone_name)} · ${session.timezone_name} · ${session.minutes} min`, 'muted'),
         node('h3', session.title), node('p', 'Next: ' + (note.next_step || session.first_step)));
       if (note.stopped_after) card.append(node('p', 'Last time: ' + note.stopped_after, 'muted'));
+      if (note.updated_at) card.append(node('p', 'Progress saved · ' + LifeInboxTime.format(note.updated_at), 'muted'));
       if (note.resource_url) { const link = node('a', 'Open my saved material ↗', 'source-link'); link.href = note.resource_url; link.target = '_blank'; link.rel = 'noopener noreferrer'; card.append(link); }
       card.append(node('p', !session.ready ? 'This commitment is now blocked. Review it before starting.' : session.email_reminder ?
         (data.email.provider === 'brevo' ? 'Email requested · Brevo sends when due or catches up after server downtime. Check Email reminders for status.' : 'Email requested · enable Brevo in Email reminders before scheduled emails can send.') :
@@ -150,7 +152,8 @@
   }
   async function changeSession(session, actionName, extra = {}) {
     try {
-      await request(`/sessions/${session.id}`, 'PATCH', {action: actionName, expected_version: session.updated_at, ...extra});
+      const saved = await request(`/sessions/${session.id}`, 'PATCH', {action: actionName, expected_version: session.updated_at, ...extra});
+      if (saved.verification && saved.verification.status !== 'verified') throw new Error(saved.verification.reason);
       tell(actionName === 'done' ? 'Plan completed. Your progress note is saved.' : actionName === 'start' ? 'Ready. Work on the next step above; save where you stop.' : 'Saved. Your deadline has not changed.');
       await refresh(true); document.dispatchEvent(new Event('lifeInbox:workChanged')); return true;
     } catch (error) { tell(error.message); return false; }

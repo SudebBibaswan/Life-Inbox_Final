@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from app.capture.storage import MAX_AUDIO_BYTES
+from app.ai_provider import server_key, server_provider, GeminiClient
 
 logger = logging.getLogger(__name__)
 
@@ -146,28 +147,32 @@ def transcribe_audio(
             "note": "Transcription disabled via LIFE_INBOX_DISABLE_TRANSCRIPTION.",
         }
 
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    api_key = server_key()
     if not api_key:
         return {
             "text": "",
             "provider": "none",
             "available": False,
             "note": (
-                "Transcription not configured. Set OPENAI_API_KEY for live "
+                "Transcription not configured. Set GEMINI_API_KEY or OPENAI_API_KEY for live "
                 "transcription, or edit the transcript manually."
             ),
         }
 
     try:
+        from app.harness import provider_call
+        if server_provider() == "gemini":
+            text = provider_call("transcription", lambda: GeminiClient(api_key).transcribe(data, mime_type))
+            return {"text": text, "provider": "gemini", "available": True, "note": None}
         from openai import OpenAI
 
-        client = OpenAI()
+        client = OpenAI(timeout=25.0, max_retries=0)
         model = _transcription_model()
         safe_name = _normalize_filename(original_filename)
-        result = client.audio.transcriptions.create(
+        result = provider_call("transcription", lambda: client.audio.transcriptions.create(
             model=model,
             file=(safe_name, data, mime_type or "application/octet-stream"),
-        )
+        ))
         if isinstance(result, str):
             text = result.strip()
         else:
@@ -179,7 +184,7 @@ def transcribe_audio(
             "note": None if text else "Transcription returned no spoken text.",
         }
     except Exception:
-        logger.exception(
+        logger.warning(
             "Voice transcription failed for %s; preserving audio with empty transcript",
             original_filename,
         )

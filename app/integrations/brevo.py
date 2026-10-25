@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 import requests
 from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
+from app.timestamps import utc_now_iso
 
 ENDPOINT = "https://api.brevo.com/v3/smtp/email"
 MAX_ATTEMPTS = 5
@@ -150,9 +151,12 @@ def enqueue(key, kind, due, payload, now):
         existing = session.scalar(select(db.EmailAlertDeliveryRecord.id).where(
             db.EmailAlertDeliveryRecord.owner_user_id == owner, db.EmailAlertDeliveryRecord.dedupe_key == key))
         if existing:
+            previous = session.get(db.EmailAlertDeliveryRecord, existing)
+            if previous.payload_json == json.dumps(payload):
+                return  # A scheduler poll is not a modification.
             session.execute(update(db.EmailAlertDeliveryRecord).where(
                 db.EmailAlertDeliveryRecord.id == existing, db.EmailAlertDeliveryRecord.state == "pending",
-            ).values(payload_json=json.dumps(payload)))
+            ).values(payload_json=json.dumps(payload), updated_at=now.isoformat()))
             session.commit()
             return
         session.add(db.EmailAlertDeliveryRecord(owner_user_id=owner, dedupe_key=key, kind=kind,
@@ -202,7 +206,8 @@ def process(delivery_id, prefs, now):
             db.EmailAlertDeliveryRecord.provider == "brevo", db.EmailAlertDeliveryRecord.state == "pending",
             db.EmailAlertDeliveryRecord.next_attempt_at <= now.isoformat(),
             db.EmailAlertDeliveryRecord.attempts < MAX_ATTEMPTS,
-        ).values(state="processing", attempts=db.EmailAlertDeliveryRecord.attempts + 1, updated_at=now.isoformat()))
+        ).values(state="processing", attempts=db.EmailAlertDeliveryRecord.attempts + 1,
+                 last_attempt_at=utc_now_iso(), updated_at=now.isoformat()))
         session.commit()
         if not claimed.rowcount:
             return
@@ -216,6 +221,7 @@ def process(delivery_id, prefs, now):
             send_key = hashlib.sha256(f"{owner}:{row.dedupe_key}:{row.created_at}".encode()).hexdigest()
             message_id = send(prefs["address"], payload["title"], text, send_key)
             row.state, row.message_id, row.error_code = "sent", message_id, None
+            row.accepted_at = utc_now_iso()
             row.next_attempt_at = None
         except DeliveryError as error:
             row.error_code = error.code
@@ -226,7 +232,7 @@ def process(delivery_id, prefs, now):
                 row.next_attempt_at = (now + timedelta(seconds=max(error.retry_after, 60 * 2 ** (row.attempts - 1)))).isoformat()
         except Exception:
             row.state, row.error_code, row.next_attempt_at = "uncertain", "acceptance_unknown", None
-        row.updated_at = now.isoformat()
+        row.updated_at = utc_now_iso()
         session.commit()
 
 
@@ -245,7 +251,7 @@ def run_owner(now):
             db.EmailAlertDeliveryRecord.owner_user_id == owner, db.EmailAlertDeliveryRecord.provider == "brevo",
             db.EmailAlertDeliveryRecord.state == "processing",
             db.EmailAlertDeliveryRecord.updated_at < (now - timedelta(minutes=5)).isoformat(),
-        ).values(state="uncertain", error_code="worker_interrupted", next_attempt_at=None))
+        ).values(state="uncertain", error_code="worker_interrupted", next_attempt_at=None, updated_at=now.isoformat()))
         rows = session.scalars(select(db.EmailAlertDeliveryRecord).where(
             db.EmailAlertDeliveryRecord.owner_user_id == owner, db.EmailAlertDeliveryRecord.provider == "brevo",
             db.EmailAlertDeliveryRecord.state == "pending")).all()

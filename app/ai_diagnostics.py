@@ -23,7 +23,7 @@ def redact(value, secret, limit=600):
     return " ".join(text.split())[:limit]
 
 
-def connection_error_response(error, secret, stage="connection_test"):
+def connection_error_response(error, secret, stage="connection_test", provider="openai"):
     import openai
     from app.assistant_ai import ConnectionTestFailure, ProbeResponseError
     if isinstance(error, ConnectionTestFailure):
@@ -41,9 +41,9 @@ def connection_error_response(error, secret, stage="connection_test"):
     if isinstance(error, openai.APIStatusError):
         status = error.status_code
         message = redact(body.get("message") or getattr(error, "message", None), secret)
-        if code in {"insufficient_quota", "billing_hard_limit_reached", "billing_not_active", "organization_usage_limit_exceeded"}:
+        if code in {"insufficient_quota", "billing_hard_limit_reached", "billing_not_active", "organization_usage_limit_exceeded", "quota_exhausted"}:
             category, hint = "quota", "OpenAI API quota or billing limit reached. Check API billing and project spending limits."
-        elif status == 401:
+        elif status == 401 or code in {"api_key_invalid", "unauthenticated"}:
             category, hint = "authentication", "OpenAI rejected the API credentials. Check the OpenAI key and its project."
         elif code == "model_not_found" or status == 404:
             category, hint = "model_access", "The selected model is unavailable to this API project. Check its name and model access."
@@ -78,6 +78,8 @@ def connection_error_response(error, secret, stage="connection_test"):
                            for frame in traceback.extract_tb(error.__traceback__))
         logger.error("OpenAI internal diagnostic=%s\nTraceback (most recent call last):\n%s\n%s: exception details redacted",
                      diagnostic_id, frames[:6000], info["exception_class"])
+    if provider == "gemini":
+        hint = hint.replace("OpenAI", "Gemini")
     detail = hint + (" Provider: " + message if message else "") + " The new key was not saved."
     return JSONResponse(status_code=status, content={"detail": detail, "ai_error": info},
                         headers={"Cache-Control": "no-store"})

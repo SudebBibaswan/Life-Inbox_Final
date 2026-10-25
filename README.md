@@ -1,5 +1,34 @@
 # Life Inbox
 
+Enhanced Life Inbox now uses a shared AI harness for grounded recall, reviewed
+actions, persisted-write verification and explicit local recovery. See the
+[AI harness guide](docs/ai-harness.md) for architecture, limits and verification.
+
+## Use Gemini for AI
+
+In **AI settings**, choose **Gemini**, enter your Gemini API key, review the
+consent checkbox, and click **Connect & test**. This enables the home assistant's
+capture suggestions, answers, meaning search, drafts, writing help, and planning.
+The key stays in server memory for that browser session (up to four hours).
+
+For the original inbox analysis, Ask, and voice transcription, set these in the
+same PowerShell terminal before starting Uvicorn, or in the untracked root `.env`:
+
+```powershell
+$env:LIFE_INBOX_AI_PROVIDER="gemini"
+$env:GEMINI_API_KEY="your-gemini-api-key"
+$env:GEMINI_MODEL="gemini-3.5-flash-lite"
+```
+
+Restart the server after changing settings. No OpenAI key is needed for Gemini.
+`GEMINI_TRANSCRIPTION_MODEL` optionally overrides the audio model; by default it
+uses `GEMINI_MODEL`. Meaning search uses `gemini-embedding-001`. If both keys are
+present, Gemini is selected unless `LIFE_INBOX_AI_PROVIDER=openai` is set.
+Browser settings apply to the home assistant; server settings apply to the
+original inbox features. Select Gemini in both places to use it throughout.
+Images keep the existing local OCR/description behavior. Provider failures retain
+the existing local fallbacks. Never commit keys or paste them into chat.
+
 The home page now includes a **follow-through assistant**: save a thought,
 review suggested commitments, track what you are waiting for, and return to
 confirmed work in Today. Ask questions of saved memory and prepare editable
@@ -9,6 +38,9 @@ The original capture and analysis workspace remains at `/inbox`.
 To start fresh without deleting your account or other users' records, use
 **Apps → Data management → Clear All My Data**. Review the
 [reset scope and recovery policy](docs/clear-personal-data.md) first.
+Reset requires explicit `LIFE_INBOX_ENV=local` in the project-root `.env` and a
+restart. It verifies the active Life Inbox SQLite database within `data/`;
+ordinary app defaults alone do not authorize deletion.
 Brevo can send timed task reminders and explicitly approved session emails using
 server-side API credentials. See [Brevo reminder setup](docs/brevo-reminders.md)
 for environment variables, migrations, retry guarantees, and deployment commands.
@@ -323,6 +355,7 @@ These are independent.
 Without a key, these still work:
 
 - save, edit, and delete text notes
+- remove individual saved items in Enhanced Life Inbox: open Memory, select Remove on a card, review the item, and confirm Permanently Delete. This removes the capture and any uploaded file; independent tasks, commitments, reminders, and historical messages remain.
 - save a public `http` or `https` link (the app fetches the page; localhost links are rejected)
 - upload a text-based PDF and read extracted text
 - upload an image and see a thumbnail; image descriptions stay on a local summary

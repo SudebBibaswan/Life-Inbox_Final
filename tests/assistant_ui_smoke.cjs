@@ -44,7 +44,13 @@ w.fetch = async (input, options = {}) => {
       return {ok:false,status:429,json:async()=>({detail:'OpenAI API quota reached. The new key was not saved.',
         ai_error:{category:'quota',stage:'provider_request',code:'insufficient_quota',diagnostic_id:'test-diagnostic'}})};
     }
-    if (options.method === 'POST') { assert.equal(JSON.parse(options.body).consent, true); connected = true; }
+    if (options.method === 'POST') {
+      const payload = JSON.parse(options.body);
+      assert.equal(payload.consent, true);
+      assert.equal(payload.provider, 'gemini');
+      assert.equal(payload.model, 'gemini-3.5-flash-lite');
+      connected = true;
+    }
     if (options.method === 'DELETE') connected = false;
     body = {connected, mode: connected ? 'live' : 'local', model: 'gpt-5-mini', calls: 0, tokens: 0, last_ms: 0};
   }
@@ -77,6 +83,7 @@ const clickText = (root, text) => {
 };
 const submit = (form) => form.dispatchEvent(new w.Event('submit', {bubbles: true, cancelable: true}));
 (async () => {
+  w.eval(fs.readFileSync('app/static/timestamps.js', 'utf8'));
   w.eval(fs.readFileSync(path.join(root, 'app/static/assistant.js'), 'utf8') + '\n' +
     fs.readFileSync(path.join(root, 'app/static/brevo_settings.js'), 'utf8') +
     '\nwindow.testClock = updateFocusClock; window.testRefresh = refreshCommitments;');
@@ -85,6 +92,11 @@ const submit = (form) => form.dispatchEvent(new w.Event('submit', {bubbles: true
   assert.equal(d.querySelector('[data-view="conversation"]').getAttribute('aria-current'), 'page');
   d.getElementById('openAISettings').click();
   const settings = d.querySelector('#detailDialog form');
+  const aiProvider = settings.querySelector('select');
+  assert.deepEqual(Array.from(aiProvider.options, option => option.value), ['openai', 'gemini']);
+  settings.querySelector('input[type="password"]').value = 'old-key';
+  aiProvider.value = 'gemini'; aiProvider.dispatchEvent(new w.Event('change'));
+  assert.equal(settings.querySelector('input[type="password"]').value, '');
   settings.querySelector('input[type="password"]').value = 'sk-fixture-not-a-real-key';
   settings.querySelector('input[type="checkbox"]').checked = true;
   submit(settings); await wait();
@@ -217,6 +229,7 @@ const submit = (form) => form.dispatchEvent(new w.Event('submit', {bubbles: true
     return {ok: isOptions, status: isOptions ? 200 : 401,
       json: async () => isOptions ? {require_login: true} : {detail: 'Email or password is incorrect.'}};
   };
+  authWindow.eval(fs.readFileSync('app/static/timestamps.js', 'utf8'));
   authWindow.eval(fs.readFileSync(path.join(root, 'app/static/assistant.js'), 'utf8'));
   await wait();
   assert.equal(authDocument.getElementById('authGate').hidden, false);

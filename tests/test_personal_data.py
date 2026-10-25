@@ -15,6 +15,7 @@ STAMP = "2030-01-01T12:00:00+00:00"
 @pytest.fixture()
 def reset_env(assistant_env, monkeypatch):
     monkeypatch.setenv("LIFE_INBOX_EMAIL_WORKER_ENABLED", "false")
+    monkeypatch.setenv("LIFE_INBOX_LOCAL_DATA_DIR", str(Path(assistant_env[2].engine.url.database).parent))
     from app import personal_data
     return (*assistant_env, personal_data)
 
@@ -322,6 +323,86 @@ def test_non_sqlite_database_refused(reset_env, monkeypatch):
     with monkeypatch.context() as patched:
         patched.setattr(db, "engine", SimpleNamespace(dialect=SimpleNamespace(name="postgresql")))
         assert client.post("/api/assistant/data/prepare", json={}).status_code == 403
+
+
+def test_normalized_local_configuration_and_safe_diagnostics(reset_env, monkeypatch):
+    from app.config import load_config, require_login
+    client, _, _, _ = reset_env
+    redirect = client.get('/apps', follow_redirects=False)
+    assert redirect.status_code == 307 and redirect.headers['location'] == '/#apps'
+    monkeypatch.setenv('LIFE_INBOX_ENV', '  LOCAL  ')
+    assert load_config(strict=False).environment == 'local'
+    assert not require_login()
+    result = prepare(client)
+    assert result['diagnostics'] == {'environment':'local', 'database':'SQLite',
+        'identity':'Life Inbox', 'location':'Permitted local data directory'}
+    assert clear(client, result).status_code == 200
+
+
+@pytest.mark.parametrize('value,expected', [(None, 'not explicitly configured'),
+    ('', 'not explicitly configured'), ('invalid', 'is invalid'),
+    (' PRODUCTION ', 'blocked in production'), ('beta', 'blocked in production')])
+def test_environment_diagnostics_are_specific(reset_env, monkeypatch, value, expected):
+    from fastapi import HTTPException
+    _, _, _, reset = reset_env
+    if value is None:
+        monkeypatch.delenv('LIFE_INBOX_ENV', raising=False)
+    else:
+        monkeypatch.setenv('LIFE_INBOX_ENV', value)
+    with pytest.raises(HTTPException, match=expected):
+        reset._local_database()
+
+
+def test_database_directory_and_identity_fail_closed(reset_env, monkeypatch, tmp_path):
+    from fastapi import HTTPException
+    from sqlalchemy import create_engine
+    client, _, db, reset = reset_env
+    item = client.post('/api/items', json={'raw_text':'Preserve guarded record'}).json()
+    allowed = tmp_path / 'dedicated'; allowed.mkdir()
+    with monkeypatch.context() as patch:
+        patch.setenv('LIFE_INBOX_LOCAL_DATA_DIR', str(allowed))
+        response = client.post('/api/assistant/data/prepare', json={})
+        assert response.status_code == 403 and 'outside the permitted' in response.json()['detail']
+        assert str(tmp_path) not in response.text
+    unrelated = create_engine(f"sqlite:///{tmp_path / 'unrelated.db'}")
+    with unrelated.begin() as connection:
+        connection.exec_driver_sql('CREATE TABLE unrelated (id INTEGER)')
+    with monkeypatch.context() as patch:
+        patch.setattr(db, 'engine', unrelated)
+        with pytest.raises(HTTPException, match='not an identified Life Inbox schema'):
+            reset._local_database()
+    unrelated.dispose()
+    assert client.get(f"/api/items/{item['id']}").status_code == 200
+
+
+def test_unidentified_and_non_sqlite_connections(reset_env, monkeypatch):
+    from fastapi import HTTPException
+    from types import SimpleNamespace
+    _, _, db, reset = reset_env
+    for kind, database, message in [('sqlite', None, 'could not be identified'),
+            ('sqlite', ':memory:', 'could not be identified'), ('postgresql', None, 'not SQLite')]:
+        with monkeypatch.context() as patch:
+            patch.setattr(db, 'engine', SimpleNamespace(dialect=SimpleNamespace(name=kind),
+                url=SimpleNamespace(database=database, query={})))
+            with pytest.raises(HTTPException, match=message):
+                reset._local_database()
+
+
+def test_database_identity_uses_actual_connection_not_changed_cwd(reset_env, monkeypatch, tmp_path):
+    _, _, db, reset = reset_env
+    expected = Path(db.engine.url.database).resolve()
+    elsewhere = tmp_path / 'elsewhere'; elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+    assert reset._local_database() == expected
+
+
+@pytest.mark.parametrize('directory', ['relative-folder', ''])
+def test_invalid_permitted_data_directory(reset_env, monkeypatch, directory):
+    from fastapi import HTTPException
+    _, _, _, reset = reset_env
+    monkeypatch.setenv('LIFE_INBOX_LOCAL_DATA_DIR', directory or str(Path.cwd()))
+    with pytest.raises(HTTPException, match='directory is invalid'):
+        reset._local_database()
 
 
 def test_password_account_and_normal_creation_survive_reset(reset_env):

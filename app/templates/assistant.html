@@ -10,13 +10,14 @@
   <link rel="icon" type="image/x-icon" sizes="16x16 32x32 48x48 64x64" href="/static/favicon.ico?v=1">
   <link rel="stylesheet" href="/static/assistant.css?v=compact-conversation-1">
   <link rel="stylesheet" href="/static/conversation.css?v=1">
+  <script src="/static/timestamps.js" defer></script>
   <script src="/static/pagination_state.js" defer></script>
-  <script src="/static/assistant.js?v=ai-diagnostics-1" defer></script>
-  <script src="/static/note_management.js?v=1" defer></script>
+  <script src="/static/assistant.js?v=session-source-3" defer></script>
+  <script src="/static/note_management.js?v=shared-file-guard-2" defer></script>
   <script src="/static/brevo_settings.js?v=verified-enable-2" defer></script>
-  <script src="/static/day_loop.js?v=brevo-only-1" defer></script>
+  <script src="/static/day_loop.js?v=verified-sessions-1" defer></script>
   <script src="/static/writing_help.js?v=compact-conversation-1" defer></script>
-  <script src="/static/data_management.js" defer></script>
+  <script src="/static/data_management.js?v=local-reset-2" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -110,6 +111,7 @@
         </section>
         <section id="oneThing" class="pace-panel" aria-label="One thing at a time" hidden></section>
         <div id="smartBriefing" class="smart-briefing"></div>
+        <details class="workspace-details" id="dailyReview"><summary>Daily review · saved work and follow-ups</summary><div id="dailyReviewContent"></div></details>
         <div id="todayStats" class="stats-row"></div>
         <details class="day-preview"><summary>Day summary and progress</summary><p id="previewDate" class="muted"></p><div id="daySummary"></div><div id="progressNote" class="progress-note"></div></details>
         <div class="filter-bar" role="group" aria-label="Filter commitments">
@@ -124,7 +126,8 @@
         <form id="memorySearch" class="memory-search"><label class="sr-only" for="memoryQuery">Search memory</label><input type="search" id="memoryQuery" maxlength="200" placeholder="Find a person, a project, a passing thought…"><button class="primary" type="submit">Search</button></form>
         <label class="focus-field" for="memoryFolder">My note categories<select id="memoryFolder"><option value="">All saved items</option><option value="work">Work</option><option value="study">Study</option><option value="personal">Personal</option><option value="ideas">Ideas</option><option value="admin">Life admin</option></select></label>
         <div class="memory-toolbar"><span id="memoryCount" class="muted"></span><a href="/inbox">Files, voice & editing ↗</a></div>
-        <div id="memoryList" class="memory-grid"></div><button id="moreMemory" type="button" class="secondary" hidden>Load more</button>
+          <details class="workspace-details" id="memoryQuality"><summary>Connections worth reviewing</summary><div id="memoryQualityContent"></div></details>
+          <div id="memoryList" class="memory-grid"></div><button id="moreMemory" type="button" class="secondary" hidden>Load more</button>
         <details class="workspace-details"><summary>Looking for the original tools?</summary><p><a href="/inbox">Analyze Entire Inbox with AI</a>, upload files, record voice, manage topics, and edit or delete captures in the original workspace.</p></details>
       </section>
 

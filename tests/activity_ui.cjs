@@ -3,7 +3,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const fs = require('node:fs');
-const source = fs.readFileSync('app/static/assistant.js', 'utf8');
+const source = fs.readFileSync('app/static/timestamps.js', 'utf8') + '\n' + fs.readFileSync('app/static/assistant.js', 'utf8');
 const handlers = source.slice(source.indexOf('let activityGeneration ='), source.indexOf('async function refreshCommitments()'));
 function setup() {
   function node(text) {

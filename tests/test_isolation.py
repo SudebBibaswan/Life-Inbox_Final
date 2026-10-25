@@ -493,7 +493,7 @@ def _capture_llm_prompts(monkeypatch) -> list[str]:
     monkeypatch.setattr(
         openai,
         "OpenAI",
-        lambda: SimpleNamespace(responses=SimpleNamespace(create=create)),
+        lambda **_kwargs: SimpleNamespace(responses=SimpleNamespace(create=create)),
     )
     return prompts
 
@@ -629,6 +629,7 @@ def test_require_owner_id_never_falls_back(app_env):
 
 
 _USER_DATA_MODELS = {
+    "ActivityEventRecord",
     "WorkSessionRecord",
     "WorkProgressRecord",
     "AssistantExchangeRecord",

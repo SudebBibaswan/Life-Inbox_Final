@@ -24,7 +24,7 @@ function setup() {
     } else throw Error('Unexpected URL '+url);
     return {ok:true,status:200,json:async()=>JSON.parse(JSON.stringify(result))};
   };
-  const source=fs.readFileSync('app/static/assistant.js','utf8');
+const source=fs.readFileSync('app/static/timestamps.js','utf8')+'\n'+fs.readFileSync('app/static/assistant.js','utf8');
   w.eval(source.slice(0,source.indexOf('async function showSource')) + `
     state.user={id:1}; state.messages=[{id:1,source_item_id:42,text:'Original note'}];
     function renderMessages() {window.rendered=state.messages;}

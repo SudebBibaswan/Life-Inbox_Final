@@ -140,8 +140,10 @@ def check(payload: WritingCheck, request: Request):
                 notice="AI suggestions may be wrong. Review before applying. Your original draft stays unchanged.")
             if not reason.startswith("Similar words"):
                 result.update(category=generated.category, category_reason="AI suggested this category from your draft. Choose what fits.")
-        except Exception:
-            result["notice"] = "AI writing help unavailable. Local checks are shown; your draft is untouched."
+        except Exception as error:
+            from app.harness import recovery
+            result["recovery"] = recovery(error, "Local writing patterns only; no full AI review.")
+            result["notice"] = result["recovery"]["reason"] + " Local checks are shown; your draft is untouched."
     return result
 
 

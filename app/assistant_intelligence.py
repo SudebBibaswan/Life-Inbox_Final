@@ -3,6 +3,7 @@ import re
 from datetime import date, datetime, timedelta
 
 from app.attention.dates import configured_timezone, parse_timing_phrase, today_in_configured_tz
+from app.harness import check_proposal, recovery
 
 
 def proposed_date(phrase):
@@ -67,16 +68,24 @@ def interpret(text, existing, value=None, selected_id=None, intent="capture"):
                     details["target_updated_at"] = target["updated_at"]
                     details["previous_due_on"] = target["due_on"]
                     details["previous_title"] = target["title"]
-                proposals.append({"title": p.title, "context": p.context, "kind": p.kind,
+                checked = check_proposal({"title": p.title, "context": p.context, "kind": p.kind,
                     "timing_text": p.timing_text, "due_on": due,
-                    "target_commitment_id": p.target_commitment_id, "details": details})
+                    "target_commitment_id": p.target_commitment_id, "details": details}, text, target)
+                if not target and any(i["status"] in {"open", "proposed"} and _words(checked["title"]) == _words(i["title"])
+                                      and checked["due_on"] == i["due_on"] for i in all_items):
+                    continue
+                if any(q["title"].casefold() == checked["title"].casefold() and q.get("target_commitment_id") == checked.get("target_commitment_id")
+                       and q["due_on"] == checked["due_on"] for q in proposals):
+                    continue
+                proposals.append(checked)
             meta["provider"] = "live"
             # Product copy is deterministic: model output can't falsely announce execution.
             return proposals, "Saved. Review the suggested plans below." if proposals else (
                 "Which commitment should I change? Choose one in Today and use ‘Ask to change’." if intent == "command" else
                 "Saved to your memory. No new commitments were suggested."), meta
-        except Exception:
+        except Exception as error:
             meta["fallback"] = "Live AI unavailable or its evidence could not be checked. Used local rules."
+            meta["recovery"] = recovery(error, "Local action patterns; complex requests may be missed.")
     proposals = propose_commitments(text) if intent == "capture" else []
     if intent == "command":
         target = by_id.get(selected_id)
@@ -109,7 +118,14 @@ def interpret(text, existing, value=None, selected_id=None, intent="capture"):
             if p["kind"] == "commitment":
                 p["due_on"] = None
                 p["details"]["clarification"] = "When should this be due once the dependency is ready?"
-        unique.append(p)
+        checked = check_proposal(p, text, by_id.get(p.get("target_commitment_id")))
+        if not checked.get("target_commitment_id") and any(i["status"] in {"open", "proposed"} and
+                _words(checked["title"]) == _words(i["title"]) and checked["due_on"] == i["due_on"] for i in all_items):
+            continue
+        if any(q["title"].casefold() == checked["title"].casefold() and q["due_on"] == checked["due_on"]
+               and q.get("target_commitment_id") == checked.get("target_commitment_id") for q in unique):
+            continue
+        unique.append(checked)
     reply = (f"Saved. Review {len(unique)} suggested plan(s) before adding them to your day." if unique else
              "Saved to your memory. No new commitments were suggested; matching confirmed plans stay unchanged.")
     return unique, reply, meta

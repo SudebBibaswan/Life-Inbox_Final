@@ -118,6 +118,7 @@ def test_upgrade_creates_inbox_items_in_empty_database(tmp_path, monkeypatch):
         } == {
             "item_id",
             "analysis_run_id",
+            "created_at",
             "category",
             "concise_title",
             "priority",

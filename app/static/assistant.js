@@ -3,7 +3,7 @@
 const $ = (id) => document.getElementById(id);
 const state = {messages: [], commitments: [], today: '', intent: 'capture', filter: 'focus',
   busy: false, retry: null, memoryOffset: 0, memoryBusy: false, memoryGeneration: 0, memoryQuery: '',
-  briefing: {}, ai: {}, commandTarget: null, undoItem: null, previousVisit: null,
+  briefing: {}, dailyReview: {}, ai: {}, commandTarget: null, undoItem: null, previousVisit: null,
   user: null, requireLogin: false, accountMode: 'login', pace: 'calm', focusId: null,
   focusStep: '', focusSeconds: 300, focusDuration: 300, focusEnd: null, focusFinished: false};
 
@@ -23,6 +23,11 @@ function notify(message) {
   $('globalStatus').textContent = message;
   $('globalStatus').hidden = !message;
 }
+function verificationNote(value) {
+  if (!value) return null;
+  const labels = {verified: 'Verified', needs_review: 'Needs review', rejected: 'Rejected', failed: 'Failed'};
+  return el('p', 'ai-message-meta', `${labels[value.status] || 'Needs review'} · ${value.reason}`);
+}
 async function api(path, options = {}) {
   const response = await fetch(path, options);
   if (!response.ok) {
@@ -38,10 +43,10 @@ function jsonOptions(method, body) {
   return {method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)};
 }
 function dateLabel(value) {
-  if (!value) return 'No date set';
-  const date = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(value + 'T12:00:00') : new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
+  return value ? LifeInboxTime.date(value) : 'No date set';
 }
+function timeLabel(value) { return LifeInboxTime.format(value); }
+function eventTime(value) { return LifeInboxTime.element(value); }
 function kindLabel(kind) { return ({commitment: 'My commitment', waiting: 'Waiting for', follow_up: 'Follow-up'})[kind]; }
 function isFocus(item) { return item.status === 'open' && item.due_on && item.due_on <= state.today; }
 function statusLabel(item) {
@@ -69,7 +74,7 @@ async function showSource(id) {
   root.append(el('p', 'muted', 'Opening your saved source…'));
   try {
     const item = await api(`/api/items/${id}`);
-    root.replaceChildren(el('p', 'dialog-meta', `${item.item_type.toUpperCase()} · Saved ${dateLabel(item.created_at)} · #${item.id}`),
+    root.replaceChildren(el('p', 'dialog-meta', `${item.item_type.toUpperCase()} · Saved ${timeLabel(item.created_at)}${item.updated_at && item.updated_at !== item.created_at ? ' · Updated ' + timeLabel(item.updated_at) : ''} · #${item.id}`),
       el('div', 'dialog-copy', item.extracted_text || item.raw_text || 'No extracted text yet. Open the original workspace to process this capture.'));
     if (['pdf', 'image', 'voice'].includes(item.item_type)) {
       const link = el('a', 'source-link', 'Open original file ↗');
@@ -100,10 +105,19 @@ function commitmentCard(item) {
     if (details.actor || details.recipient) evidence.append(el('p', '', [details.actor && `Who: ${details.actor}`, details.recipient && `For: ${details.recipient}`].filter(Boolean).join(' · ')));
     card.append(evidence);
   }
+  if (details.verification && item.status === 'proposed') card.append(verificationNote(details.verification));
+  if (details.review_history?.length && !item.target_commitment_id && item.status !== 'proposed') {
+    const history = el('details', 'card-evidence'); history.append(el('summary', '', 'Review history'));
+    for (const entry of details.review_history.slice(-5).reverse()) {
+      history.append(el('p', '', `${timeLabel(entry.at)} · ${entry.action.replaceAll('_', ' ')} · Previously: ${entry.previous.title} · ${dateLabel(entry.previous.due_on)}`),
+        button('Review previous wording', 'source-link', () => editCommitment({...item, ...entry.previous, status: item.status})));
+    }
+    card.append(history);
+  }
   const actions = el('div', 'card-actions');
   if (item.status === 'proposed') {
-    actions.append(button(item.target_commitment_id ? 'Review change' : 'Review & confirm', 'primary', () => editCommitment(item)),
-      button('Dismiss', 'secondary', (event) => changeStatus(item, 'cancelled', event.currentTarget)));
+    if (!details.source_changed) actions.append(button(item.target_commitment_id ? 'Review change' : 'Review & confirm', 'primary', () => editCommitment(item)));
+    actions.append(button('Dismiss', 'secondary', (event) => changeStatus(item, 'cancelled', event.currentTarget)));
   } else if (item.status === 'open') {
     actions.append(button('Done', 'primary', (event) => changeStatus(item, 'completed', event.currentTarget)),
       button('Edit / reschedule', 'secondary', () => editCommitment(item)),
@@ -119,6 +133,10 @@ function commitmentCard(item) {
     if (item.source_item_id) actions.append(button('View source', 'source-link', () => showSource(item.source_item_id)));
     if (details.latest_update_source_id && details.latest_update_source_id !== item.source_item_id) actions.append(button('Latest update source', 'source-link', () => showSource(details.latest_update_source_id)));
   card.append(actions);
+  const dates = el('details', 'card-evidence');
+  dates.append(el('summary', '', 'Record times'), el('p', '', 'Created · ' + timeLabel(item.created_at)));
+  if (item.updated_at && item.updated_at !== item.created_at) dates.append(el('p', '', 'Updated · ' + timeLabel(item.updated_at)));
+  card.append(dates);
   return card;
 }
 function renderMessages() {
@@ -127,17 +145,26 @@ function renderMessages() {
   $('conversationEmpty').hidden = visible.length > 0;
   for (const message of visible) {
     const row = el('article', 'exchange');
-    const time = el('time', 'message-meta', dateLabel(message.created_at));
-    time.dateTime = message.created_at;
+    const time = eventTime(message.created_at); time.className = 'message-meta';
     row.append(time, el('div', 'message-user', message.text));
     const genericSave = new Set([
       'Saved to your memory. No new commitments were suggested.',
       'Saved to your memory. No new commitments were suggested; matching confirmed plans stay unchanged.'
     ]);
-    const reply = el('p', genericSave.has(message.reply) ? 'message-reply saved-status' : 'message-reply',
-      genericSave.has(message.reply) ? 'Saved' : message.reply);
+    const isMemory = message.mode?.startsWith('ask');
+    const legacyDump = isMemory && /Historical source|Current user.confirmed records|State\s*:|Due\s*:|Kind\s*:|Saved facts\s*:|From your saved information|Verified\s*·/i.test(message.reply);
+    const replyText = legacyDump ? 'Please ask again to get a concise answer from your saved memory.' : message.reply;
+    const reply = el('p', genericSave.has(replyText) ? 'message-reply saved-status' : 'message-reply',
+      genericSave.has(replyText) ? 'Saved' : replyText);
     reply.setAttribute('aria-label', 'Assistant response');
     row.append(reply);
+    if (message.replied_at || !message.mode?.endsWith('_pending')) {
+      const replyTime = el('small', 'message-response-time', 'Reply · ');
+      replyTime.append(eventTime(message.replied_at)); row.append(replyTime);
+    }
+    if (message.note_updated_at && message.note_updated_at !== message.note_saved_at) {
+      const edited = el('small', 'message-response-time', 'Note edited · '); edited.append(eventTime(message.note_updated_at)); row.append(edited);
+    }
     const sources = el('div', 'message-sources');
     if (message.source_item_id) {
       sources.append(button('View note ↗', 'source-link', () => showSource(message.source_item_id)),
@@ -148,18 +175,24 @@ function renderMessages() {
         button('Delete', 'source-link note-delete', () => deleteSavedNote(message.source_item_id)));
     }
     const seen = new Set(message.source_item_id ? [`item:${message.source_item_id}`] : []);
-    for (const citation of message.citations || []) {
-      const key = citation.commitment_id ? `plan:${citation.commitment_id}` : `item:${citation.item_id}`;
+    for (const citation of legacyDump ? [] : (message.citations || [])) {
+      const key = citation.task_id ? `task:${citation.task_id}` : citation.session_id ? `session:${citation.session_id}` : citation.commitment_id ? `plan:${citation.commitment_id}` : `item:${citation.item_id}`;
       if (seen.has(key)) continue;
       seen.add(key);
-      sources.append(button(`Source: ${citation.title || 'Saved item'}${citation.commitment_id ? ' · Confirmed plan' : ''}`, 'source-link', () => citation.commitment_id ? showCommitment(citation.commitment_id) : showSource(citation.item_id)));
+      sources.append(button(`Source: ${citation.title || 'Saved item'}${citation.task_id ? ' · Stored task' : citation.session_id ? ' · Work session' : citation.commitment_id ? ' · Confirmed plan' : ''}`, 'source-link', () => citation.task_id ? showTask(citation.task_id) : citation.session_id ? showSession(citation.session_id) : citation.commitment_id ? showCommitment(citation.commitment_id) : showSource(citation.item_id)));
     }
     if (seen.size > 3) {
       const details = el('details', 'message-source-details');
       details.append(el('summary', '', `${seen.size} sources`), sources); row.append(details);
     } else if (sources.childElementCount) row.append(sources);
     const meta = message.meta || {};
-    if (meta.fallback) row.append(el('p', 'ai-message-meta fallback', meta.fallback));
+    // Memory answers show the answer and source link. Operational diagnostics
+    // remain in API metadata/Activity, never in ordinary conversation prose.
+    if (!message.mode?.startsWith('ask')) {
+      if (meta.fallback) row.append(el('p', 'ai-message-meta fallback', meta.fallback));
+      if (meta.recovery) row.append(el('p', 'ai-message-meta fallback', meta.recovery.reason));
+      if (meta.verification && meta.verification.status !== 'verified') row.append(verificationNote(meta.verification));
+    }
     for (const item of state.commitments.filter((item) => item.exchange_id === message.id && item.status === 'proposed')) row.append(commitmentCard(item));
     root.append(row);
   }
@@ -183,6 +216,7 @@ function renderDay() {
   }
   $('reviewCount').textContent = counts.review ? `(${counts.review})` : '';
   renderBriefing();
+  renderDailyReview();
   const filtered = state.commitments.filter((item) => {
     if (state.filter === 'focus') return isFocus(item);
     if (state.filter === 'proposed' || state.filter === 'completed') return item.status === state.filter && !(state.filter === 'completed' && item.target_commitment_id);
@@ -281,8 +315,12 @@ async function renderActivity(throwOnError = false) {
   if (generation !== activityGeneration) return;
   $('activityList').replaceChildren(...events.slice(0, 100).map((event) => {
     const row = el('article', 'activity-item'), content = el('div');
-    content.append(el('h3', '', event.title), el('p', '', `${event.detail} · ${dateLabel(event.date)}`));
+    const meta = el('p', '', event.detail + ' · '); meta.append(eventTime(event.occurred_at || event.date));
+    content.append(el('h3', '', event.title), meta);
     if (event.reply) content.append(el('p', '', event.reply));
+    if (event.replied_at) { const at = el('p', 'muted', 'Reply · '); at.append(eventTime(event.replied_at)); content.append(at); }
+    if (event.verification) content.append(verificationNote(event.verification));
+    if (event.recovery) content.append(el('p', 'muted', event.recovery.reason));
     row.append(el('span', 'activity-dot'), content); return row;
   }));
   if (!events.length) $('activityList').append(emptyState("You're all caught up.", 'New activity will appear here.'));
@@ -319,6 +357,7 @@ async function refreshCommitments() {
   const result = await api('/api/assistant/commitments');
   state.commitments = result.items; state.today = result.reference_date;
   state.briefing = result.briefing || {};
+  state.dailyReview = result.daily_review || {};
   renderMessages(); renderDay(); renderActivity();
   document.dispatchEvent(new Event('lifeInbox:commitments'));
 }
@@ -327,7 +366,8 @@ document.addEventListener('lifeInbox:workChanged', () => refreshCommitments().ca
 async function changeStatus(item, status, control) {
   control.disabled = true;
   try {
-    await api(`/api/assistant/commitments/${item.id}`, jsonOptions('PATCH', {...item, status}));
+    const saved = await api(`/api/assistant/commitments/${item.id}`, jsonOptions('PATCH', {...item, status, expected_version: item.updated_at}));
+    if (saved.verification && saved.verification.status !== 'verified') throw new Error(saved.verification.reason);
     await refreshCommitments(); notify(status === 'completed' ? 'One less thing on your mind. Marked complete.' : 'Commitment updated.');
     if (status === 'completed') {
       state.undoItem = item; $('completionToast').hidden = false;
@@ -356,9 +396,10 @@ function editCommitment(item) {
   form.addEventListener('submit', async (event) => {
     event.preventDefault(); save.disabled = true; errorLine.textContent = '';
     try {
-      await api(`/api/assistant/commitments/${item.id}`, jsonOptions('PATCH', {
+      const saved = await api(`/api/assistant/commitments/${item.id}`, jsonOptions('PATCH', {
         title: title.value, context: context.value.trim(), kind: kind.value,
-        due_on: due.value || null, dependency: dependency.value.trim(), status: item.status === 'proposed' ? 'open' : item.status}));
+        due_on: due.value || null, dependency: dependency.value.trim(), expected_version: item.updated_at, status: item.status === 'proposed' ? 'open' : item.status}));
+      if (saved.verification && saved.verification.status !== 'verified') throw new Error(saved.verification.reason);
       $('detailDialog').close(); await refreshCommitments(); notify('Saved. You can change your plans at any time.');
     } catch (error) { errorLine.textContent = error.message; save.disabled = false; }
   });
@@ -370,6 +411,7 @@ async function prepareDraft(item) {
   try {
     const result = await api(`/api/assistant/commitments/${item.id}/draft`, jsonOptions('POST', {}));
     root.replaceChildren(el('p', 'dialog-meta', (result.mode === 'live' ? 'Live AI draft using your saved context.' : 'Local template based on your commitment.') + ' Review before sending. Nothing has been sent.'));
+    if (result.generated_at) root.append(el('p', 'muted', 'Draft generated · ' + timeLabel(result.generated_at)));
     const draft = el('textarea', 'draft-text'); draft.value = result.text; draft.setAttribute('aria-label', 'Editable follow-up draft');
     const status = el('p', 'muted'); status.setAttribute('role', 'status');
     const copy = button('Copy draft', 'primary', async () => {
@@ -397,7 +439,9 @@ async function prepareDraft(item) {
 }
 async function loadMemory(reset = true) {
   if (!reset && state.memoryBusy) return;
-  if (reset) { state.memoryGeneration++; state.memoryOffset = 0; state.memoryQuery = $('memoryQuery').value.trim(); $('memoryList').replaceChildren(); }
+  if (reset) { state.memoryGeneration++; state.memoryOffset = 0; state.memoryQuery = $('memoryQuery').value.trim(); $('memoryList').replaceChildren();
+    if ($('memoryQuality')?.open) loadMemoryQuality();
+  }
   const generation = state.memoryGeneration;
   state.memoryBusy = true; $('moreMemory').disabled = true;
   $('memoryCount').textContent = 'Finding your saved thoughts…';
@@ -411,11 +455,12 @@ async function loadMemory(reset = true) {
     state.memoryOffset += items.length;
     for (const item of items) {
       const card = el('article', 'memory-card'), text = item.extracted_text || item.raw_text || item.source_url || item.original_filename || '';
-      card.append(el('small', '', `${item.item_type.toUpperCase()} · ${dateLabel(item.created_at)}`),
+      card.append(el('small', '', `${item.item_type.toUpperCase()} · Saved ${timeLabel(item.created_at)}${item.updated_at && item.updated_at !== item.created_at ? ' · Updated ' + timeLabel(item.updated_at) : ''}`),
         el('h3', '', item.title || text.slice(0, 65) || 'Saved capture'), el('p', '', text.slice(0, 220) + (text.length > 220 ? '…' : '')),
         button('Open original ↗', 'source-link', () => showSource(item.id)),
         button(item.note_category ? `Category: ${item.note_category} · change` : 'Choose a note category', 'source-link', () =>
           document.dispatchEvent(new CustomEvent('lifeInbox:category', {detail: {itemId: item.id, category: item.note_category}}))));
+      card.append(button('Remove', 'source-link note-delete', () => deleteSavedNote(item.id)));
       $('memoryList').append(card);
     }
     $('memoryCount').textContent = `${state.memoryOffset} saved item${state.memoryOffset === 1 ? '' : 's'} loaded`;
@@ -424,6 +469,28 @@ async function loadMemory(reset = true) {
   } catch (error) { notify(error.message); $('memoryCount').textContent = 'Couldn’t load memory. Search again to retry.'; }
   finally { if (generation === state.memoryGeneration) { state.memoryBusy = false; $('moreMemory').disabled = false; } }
 }
+async function loadMemoryQuality() {
+  const root = $('memoryQualityContent');
+  const requestId = crypto.randomUUID(); root.dataset.requestId = requestId;
+  root.replaceChildren(el('p', 'muted', 'Comparing saved wording…'));
+  try {
+    const result = await api('/api/assistant/memory-quality', {cache: 'no-store'});
+    if (root.dataset.requestId !== requestId) return;
+    root.replaceChildren(el('p', 'muted', `${result.notice} Checked ${result.checked} of ${result.total} captures.`));
+    for (const suggestion of result.suggestions) {
+      const row = el('article', 'insight-card');
+      row.append(el('h3', '', ({potential_duplicate: 'Potential duplicate', possible_conflict: 'Possible change or contradiction', related: 'Related thoughts'})[suggestion.kind]),
+        el('p', '', suggestion.reason));
+      for (const source of suggestion.sources) row.append(el('p', '', `${source.excerpt} · Saved ${timeLabel(source.created_at)}${source.updated_at && source.updated_at !== source.created_at ? ' · Updated ' + timeLabel(source.updated_at) : ''}`),
+        button(`Open: ${source.title}`, 'source-link', () => showSource(source.item_id)));
+      row.append(verificationNote(suggestion.verification)); root.append(row);
+    }
+    if (!result.suggestions.length) root.append(el('p', '', 'No close wording matches surfaced in this window.'));
+  } catch (error) {
+    if (root.dataset.requestId === requestId) root.replaceChildren(el('p', 'error', error.message), button('Retry comparison', 'secondary', loadMemoryQuality));
+  }
+}
+$('memoryQuality')?.addEventListener('toggle', () => { if ($('memoryQuality').open) loadMemoryQuality(); });
 function setIntent(intent) {
   state.intent = intent;
   document.querySelectorAll('[data-intent]').forEach((node) => {
@@ -445,12 +512,55 @@ function switchView() {
   if (view === 'apps' && state.user) loadApps();
   if (view === 'activity' && state.user) renderActivity();
 }
+async function showSession(id) {
+  const root = openDialog('Your saved work session');
+  try {
+    const result = await api('/api/day', {cache: 'no-store'});
+    const session = result.sessions.find(row => row.id === id);
+    if (!session) throw new Error('This session is no longer available. Ask again for current information.');
+    root.append(el('h3', '', session.title),
+      el('p', '', `${session.starts_at} · ${session.timezone_name} · ${session.minutes} minutes`),
+      el('p', '', `This session is ${session.state}.`),
+      el('p', '', session.first_step),
+      el('p', 'muted', 'A saved session does not confirm email delivery or completed work.'),
+      button('Open confirmed plan', 'source-link', () => showCommitment(session.commitment_id)));
+  } catch (error) { root.append(el('p', 'error', error.message)); }
+}
 async function showCommitment(id) {
   const root = openDialog('Your confirmed plan');
   try {
     const item = await api(`/api/assistant/commitments/${id}`);
     root.append(commitmentCard(item));
   } catch (error) { root.append(el('p', 'error', error.message)); }
+}
+async function showTask(id) {
+  const root = openDialog('Your saved task');
+  root.append(el('p', 'muted', 'Opening task…'));
+  try {
+    const task = (await api('/api/tasks?status=all')).find(item => item.id === id);
+    if (!task) throw new Error('This task is no longer available.');
+    root.replaceChildren(el('h3', '', task.text),
+      el('p', '', `${task.status} · ${task.timing_confirmed ? 'Confirmed date' : 'Suggested date, not confirmed'}: ${dateLabel(task.due_on)}`),
+      el('p', '', `In-app reminder: ${task.reminder_at || 'None set'}`));
+    for (const sourceId of task.source_item_ids) root.append(button('View source', 'source-link', () => showSource(sourceId)));
+    const link = el('a', 'source-link', 'Manage in Original Workspace ↗'); link.href = '/inbox'; root.append(link);
+  } catch (error) { root.replaceChildren(el('p', 'error', error.message)); }
+}
+function renderDailyReview() {
+  const root = $('dailyReviewContent');
+  if (!root) return;
+  const review = state.dailyReview || {};
+  root.replaceChildren(el('p', 'muted', 'From saved records and confirmed dates. Suggestions awaiting review are counted separately.'));
+  for (const entry of review.entries || []) {
+    const row = el('article', 'insight-card');
+    row.append(el('h3', '', entry.title), el('p', '', `${entry.kind} · ${entry.reason}`),
+      button('Open saved record', 'source-link', () => entry.task_id ? showTask(entry.task_id) : showCommitment(entry.commitment_id)));
+    if (entry.source_item_id) row.append(button('View source', 'source-link', () => showSource(entry.source_item_id)));
+    root.append(row);
+  }
+  if (!(review.entries || []).length) root.append(el('p', '', 'No dated work or pending follow-ups surfaced in this review.'));
+  root.append(el('p', 'muted', `${review.suggestions_to_review || 0} suggestions awaiting your approval.`));
+  if (review.total > 12) root.append(el('p', 'muted', `Showing 12 of ${review.total}. Open your full lists for the rest.`));
 }
 function selectCommand(item) {
   state.commandTarget = item;
@@ -508,25 +618,35 @@ async function refreshAI() {
 }
 async function openAISettings() {
   const root = openDialog('A little more intelligence.');
-  root.append(el('p', 'ai-settings-copy', 'Connect your OpenAI API key to understand messy requests, search by meaning, and prepare follow-ups from your context. Your key stays in server memory for this browser session, up to four hours. It is forgotten on sign out or server restart.'));
+  root.append(el('p', 'ai-settings-copy', 'Connect an OpenAI or Gemini API key to understand messy requests, search by meaning, and prepare follow-ups from your context. Your key stays in server memory for this browser session, up to four hours. It is forgotten on sign out or server restart. For inbox analysis, Ask and voice transcription, configure the same provider in the server environment.'));
   const usage = el('div', 'ai-usage');
   usage.textContent = state.ai.connected ? `${state.ai.model} · ${state.ai.calls} successful API calls · ${state.ai.tokens} reported tokens\nLast API call: ${state.ai.last_ms} ms. Token counts include embeddings; these are not a bill or a price estimate.` : 'Local mode is active. You can keep using the app without a key.';
   root.append(usage);
   const form = el('form', 'edit-form');
   const key = el('input'); key.type = 'password'; key.required = true; key.autocomplete = 'off'; key.spellcheck = false; key.maxLength = 300; key.placeholder = 'Paste your API key here';
-  const keyLabel = el('label', '', 'OpenAI API key'); keyLabel.append(key);
+  const provider = el('select');
+  for (const [value, name] of [['openai', 'OpenAI'], ['gemini', 'Gemini']]) {
+    const option = el('option', '', name); option.value = value; provider.append(option);
+  }
+  provider.value = state.ai.provider || 'openai';
+  const providerLabel = el('label', '', 'AI provider'); providerLabel.append(provider);
+  const keyLabel = el('label', '', 'API key'); keyLabel.append(key);
   const model = el('input'); model.value = state.ai.model || 'gpt-5-mini'; model.required = true; model.maxLength = 80;
   const modelLabel = el('label', '', 'Model'); modelLabel.append(model);
+  provider.addEventListener('change', () => {
+    model.value = provider.value === 'gemini' ? 'gemini-3.5-flash-lite' : 'gpt-5-mini';
+    key.value = '';
+  });
   const consent = el('input'); consent.type = 'checkbox'; consent.required = true;
-  const consentLabel = el('label', 'consent-label'); consentLabel.append(consent, document.createTextNode('Allow selected saved content to be sent to OpenAI for AI requests. API use may be billed to my account. Connection testing sends a small test request.'));
+  const consentLabel = el('label', 'consent-label'); consentLabel.append(consent, document.createTextNode('Allow selected saved content to be sent to the selected AI provider for AI requests. API use may be billed to my account. Connection testing sends a small test request.'));
   const error = el('p', 'error'); error.setAttribute('role', 'status');
   const connect = el('button', 'primary', 'Connect & test'); connect.type = 'submit';
-  form.append(keyLabel, modelLabel, consentLabel, error, connect);
+  form.append(providerLabel, keyLabel, modelLabel, consentLabel, error, connect);
   form.addEventListener('submit', async (event) => {
     event.preventDefault(); connect.disabled = true; error.textContent = 'Testing connection…';
     const candidate = key.value; key.value = '';
     try {
-      const result = await api('/api/assistant/ai/settings', jsonOptions('POST', {api_key: candidate, model: model.value, consent: consent.checked}));
+      const result = await api('/api/assistant/ai/settings', jsonOptions('POST', {provider: provider.value, api_key: candidate, model: model.value, consent: consent.checked}));
       await refreshAI(); $('detailDialog').close(); notify('AI connected. ' + (result.notice || 'Your next request can use live AI.'));
     } catch (failure) {
       const diagnostic = failure.aiError;
@@ -599,7 +719,7 @@ async function loadApps() {
       'Approved session emails and timed task reminders. Pending work survives server restarts. Review configuration and delivery history.', 'Manage email reminders', openEmailSettings);
     card('Calendar reminders', 'File export · not live sync',
       'Export a confirmed plan with an alarm for Google, Apple or Outlook Calendar. Import the file and check notifications in that calendar. No account access or automatic calendar writes.', 'Prepare a calendar reminder', () => openCalendarExport());
-    card('OpenAI', apps.ai.connected ? 'Connected · API use may be billed' : 'Optional · local mode available',
+    card('OpenAI / Gemini', apps.ai.connected ? 'Connected · API use may be billed' : 'Optional · local mode available',
       'Use your own key for deeper understanding and meaning search. Email and calendar reminders do not need AI.', 'AI settings', openAISettings);
   } catch (error) { root.replaceChildren(el('p', 'error', error.message)); }
 }
@@ -720,6 +840,10 @@ $('signOut').addEventListener('click', async () => {
   try { await api('/api/auth/logout', {method: 'POST'}); location.reload(); } catch (error) { notify(error.message); }
 });
 window.addEventListener('hashchange', switchView);
+document.addEventListener('lifeInbox:timezone', () => {
+  renderMessages(); renderDay();
+  if (state.user) { renderActivity(); if (location.hash === '#memory') loadMemory(); }
+});
 window.addEventListener('pageshow', (event) => { if (event.persisted) location.reload(); });
 async function start() {
   try {
@@ -737,7 +861,7 @@ async function start() {
   const results = await Promise.allSettled([
     api('/api/assistant/messages').then((messages) => { state.messages = messages; renderMessages(); renderActivity(); }),
     refreshCommitments(),
-    api('/api/assistant/settings').then((settings) => { $('timezoneLabel').textContent = settings.timezone; }),
+    api('/api/assistant/settings').then((settings) => { LifeInboxTime.setTimezone(settings.display_timezone || settings.timezone); $('timezoneLabel').textContent = settings.timezone; }),
     refreshAI(),
   ]);
   const failure = results.find((r) => r.status === 'rejected');

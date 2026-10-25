@@ -57,7 +57,14 @@ function renderBrevoSettings(result) {
     catch (error) { status.textContent = error.message; }
   }));
   for (const entry of result.history || []) {
-    root.append(el('p', 'muted', `${entry.local_day} · ${entry.kind} · ${entry.state} · attempts ${entry.attempts || 0}${entry.due_at ? ' · Scheduled ' + entry.due_at : ''}${entry.next_attempt_at ? ' · Next attempt ' + entry.next_attempt_at : ''}${entry.error_code ? ' · ' + entry.error_code : ''}${entry.message_id ? ' · Provider accepted: ' + entry.message_id : ''}`));
+    root.append(el('p', 'muted', `${entry.kind} · ${entry.state} · attempts ${entry.attempts || 0}${entry.error_code ? ' · ' + entry.error_code : ''}`));
+    const times = el('dl', 'delivery-times');
+    for (const [title, value] of [['Queued', entry.created_at], ['Due', entry.due_at], ['Attempt started', entry.last_attempt_at],
+      ['Provider accepted', entry.accepted_at], ['Next attempt', entry.next_attempt_at]]) {
+      if (value || title === 'Queued') { const valueNode = el('dd'); valueNode.append(eventTime(value)); times.append(el('dt', '', title), valueNode); }
+    }
+    times.append(el('dt', '', 'Inbox delivery'), el('dd', '', entry.delivered_at ? timeLabel(entry.delivered_at) : 'Not confirmed'));
+    root.append(times);
     if (entry.provider === 'brevo' && entry.state === 'failed' && entry.attempts < 5) root.append(button('Retry failed email', 'secondary', async () => {
       try { const response = await api(`/api/alerts/email/deliveries/${entry.id}/retry`, jsonOptions('POST', {confirm: true})); status.textContent = response.message; }
       catch (error) { status.textContent = error.message; }

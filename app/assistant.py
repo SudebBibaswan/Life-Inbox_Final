@@ -1,6 +1,7 @@
 """A deliberately bounded assistant: save, propose, recall, and prepare."""
 import logging
 import re
+from app.timestamps import utc_now_iso
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
@@ -11,10 +12,23 @@ router = APIRouter(prefix="/api/assistant", tags=["assistant"])
 logger = logging.getLogger(__name__)
 
 
+def _finish_exchange(*args, **kwargs):
+    from app import database as db
+    try:
+        return db.finish_assistant_exchange(*args, **kwargs)
+    except HTTPException:
+        raise
+    except Exception:
+        logger.error('Assistant finalization failed; no personal content logged')
+        raise HTTPException(500, 'Your original message may already be saved, but processing could not finish. Refresh before retrying with the same submission.') from None
+
+
 @router.get("/settings")
 def settings():
     from app.attention.dates import configured_timezone
-    return {"timezone": str(configured_timezone()), "reminder_delivery": "in_app"}
+    from app.timestamps import display_timezone
+    return {"timezone": str(configured_timezone()), "display_timezone": display_timezone(),
+            "reminder_delivery": "in_app", "timestamp_storage": "UTC"}
 
 
 @router.get("/activity")
@@ -60,21 +74,24 @@ async def connect_ai(request: Request, response: Response):
         # Validation errors must not echo a secret input back to the browser.
         raise HTTPException(422, "Enter a valid key, model name, and consent choice.") from None
     if not payload.consent:
-        raise HTTPException(400, "Please confirm that selected content can be sent to OpenAI.")
+        raise HTTPException(400, "Please confirm that selected content can be sent to the selected AI provider.")
     try:
-        tested = await run_in_threadpool(ai.test_key, payload.api_key.strip(), payload.model)
+        if payload.provider == "gemini":
+            tested = await run_in_threadpool(ai.test_key, payload.api_key.strip(), payload.model, "gemini")
+        else:
+            tested = await run_in_threadpool(ai.test_key, payload.api_key.strip(), payload.model)
     except Exception as error:
         from app.ai_diagnostics import connection_error_response
-        return connection_error_response(error, payload.api_key.strip())
+        return connection_error_response(error, payload.api_key.strip(), provider=payload.provider)
     try:
         ai.remember(request, response, payload.api_key.strip(), payload.model, tested)
     except HTTPException:
         raise
     except Exception as error:
         from app.ai_diagnostics import connection_error_response
-        return connection_error_response(error, payload.api_key.strip(), "credential_storage")
+        return connection_error_response(error, payload.api_key.strip(), "credential_storage", provider=payload.provider)
     response.headers["Cache-Control"] = "no-store"
-    return {"connected": True, "model": payload.model, "mode": "live", "notice": tested.connection_notice}
+    return {"connected": True, "provider": payload.provider, "model": payload.model, "mode": "live", "notice": tested.connection_notice}
 
 
 @router.delete("/ai/settings")
@@ -120,6 +137,7 @@ def propose_commitments(text):
 def commitment_briefing(question):
     """Answer a few explicit status requests from corrected, confirmed records."""
     from app import database as db
+    from app.harness import record_version
     cleaned = question.lower().strip().rstrip("?.!")
     if cleaned not in {
         "what needs attention today", "what is due today", "what's due today",
@@ -138,24 +156,41 @@ def commitment_briefing(question):
     items.sort(key=lambda item: (item["due_on"] or "9999", item["id"]))
     if not items:
         return {"answer": "No confirmed commitments match that view. Suggestions still awaiting your review are in Today → To review.", "citations": []}
-    lines, citations, seen = [], [], set()
-    for item in items[:20]:
-        lines.append("• " + item["title"] + (f" — {item['due_on']}" if item["due_on"] else " — no date set"))
+    explicit_list = cleaned in {'show my commitments', 'what are my commitments'}
+    limit = 20 if explicit_list else 3
+    lines, citations = [], []
+    for item in items[:limit]:
+        lines.append(item["title"].rstrip('.!?') + (f" ({item['due_on']})" if item["due_on"] else ' (no date saved)'))
         source_id = item["source_item_id"]
-        if source_id and source_id not in seen:
-            source = db.get_item_from_db(source_id)
-            if source:
-                citations.append({"item_id": source_id, "title": "Original capture", "excerpt": source["raw_text"] or ""})
-                seen.add(source_id)
-    if len(items) > 20:
-        lines.append("More commitments are available in Today → All open.")
-    return {"answer": "From your confirmed commitments, including your corrections:\n\n" + "\n".join(lines), "citations": citations}
+        citations.append({"id": f"commitment-{item['id']}", "commitment_id": item["id"],
+                          "item_id": source_id, "title": item["title"], "excerpt": item["title"],
+                          "record_type": "commitment", "record_id": item["id"],
+                          "version": record_version("commitment", item)})
+    if explicit_list:
+        reply = 'Your confirmed commitments:\n' + '\n'.join('• ' + line for line in lines)
+    else:
+        reply = 'Your confirmed commitments are ' + '; '.join(lines) + '.'
+    return {"answer": reply, "citations": citations}
 
 
 @router.get("/messages")
 def messages():
     from app import database as db
     return db.list_assistant_exchanges()
+
+
+@router.get("/memory-quality")
+def memory_quality(response: Response):
+    from app.memory_quality import suggestions
+    response.headers["Cache-Control"] = "no-store"
+    return suggestions()
+
+
+@router.get("/daily-review")
+def daily_review(response: Response):
+    from app.memory_quality import daily_review as review
+    response.headers["Cache-Control"] = "no-store"
+    return review()
 
 
 @router.post("/messages")
@@ -172,32 +207,44 @@ def send_message(payload: AssistantMessageCreate, request: Request):
         exchange, created = db.begin_assistant_exchange(payload.text, payload.intent, payload.request_key)
     except ValueError as exc:
         raise HTTPException(409, detail=str(exc)) from exc
+    except HTTPException:
+        raise
+    except Exception:
+        logger.error('Assistant initial persistence failed; no personal content logged')
+        raise HTTPException(500, 'Unable to confirm that your message was saved. Your text is still available; retry the same submission.') from None
     if not created:
         return exchange
+    if exchange["source_item_id"]:
+        from app.harness import verify_saved
+        verify_saved(db.get_item_from_db, exchange["source_item_id"], {"raw_text": payload.text})
     if payload.intent == "capture" and payload.capture_category and exchange["source_item_id"]:
         db.set_note_category(exchange["source_item_id"], payload.capture_category)
     if payload.intent == "ask":
         try:
             briefing = commitment_briefing(payload.text)
             if briefing is not None:
-                return db.finish_assistant_exchange(exchange["id"], briefing["answer"],
+                return _finish_exchange(exchange["id"], briefing["answer"],
                     "ask_commitments", citations=briefing["citations"])
             from app.retrieval.assistant_memory import answer as recall
             answer = recall(payload.text, value, db.list_assistant_exchanges()[:-1])
-            return db.finish_assistant_exchange(exchange["id"], answer["answer"],
+            return _finish_exchange(exchange["id"], answer["answer"],
                 answer["mode"], citations=answer["citations"], meta=answer["meta"])
+        except HTTPException:
+            raise  # Persistence, verification and reset failures are not AI fallbacks.
         except Exception:
-            logger.exception("Assistant recall failed")
-            return db.finish_assistant_exchange(exchange["id"],
+            logger.warning("Assistant recall failed; no provider or note content logged")
+            return _finish_exchange(exchange["id"],
                 "I couldn't search your memory just now. Please try your question again.", "ask_failed")
     try:
         proposals, reply, meta = interpret(payload.text, db.list_commitments(), value,
                                            payload.commitment_id, payload.intent)
-        return db.finish_assistant_exchange(exchange["id"], reply,
+        return _finish_exchange(exchange["id"], reply,
             payload.intent + ("_live" if meta["provider"] == "live" else "_local"), proposals, meta=meta)
+    except HTTPException:
+        raise
     except Exception:
-        logger.exception("Assistant suggestions failed; original already saved")
-        return db.finish_assistant_exchange(exchange["id"],
+        logger.warning("Assistant suggestions failed; original already saved")
+        return _finish_exchange(exchange["id"],
             "Your message is saved. I couldn't suggest changes this time. No plan was changed.", payload.intent + "_failed")
 
 
@@ -205,8 +252,10 @@ def send_message(payload: AssistantMessageCreate, request: Request):
 def commitments():
     from app import database as db
     from app.assistant_intelligence import briefing
+    from app.memory_quality import daily_review
     items = db.list_commitments()
-    return {"reference_date": today_in_configured_tz().isoformat(), "items": items, "briefing": briefing(items)}
+    return {"reference_date": today_in_configured_tz().isoformat(), "items": items,
+            "briefing": briefing(items), "daily_review": daily_review(items)}
 
 
 @router.get("/commitments/{commitment_id}")
@@ -229,6 +278,11 @@ def edit_commitment(commitment_id: int, payload: CommitmentUpdate):
         raise HTTPException(409, str(exc)) from exc
     if result is None:
         raise HTTPException(404, detail="Commitment not found.")
+    from app.harness import verify_saved
+    expected = {k: changes[k] for k in ("title", "context", "kind", "status", "due_on")}
+    result["verification"] = verify_saved(db.get_commitment, result["id"], expected)
+    if payload.dependency is not None and db.get_commitment(result["id"])["details"].get("dependency", "") != payload.dependency:
+        raise HTTPException(500, "The saved dependency could not be verified. Refresh before retrying.")
     return result
 
 
@@ -241,7 +295,7 @@ def draft_follow_up(commitment_id: int):
     # An editable template, explicitly not a sent message or a claimed outcome.
     return {"text": "Hi, just following up on this:\n\n" + item["title"] +
             "\n\nCould you share an update when you have a moment? Thank you.",
-            "source_item_id": item["source_item_id"], "sent": False, "mode": "template"}
+            "source_item_id": item["source_item_id"], "sent": False, "mode": "template", "generated_at": utc_now_iso()}
 
 
 @router.post("/commitments/{commitment_id}/draft")
@@ -266,10 +320,12 @@ def prepare_follow_up(commitment_id: int, payload: AssistantDraftRequest, reques
                  "previous_draft": payload.previous_draft})
             if not generated.text.strip() or len(generated.text) > 3000:
                 raise ValueError("Unusable draft")
-            result.update(text=generated.text, mode="live", meta=info)
+            result.update(text=generated.text, mode="live", meta=info, generated_at=utc_now_iso())
             return result
-        except Exception:
-            result["notice"] = "Live drafting unavailable. Showing an editable local template."
+        except Exception as error:
+            from app.harness import recovery
+            result["recovery"] = recovery(error, "Editable local template; no live drafting.")
+            result["notice"] = result["recovery"]["reason"] + " Showing an editable local template."
     if payload.previous_draft and "short" in payload.instruction.lower():
         result["text"] = "Hi, checking in on: " + item["title"] + ". Any update? Thanks."
     dependency = item["details"].get("dependency")

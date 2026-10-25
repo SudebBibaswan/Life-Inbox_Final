@@ -966,7 +966,7 @@ def test_valid_mocked_openai_output_is_validated(monkeypatch):
     monkeypatch.setattr(
         openai,
         "OpenAI",
-        lambda: SimpleNamespace(responses=fake_responses),
+        lambda **_kwargs: SimpleNamespace(responses=fake_responses),
     )
 
     result = organizer.analyze_inbox_with_openai(
@@ -997,7 +997,7 @@ def test_malformed_mocked_openai_output_uses_fallback(monkeypatch):
     monkeypatch.setattr(
         openai,
         "OpenAI",
-        lambda: SimpleNamespace(responses=fake_responses),
+        lambda **_kwargs: SimpleNamespace(responses=fake_responses),
     )
 
     result = organizer.analyze_inbox_with_openai(
@@ -1674,7 +1674,7 @@ def _mock_openai_transcription(monkeypatch, text=None, *, raise_on_create=None):
     monkeypatch.setattr(
         openai,
         "OpenAI",
-        lambda: SimpleNamespace(
+        lambda **_kwargs: SimpleNamespace(
             audio=SimpleNamespace(
                 transcriptions=SimpleNamespace(create=create)
             )
@@ -1785,7 +1785,7 @@ def test_voice_transcription_uses_env_model(client, monkeypatch):
     monkeypatch.setattr(
         openai,
         "OpenAI",
-        lambda: SimpleNamespace(
+        lambda **_kwargs: SimpleNamespace(
             audio=SimpleNamespace(
                 transcriptions=SimpleNamespace(create=create)
             )

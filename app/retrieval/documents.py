@@ -17,6 +17,8 @@ class TextPassage:
     passage: str
     source_kind: str
     preview_url: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
 
 
 def _tokenize(text: str) -> list[str]:
@@ -83,6 +85,7 @@ def load_passages(
                         passage=chunk,
                         source_kind=label,
                         preview_url=preview_url,
+                        created_at=item.get("created_at"), updated_at=item.get("updated_at"),
                     )
                 )
     return passages

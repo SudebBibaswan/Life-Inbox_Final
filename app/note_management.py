@@ -1,8 +1,9 @@
-"""Owner-scoped edits of canonical text notes, preserving independent plans/history."""
+"""Owner-scoped text edits and capture removal, preserving independent plans/history."""
 import hashlib
 import json
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from app.timestamps import utc_now_iso
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Response
@@ -38,8 +39,11 @@ def snapshot(session, item):
     category = session.get(db.NoteCategoryRecord, item.id)
     category = category.category if category and category.owner_user_id == item.owner_user_id else None
     result = {**db._item_to_dict(item), "category": category}
-    result["version"] = hashlib.sha256(json.dumps([item.id, item.raw_text, item.title,
-        item.updated_at, category], ensure_ascii=False).encode()).hexdigest()
+    version_fields = [item.id, item.raw_text, item.title, item.updated_at, category]
+    if item.item_type != "text":
+        version_fields.extend([item.item_type, item.extracted_text, item.source_url,
+                               item.storage_path, item.original_filename, item.processing_status])
+    result["version"] = hashlib.sha256(json.dumps(version_fields, ensure_ascii=False).encode()).hexdigest()
     return result
 
 
@@ -56,15 +60,34 @@ def invalidate(session, item, owner):
         insight.rationale = "Note content changed. Re-analyze to refresh derived information."
         insight.tags_json = "[]"
         insight.needs_review = 1
-        insight.updated_at = datetime.now(timezone.utc).isoformat()
+        insight.updated_at = utc_now_iso()
 
 
-def owned(session, item_id, owner):
+def record_edit(session, item, owner):
+    """Reuse capture metadata for a bounded edit history; no second memory store."""
     from app import database as db
-    item = session.scalar(select(db.InboxItemRecord).where(db.InboxItemRecord.id == item_id,
-        db.InboxItemRecord.owner_user_id == owner, db.InboxItemRecord.item_type == "text").with_for_update())
+    exchange = session.scalar(select(db.AssistantExchangeRecord).where(
+        db.AssistantExchangeRecord.owner_user_id == owner,
+        db.AssistantExchangeRecord.source_item_id == item.id).order_by(db.AssistantExchangeRecord.id))
+    if exchange:
+        meta = json.loads(exchange.meta_json)
+        before = snapshot(session, item)
+        history = meta.get("note_history", [])[-9:]
+        history.append({"at": utc_now_iso(), "text": item.raw_text,
+                        "title": item.title, "category": before["category"]})
+        meta["note_history"] = history
+        exchange.meta_json = json.dumps(meta)
+
+
+def owned(session, item_id, owner, *, text_only=True):
+    from app import database as db
+    query = select(db.InboxItemRecord).where(db.InboxItemRecord.id == item_id,
+        db.InboxItemRecord.owner_user_id == owner)
+    if text_only:
+        query = query.where(db.InboxItemRecord.item_type == "text")
+    item = session.scalar(query.with_for_update())
     if item is None:
-        raise HTTPException(404, "Saved text note not found.")
+        raise HTTPException(404, "Saved item not found.")
     return item
 
 
@@ -94,7 +117,12 @@ def read_note(item_id: int, response: Response):
     owner = db.require_owner_id()
     response.headers["Cache-Control"] = "no-store"
     with db.SessionLocal() as session:
-        return snapshot(session, owned(session, item_id, owner))
+        result = snapshot(session, owned(session, item_id, owner, text_only=False))
+        exchange = session.scalar(select(db.AssistantExchangeRecord).where(
+            db.AssistantExchangeRecord.owner_user_id == owner,
+            db.AssistantExchangeRecord.source_item_id == item_id).order_by(db.AssistantExchangeRecord.id))
+        result["history"] = json.loads(exchange.meta_json).get("note_history", []) if exchange else []
+        return result
 
 
 @router.put("/{item_id}")
@@ -106,13 +134,14 @@ def edit_note(item_id: int, payload: NoteEdit, response: Response):
         item = owned(session, item_id, owner)
         if snapshot(session, item)["version"] != payload.expected_version:
             raise HTTPException(409, "This note changed elsewhere. Reopen the editor to load the latest version.")
+        record_edit(session, item, owner)
         item.raw_text = payload.text
         if "title" in payload.model_fields_set:
             item.title = payload.title or None
             insight = session.get(db.ItemInsightRecord, item_id)
             if insight:
                 insight.user_title = item.title
-        item.updated_at = datetime.now(timezone.utc).isoformat()
+        item.updated_at = utc_now_iso()
         if "category" in payload.model_fields_set:
             category = session.get(db.NoteCategoryRecord, item_id)
             if payload.category is None:
@@ -127,6 +156,15 @@ def edit_note(item_id: int, payload: NoteEdit, response: Response):
         session.flush()
         result = snapshot(session, item)
         session.commit()
+        from app.harness import verify_saved
+        expected = {"raw_text": payload.text}
+        if "title" in payload.model_fields_set:
+            expected["title"] = payload.title or None
+        result["verification"] = verify_saved(db.get_item_from_db, item_id, expected)
+        with db.SessionLocal() as checked_session:
+            checked = snapshot(checked_session, owned(checked_session, item_id, owner))
+            if checked["version"] != result["version"]:
+                raise HTTPException(500, "This note changed during verification. Reopen it to see the saved version.")
         return result
 
 
@@ -135,14 +173,21 @@ def delete_note(item_id: int, payload: NoteDelete):
     from app import database as db
     owner = db.require_owner_id()
     if not payload.confirm:
-        raise HTTPException(400, "Confirm permanently deleting this saved note.")
+        raise HTTPException(400, "Confirm permanently deleting this saved item.")
     with write_session() as session:
-        item = owned(session, item_id, owner)
+        item = owned(session, item_id, owner, text_only=False)
         if snapshot(session, item)["version"] != payload.expected_version:
-            raise HTTPException(409, "This note changed elsewhere. Review the latest note before deleting it.")
+            raise HTTPException(409, "This item changed elsewhere. Review the latest item before deleting it.")
         invalidate(session, item, owner)
+        storage_path = item.storage_path
         # Detach provenance; never delete tasks, sessions, reminders or exchanges.
         session.execute(delete(db.TaskSourceItemRecord).where(db.TaskSourceItemRecord.item_id == item_id))
         session.delete(item)  # FK cascades remove category/insight; SET NULL keeps history/plans.
         session.commit()
-    return {"deleted_item_id": item_id, "message": "Saved note deleted. Independent plans and historical messages remain."}
+    try:
+        db.delete_unreferenced_stored_file(storage_path)
+    except OSError:
+        raise HTTPException(500, "Removed from Memory, but the uploaded file could not be erased. Please contact the administrator.") from None
+    from app.harness import verify_deleted
+    return {"deleted_item_id": item_id, "message": "Saved item removed. Independent plans and historical messages remain.",
+            "verification": verify_deleted(db.get_item_from_db, item_id)}

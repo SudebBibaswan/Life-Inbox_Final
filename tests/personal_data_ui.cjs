@@ -6,7 +6,7 @@ const path = require('node:path');
 const {createRequire} = require('node:module');
 const {JSDOM} = createRequire(path.resolve('.venv/ui-check/package.json'))('jsdom');
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
-function setup() {
+function setup({prepareError} = {}) {
   const dom = new JSDOM('<button id="clearAllMyData">Clear All My Data</button><dialog id="detailDialog"><button id="closeDialog">Close</button><div id="root"></div></dialog><div id="messages">OLD</div>', {url:'http://localhost/',runScripts:'outside-only'});
   const w=dom.window, d=w.document, calls=[];
   let fail=false, resolveClear=null;
@@ -20,7 +20,10 @@ function setup() {
   w.jsonOptions=(method,body)=>({method,body});
   w.api=async(url,options)=>{
     calls.push({url,options});
-    if(url.endsWith('/prepare'))return {token:'signed-token',counts:{inbox_items:3,email_alert_deliveries:1},files:2,shared_files_preserved:1,backup_policy:'Private backup retained.'};
+    if(url.endsWith('/prepare')) {
+      if (prepareError) throw Error(prepareError);
+      return {token:'signed-token',diagnostics:{environment:'local'},counts:{inbox_items:3,email_alert_deliveries:1},files:2,shared_files_preserved:1,backup_policy:'Private backup retained.'};
+    }
     if(fail)throw Error('Reset failed; no changes committed.');
     return new Promise(resolve=>{resolveClear=resolve;});
   };
@@ -35,8 +38,18 @@ test('Preview and cancellation do not send a clear request', async()=>{
   const s=setup();s.find('Clear All My Data').click();await tick();
   assert.equal(s.w.title,'Permanently delete all your Life Inbox data?');
   assert.match(s.d.querySelector('.data-reset-counts').textContent,/Saved notes, links and rich captures: 3/);
+  assert.match(s.d.querySelector('#root').textContent,/Local development.*Life Inbox SQLite database/);
   s.find('Cancel').click();assert.equal(s.calls.length,1);
   assert.deepEqual(s.w.state.messages,['OLD']);assert.equal(s.w.$('detailDialog').open,false);s.dom.window.close();
+});
+
+test('Failed eligibility check shows actionable reason without deletion controls',async()=>{
+  const reason='The active database is outside the permitted local data directory.';
+  const s=setup({prepareError:reason});s.find('Clear All My Data').click();await tick();
+  assert.equal(s.d.querySelector('[role=status]').textContent,reason);
+  assert.equal(s.find('Permanently Delete All My Data'),undefined);
+  assert.equal(s.d.querySelector('.data-reset-phrase'),null);
+  assert.equal(s.calls.length,1);assert.deepEqual(s.w.state.messages,['OLD']);s.dom.window.close();
 });
 test('Exact phrase, duplicate prevention, server success, and scoped client cleanup',async()=>{
   const s=setup();s.find('Clear All My Data').click();await tick();

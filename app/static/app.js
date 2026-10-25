@@ -484,7 +484,9 @@ function renderNote(note) {
   time.className = 'time';
   const status = note.processing_status ? ` · ${note.processing_status}` : '';
   const error = note.error_message ? ` · ${note.error_message}` : '';
-  time.textContent = `#${note.id} · ${note.item_type}${status}${error} · ${note.created_at}`;
+  time.textContent = `#${note.id} · ${note.item_type}${status}${error} · Saved `;
+  time.append(LifeInboxTime.element(note.created_at));
+  if (note.updated_at && note.updated_at !== note.created_at) time.append(' · Updated ', LifeInboxTime.element(note.updated_at));
 
   const actions = document.createElement('div');
   actions.className = 'note-actions';
@@ -754,6 +756,10 @@ function renderTask(task) {
     .map(itemId => `#${itemId}`)
     .join(', ');
   meta.textContent = `${task.status}${timingLabel} · Sources: ${sources}`;
+  const times = document.createElement('small'); times.className = 'muted';
+  times.append('Created ', LifeInboxTime.element(task.created_at));
+  if (task.updated_at && task.updated_at !== task.created_at) times.append(' · Updated ', LifeInboxTime.element(task.updated_at));
+  root.append(times);
 
   const actions = document.createElement('div');
   actions.className = 'task-actions';
@@ -901,7 +907,7 @@ async function loadTasks() {
 function renderAnalysis(data) {
   const root = document.getElementById('aiOutput');
   const generatedAt = data.generated_at
-    ? new Date(data.generated_at).toLocaleString()
+    ? LifeInboxTime.format(data.generated_at)
     : null;
   const staleBanner = data.is_stale
     ? `<div class="banner warn" role="status">Analysis is stale — inbox items changed since this run. Re-analyze to refresh.</div>`
@@ -965,7 +971,7 @@ async function loadLatestAnalysis() {
 
     populateCategoryFilter(data);
     renderAnalysis(data);
-    const generatedAt = new Date(data.generated_at).toLocaleString();
+    const generatedAt = LifeInboxTime.format(data.generated_at);
     setStatus(
       'analysisStatus',
       data.is_stale
@@ -1463,6 +1469,7 @@ async function logoutSession() {
 
 syncControlsFromUrl();
 loadAuthUser();
+loadDisplayTimezone();
 loadNotes();
 loadLatestAnalysis();
 loadTasks();
@@ -1470,8 +1477,13 @@ loadTopics();
 loadDashboard();
 loadAttention();
 
+function loadDisplayTimezone() {
+  fetchJson('/api/assistant/settings', undefined, 'Unable to load display timezone.').then(settings => {
+    LifeInboxTime.setTimezone(settings.display_timezone || settings.timezone);
+  }).catch(() => LifeInboxTime.setTimezone('UTC'));
+}
 window.addEventListener('popstate', () => {
-  syncControlsFromUrl();
+  syncControlsFromUrl(); loadDisplayTimezone();
   loadNotes();
   loadTasks();
 });

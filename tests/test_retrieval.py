@@ -63,7 +63,7 @@ def _mock_ask_openai(monkeypatch, output_text=None, *, raise_on_create=None):
     monkeypatch.setattr(
         openai,
         "OpenAI",
-        lambda: SimpleNamespace(responses=SimpleNamespace(create=create)),
+        lambda **_kwargs: SimpleNamespace(responses=SimpleNamespace(create=create)),
     )
 
 

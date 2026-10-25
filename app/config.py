@@ -10,8 +10,13 @@ from typing import Optional
 _LOCAL_SESSION_SECRET = secrets.token_urlsafe(48)
 
 
+def environment_name(*, default="local") -> str:
+    """Normalize once; destructive operations use default='' to require opt-in."""
+    return os.getenv("LIFE_INBOX_ENV", default).strip().lower()
+
+
 def require_login() -> bool:
-    return _truthy("LIFE_INBOX_REQUIRE_LOGIN") or os.getenv("LIFE_INBOX_ENV", "local") != "local"
+    return _truthy("LIFE_INBOX_REQUIRE_LOGIN") or environment_name() != "local"
 
 
 class ConfigError(RuntimeError):
@@ -43,7 +48,7 @@ def _truthy(name: str, default: str = "") -> bool:
 
 
 def load_config(*, strict: Optional[bool] = None) -> AppConfig:
-    environment = os.getenv("LIFE_INBOX_ENV", "local").strip() or "local"
+    environment = environment_name()
     database_url = os.getenv(
         "DATABASE_URL",
         "sqlite:///./data/life_inbox.db",
@@ -56,9 +61,11 @@ def load_config(*, strict: Optional[bool] = None) -> AppConfig:
     allow_dev_login = _truthy("LIFE_INBOX_ALLOW_DEV_LOGIN", "1")
 
     if strict is None:
-        strict = environment in {"beta", "production"}
+        strict = environment != "local"
 
     errors: list[str] = []
+    if environment not in {"local", "beta", "production"}:
+        errors.append("LIFE_INBOX_ENV must be local, beta or production.")
     if not database_url:
         errors.append("DATABASE_URL is required.")
     if environment in {"beta", "production"} and database_url.startswith("sqlite"):

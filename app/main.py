@@ -2,11 +2,12 @@ import logging
 import os
 from contextlib import asynccontextmanager
 import threading
+from app.harness import log_private_failure
 from pathlib import Path
 from typing import List, Optional
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, status
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.assistant import router as assistant_router
@@ -235,7 +236,7 @@ def health():
             "warnings": config_warnings(config),
         }
     except Exception as exc:
-        logger.exception("Health config check failed")
+        log_private_failure(logger, "Health config check failed")
         return {"status": "degraded", "error": str(exc)}
 
 
@@ -317,7 +318,7 @@ def _process_url_item(item_id: int) -> dict:
             raise HTTPException(status_code=404, detail="Item not found.") from exc
         return failed
     except Exception as exc:
-        logger.exception("URL processing failed")
+        log_private_failure(logger, "URL processing failed")
         failed = fail_item_processing(
             item_id,
             "Unable to fetch or extract this URL.",
@@ -371,7 +372,7 @@ def _process_pdf_item(item_id: int) -> dict:
             raise HTTPException(status_code=404, detail="Item not found.") from exc
         return failed
     except Exception as exc:
-        logger.exception("PDF processing failed")
+        log_private_failure(logger, "PDF processing failed")
         failed = fail_item_processing(
             item_id,
             "Unable to extract text from this PDF.",
@@ -422,7 +423,7 @@ def _process_image_item(item_id: int) -> dict:
             raise HTTPException(status_code=404, detail="Item not found.") from exc
         return failed
     except Exception as exc:
-        logger.exception("Image processing failed")
+        log_private_failure(logger, "Image processing failed")
         failed = fail_item_processing(
             item_id,
             "Unable to process this image.",
@@ -471,7 +472,7 @@ def _process_voice_item(item_id: int) -> dict:
             raise HTTPException(status_code=404, detail="Item not found.") from exc
         return failed
     except Exception as exc:
-        logger.exception("Voice processing failed")
+        log_private_failure(logger, "Voice processing failed")
         failed = fail_item_processing(
             item_id,
             "Unable to process this voice note.",
@@ -486,7 +487,7 @@ def create_item(payload: InboxItemCreate):
     try:
         return add_item_to_db(payload.raw_text)
     except Exception as exc:
-        logger.exception("Failed to save inbox item")
+        log_private_failure(logger, "Failed to save inbox item")
         raise HTTPException(
             status_code=500,
             detail="Unable to save item. Please try again.",
@@ -503,7 +504,7 @@ def create_url_item(payload: UrlItemCreate):
     try:
         item = add_url_item_to_db(url)
     except Exception as exc:
-        logger.exception("Failed to save URL item")
+        log_private_failure(logger, "Failed to save URL item")
         raise HTTPException(
             status_code=500,
             detail="Unable to save URL. Please try again.",
@@ -529,7 +530,7 @@ async def create_pdf_item(file: UploadFile = File(...)):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        logger.exception("Failed to store PDF upload")
+        log_private_failure(logger, "Failed to store PDF upload")
         raise HTTPException(
             status_code=500,
             detail="Unable to store PDF. Please try again.",
@@ -539,7 +540,7 @@ async def create_pdf_item(file: UploadFile = File(...)):
     try:
         item = add_pdf_item_to_db(safe_filename, storage_path, mime_type)
     except Exception as exc:
-        logger.exception("Failed to save PDF item")
+        log_private_failure(logger, "Failed to save PDF item")
         raise HTTPException(
             status_code=500,
             detail="Unable to save PDF. Please try again.",
@@ -565,7 +566,7 @@ async def create_image_item(file: UploadFile = File(...)):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        logger.exception("Failed to store image upload")
+        log_private_failure(logger, "Failed to store image upload")
         raise HTTPException(
             status_code=500,
             detail="Unable to store image. Please try again.",
@@ -585,7 +586,7 @@ async def create_image_item(file: UploadFile = File(...)):
     try:
         item = add_image_item_to_db(safe_filename, storage_path, mime_type)
     except Exception as exc:
-        logger.exception("Failed to save image item")
+        log_private_failure(logger, "Failed to save image item")
         raise HTTPException(
             status_code=500,
             detail="Unable to save image. Please try again.",
@@ -611,7 +612,7 @@ async def create_voice_item(file: UploadFile = File(...)):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        logger.exception("Failed to store voice upload")
+        log_private_failure(logger, "Failed to store voice upload")
         raise HTTPException(
             status_code=500,
             detail="Unable to store voice note. Please try again.",
@@ -637,7 +638,7 @@ async def create_voice_item(file: UploadFile = File(...)):
     try:
         item = add_voice_item_to_db(safe_filename, storage_path, mime_type)
     except Exception as exc:
-        logger.exception("Failed to save voice item")
+        log_private_failure(logger, "Failed to save voice item")
         raise HTTPException(
             status_code=500,
             detail="Unable to save voice note. Please try again.",
@@ -739,7 +740,7 @@ def get_items(
             offset=offset,
         )
     except Exception as exc:
-        logger.exception("Failed to load inbox items")
+        log_private_failure(logger, "Failed to load inbox items")
         raise HTTPException(
             status_code=500,
             detail="Unable to load items. Please try again.",
@@ -759,7 +760,7 @@ def update_item(item_id: int, payload: InboxItemUpdate):
     try:
         item = update_item_in_db(item_id, payload.raw_text)
     except Exception as exc:
-        logger.exception("Failed to update inbox item")
+        log_private_failure(logger, "Failed to update inbox item")
         raise HTTPException(
             status_code=500,
             detail="Unable to update item. Please try again.",
@@ -779,7 +780,7 @@ def delete_item(item_id: int):
     try:
         deleted = delete_item_from_db(item_id)
     except Exception as exc:
-        logger.exception("Failed to delete inbox item")
+        log_private_failure(logger, "Failed to delete inbox item")
         raise HTTPException(
             status_code=500,
             detail="Unable to delete item. Please try again.",
@@ -795,7 +796,7 @@ def create_note(payload: NoteCreate):
     try:
         return add_note_to_db(payload.text)
     except Exception as exc:
-        logger.exception("Failed to save note")
+        log_private_failure(logger, "Failed to save note")
         raise HTTPException(
             status_code=500,
             detail="Unable to save note. Please try again.",
@@ -807,7 +808,7 @@ def get_notes():
     try:
         return list_notes_from_db()
     except Exception as exc:
-        logger.exception("Failed to load notes")
+        log_private_failure(logger, "Failed to load notes")
         raise HTTPException(
             status_code=500,
             detail="Unable to load notes. Please try again.",
@@ -819,7 +820,7 @@ def update_note(note_id: int, payload: NoteUpdate):
     try:
         note = update_note_in_db(note_id, payload.text)
     except Exception as exc:
-        logger.exception("Failed to update note")
+        log_private_failure(logger, "Failed to update note")
         raise HTTPException(
             status_code=500,
             detail="Unable to update note. Please try again.",
@@ -840,7 +841,7 @@ def delete_note(note_id: int):
     try:
         deleted = delete_note_from_db(note_id)
     except Exception as exc:
-        logger.exception("Failed to delete note")
+        log_private_failure(logger, "Failed to delete note")
         raise HTTPException(
             status_code=500,
             detail="Unable to delete note. Please try again.",
@@ -858,7 +859,7 @@ def get_tasks(
     try:
         return list_tasks_from_db(task_status)
     except Exception as exc:
-        logger.exception("Failed to load tasks")
+        log_private_failure(logger, "Failed to load tasks")
         raise HTTPException(
             status_code=500,
             detail="Unable to load tasks. Please try again.",
@@ -869,7 +870,7 @@ def _transition_task(task_id: int, task_status: str):
     try:
         task = set_task_status(task_id, task_status)
     except Exception as exc:
-        logger.exception("Failed to update task status")
+        log_private_failure(logger, "Failed to update task status")
         raise HTTPException(
             status_code=500,
             detail="Unable to update task. Please try again.",
@@ -877,6 +878,9 @@ def _transition_task(task_id: int, task_status: str):
 
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found.")
+    from app.database import get_task_from_db
+    from app.harness import verify_saved
+    verify_saved(get_task_from_db, task_id, {"status": task_status})
     return task
 
 
@@ -900,13 +904,16 @@ def confirm_timing(task_id: int, payload: TaskTimingConfirm):
     try:
         task = confirm_task_timing(task_id, payload.timing_text)
     except Exception as exc:
-        logger.exception("Failed to confirm task timing")
+        log_private_failure(logger, "Failed to confirm task timing")
         raise HTTPException(
             status_code=500,
             detail="Unable to confirm task timing. Please try again.",
         ) from exc
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found.")
+    from app.database import get_task_from_db
+    from app.harness import verify_saved
+    verify_saved(get_task_from_db, task_id, {"timing_confirmed": True, "due_on": task["due_on"]})
     return task
 
 
@@ -915,13 +922,16 @@ def snooze_task(task_id: int, payload: TaskSnoozeRequest):
     try:
         task = snooze_task_in_db(task_id, payload.until.strip())
     except Exception as exc:
-        logger.exception("Failed to snooze task")
+        log_private_failure(logger, "Failed to snooze task")
         raise HTTPException(
             status_code=500,
             detail="Unable to snooze task. Please try again.",
         ) from exc
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found.")
+    from app.database import get_task_from_db
+    from app.harness import verify_saved
+    verify_saved(get_task_from_db, task_id, {"snoozed_until": payload.until.strip(), "reminder_at": payload.until.strip()})
     return task
 
 
@@ -930,13 +940,16 @@ def set_task_reminder(task_id: int, payload: TaskReminderRequest):
     try:
         task = set_task_reminder_in_db(task_id, payload.reminder_at.strip())
     except Exception as exc:
-        logger.exception("Failed to set reminder")
+        log_private_failure(logger, "Failed to set reminder")
         raise HTTPException(
             status_code=500,
             detail="Unable to set reminder. Please try again.",
         ) from exc
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found.")
+    from app.database import get_task_from_db
+    from app.harness import verify_saved
+    verify_saved(get_task_from_db, task_id, {"reminder_at": payload.reminder_at.strip()})
     return task
 
 
@@ -945,7 +958,7 @@ def attention_board():
     try:
         return get_attention_board()
     except Exception as exc:
-        logger.exception("Failed to load attention board")
+        log_private_failure(logger, "Failed to load attention board")
         raise HTTPException(
             status_code=500,
             detail="Unable to load attention board. Please try again.",
@@ -957,7 +970,7 @@ def daily_briefing():
     try:
         return get_daily_briefing()
     except Exception as exc:
-        logger.exception("Failed to load daily briefing")
+        log_private_failure(logger, "Failed to load daily briefing")
         raise HTTPException(
             status_code=500,
             detail="Unable to load daily briefing. Please try again.",
@@ -1065,7 +1078,7 @@ def calendar_confirm(payload: CalendarConfirmRequest):
     except CalendarWriteBlockedError as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except Exception as exc:
-        logger.exception("Calendar confirm failed")
+        log_private_failure(logger, "Calendar confirm failed")
         raise HTTPException(
             status_code=500,
             detail="Unable to confirm calendar action.",
@@ -1103,7 +1116,7 @@ def get_topics(include_archived: bool = Query(False)):
     try:
         return list_topics_from_db(include_archived=include_archived)
     except Exception as exc:
-        logger.exception("Failed to load topics")
+        log_private_failure(logger, "Failed to load topics")
         raise HTTPException(
             status_code=500,
             detail="Unable to load topics. Please try again.",
@@ -1117,7 +1130,7 @@ def create_topic(payload: TopicCreate):
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as exc:
-        logger.exception("Failed to create topic")
+        log_private_failure(logger, "Failed to create topic")
         raise HTTPException(
             status_code=500,
             detail="Unable to create topic. Please try again.",
@@ -1134,7 +1147,7 @@ def patch_topic(topic_id: int, payload: TopicUpdate):
             archived=payload.archived,
         )
     except Exception as exc:
-        logger.exception("Failed to update topic")
+        log_private_failure(logger, "Failed to update topic")
         raise HTTPException(
             status_code=500,
             detail="Unable to update topic. Please try again.",
@@ -1149,7 +1162,7 @@ def read_item_insight(item_id: int):
     try:
         insight = get_item_insight(item_id)
     except Exception as exc:
-        logger.exception("Failed to load item insight")
+        log_private_failure(logger, "Failed to load item insight")
         raise HTTPException(
             status_code=500,
             detail="Unable to load insight. Please try again.",
@@ -1174,7 +1187,7 @@ def patch_item_insight(item_id: int, payload: InsightOverrideUpdate):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
-        logger.exception("Failed to update item insight")
+        log_private_failure(logger, "Failed to update item insight")
         raise HTTPException(
             status_code=500,
             detail="Unable to update insight. Please try again.",
@@ -1189,7 +1202,7 @@ def get_relations(include_dismissed: bool = Query(False)):
     try:
         return list_relations_from_db(include_dismissed=include_dismissed)
     except Exception as exc:
-        logger.exception("Failed to load relations")
+        log_private_failure(logger, "Failed to load relations")
         raise HTTPException(
             status_code=500,
             detail="Unable to load related items. Please try again.",
@@ -1201,7 +1214,7 @@ def dismiss_relation(relation_id: int):
     try:
         relation = dismiss_relation_in_db(relation_id)
     except Exception as exc:
-        logger.exception("Failed to dismiss relation")
+        log_private_failure(logger, "Failed to dismiss relation")
         raise HTTPException(
             status_code=500,
             detail="Unable to dismiss relation. Please try again.",
@@ -1224,7 +1237,7 @@ def search_inbox(
             item_type=item_type,
         )
     except Exception as exc:
-        logger.exception("Search failed")
+        log_private_failure(logger, "Search failed")
         raise HTTPException(
             status_code=500,
             detail="Unable to search inbox. Please try again.",
@@ -1240,6 +1253,7 @@ def search_inbox(
             score=round(row.score, 4),
             keyword_score=round(row.keyword_score, 4),
             semantic_score=round(row.semantic_score, 4),
+            created_at=row.passage.created_at, updated_at=row.passage.updated_at,
         )
         for row in ranked
     ]
@@ -1253,7 +1267,7 @@ def ask_my_inbox(payload: AskRequest):
             item_type=payload.item_type,
         )
     except Exception as exc:
-        logger.exception("Ask My Inbox failed")
+        log_private_failure(logger, "Ask My Inbox failed")
         raise HTTPException(
             status_code=500,
             detail="Unable to answer from your inbox. Please try again.",
@@ -1265,7 +1279,7 @@ def organization_dashboard():
     try:
         return get_organization_dashboard()
     except Exception as exc:
-        logger.exception("Failed to load organization dashboard")
+        log_private_failure(logger, "Failed to load organization dashboard")
         raise HTTPException(
             status_code=500,
             detail="Unable to load dashboard. Please try again.",
@@ -1280,7 +1294,7 @@ def get_latest_analysis():
     try:
         result = get_latest_successful_analysis()
     except Exception as exc:
-        logger.exception("Failed to load latest analysis")
+        log_private_failure(logger, "Failed to load latest analysis")
         raise HTTPException(
             status_code=500,
             detail="Unable to load the latest analysis. Please try again.",
@@ -1305,8 +1319,8 @@ def analyze_inbox():
             try:
                 fail_analysis_run(run_id)
             except Exception:
-                logger.exception("Failed to mark analysis run as failed")
-        logger.exception("Failed to analyze inbox")
+                log_private_failure(logger, "Failed to mark analysis run as failed")
+        log_private_failure(logger, "Failed to analyze inbox")
         raise HTTPException(
             status_code=500,
             detail="Unable to analyze inbox. Please try again.",
@@ -1316,6 +1330,11 @@ def analyze_inbox():
 @app.get("/", response_class=HTMLResponse)
 def index():
     return HTMLResponse((APP_DIR / "templates" / "assistant.html").read_text(encoding="utf-8"), headers={"Cache-Control": "no-store"})
+
+
+@app.get("/apps", include_in_schema=False)
+def apps_page():
+    return RedirectResponse("/#apps", status_code=307)
 
 
 @app.get("/inbox", response_class=HTMLResponse)

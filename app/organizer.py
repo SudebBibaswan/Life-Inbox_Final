@@ -4,6 +4,7 @@ import os
 import re
 
 from app.schemas import AnalysisResult
+from app.ai_provider import server_key, server_generate, server_provider
 
 
 MODEL = os.getenv("OPENAI_MODEL", "gpt-5-mini")
@@ -183,13 +184,10 @@ def analyze_inbox_with_openai(notes: list[dict]) -> dict:
             notes,
         )
 
-    if not os.getenv("OPENAI_API_KEY"):
+    if not server_key():
         return validate_analysis_result(fallback_analyze(notes), notes)
 
     try:
-        from openai import OpenAI
-        client = OpenAI()
-
         compact_notes = [{"id": n["id"], "text": n["text"]} for n in notes]
 
         prompt = f"""
@@ -253,13 +251,13 @@ Saved notes:
 {json.dumps(compact_notes, ensure_ascii=False)}
 """
 
-        response = client.responses.create(model=MODEL, input=prompt)
+        response = server_generate(prompt)
         result = extract_json_object(response.output_text)
-        result["mode"] = "openai"
+        result["mode"] = server_provider()
         return validate_analysis_result(result, notes)
 
     except Exception:
-        logger.exception("OpenAI analysis failed; using deterministic fallback")
+        logger.warning("AI analysis failed; using deterministic fallback")
         fallback = fallback_analyze(notes)
         fallback["mode"] = "fallback_after_api_error"
         return validate_analysis_result(fallback, notes)

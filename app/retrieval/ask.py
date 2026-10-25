@@ -8,6 +8,7 @@ import os
 from typing import Optional
 
 from app.organizer import extract_json_object
+from app.ai_provider import server_key, server_generate
 from app.retrieval.search import RankedPassage, search_passages
 
 logger = logging.getLogger(__name__)
@@ -212,10 +213,7 @@ Evidence (JSON):
 {json.dumps(evidence, ensure_ascii=False)}
 """
 
-    from openai import OpenAI
-
-    client = OpenAI()
-    response = client.responses.create(model=ASK_MODEL, input=prompt)
+    response = server_generate(prompt)
     raw = getattr(response, "output_text", None)
     if not isinstance(raw, str) or not raw.strip():
         return None
@@ -248,7 +246,7 @@ def build_grounded_answer(
 
     citations = _build_citations(ranked)
 
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    api_key = server_key()
     if api_key:
         try:
             synthesized = _synthesize_from_evidence(question, citations)
@@ -271,7 +269,7 @@ def build_grounded_answer(
                     "mode": "llm_grounded",
                 }
         except Exception:
-            logger.exception(
+            logger.warning(
                 "Ask My Inbox LLM synthesis failed; using extractive fallback"
             )
 

@@ -84,7 +84,7 @@ def store_audio_bytes(data: bytes, extension: str) -> str:
 def resolve_storage_path(relative_path: str) -> Path:
     root = upload_root().resolve()
     target = (root / relative_path).resolve()
-    if not str(target).startswith(str(root)):
+    if not target.is_relative_to(root):
         raise ValueError("Invalid storage path.")
     if not target.is_file():
         raise FileNotFoundError("Stored file not found.")

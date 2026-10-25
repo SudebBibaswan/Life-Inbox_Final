@@ -14,6 +14,43 @@ unknown environments, remote clients and remote databases. Migration
 `0021_personal_data_version` is required; apply with `python -m alembic upgrade head`.
 No reset is automatically performed by migrations or startup.
 
+## Identify local development before starting
+
+In the project-root `.env` beside `README.md`, set:
+
+```dotenv
+LIFE_INBOX_ENV=local
+```
+
+Start from that directory with `python -m alembic upgrade head`, then
+`python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`.
+This is a FastAPI application served by Uvicorn. Package startup loads this
+specific `.env` before configuration and database imports, even from another
+working directory. Existing process variables take precedence; remove a stale
+process setting or explicitly set it to the intended value. Restart after
+changing configuration. `PYTHON_DOTENV_DISABLED=1` disables file loading.
+
+Environment names are trimmed and case-normalized. Ordinary local use retains
+its existing default, but reset requires an explicit `local` setting. A loopback
+URL alone never enables reset. Missing, blank, invalid, beta and production
+settings keep reset disabled with a specific diagnostic.
+
+Reset checks the **active SQLAlchemy connection** using SQLite's database list,
+matches that file against the configured engine URL, and validates the Life Inbox
+schema against the application models. The file must be within this installation's
+`data/` directory. A deliberately relocated installation may explicitly set
+`LIFE_INBOX_LOCAL_DATA_DIR` to an existing absolute dedicated local data directory;
+the active database must be within it. Do not set this to a drive root or the
+project root. This option grants reset eligibility only; it never changes
+`DATABASE_URL`, moves a database, or creates a replacement database. Relative
+database URLs still follow SQLAlchemy's working-directory rules; use an absolute
+URL for custom locations. SQLite URI options, memory databases, network paths,
+unidentified schemas and files outside the allowed directory are refused.
+
+The preview reports local mode, SQLite, schema identity and permitted location
+without showing a private database path. Failed checks name the blocked condition;
+no confirmation token or delete control is issued until all checks pass.
+
 ## Storage inventory and deletion policy
 
 | Store/model | Reset scope |

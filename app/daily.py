@@ -115,8 +115,10 @@ def preview(payload: DayPlanRequest, request: Request):
             for suggestion in result.suggestions:
                 steps[suggestion.commitment_id] = suggestion.steps
             mode, notice = "live", "AI suggested steps using your context. Time and capacity are checked by the app. Review the steps; deadlines stay unchanged."
-        except Exception:
-            notice = "AI planning unavailable. Showing editable local steps instead. Context was not used to interpret your free time."
+        except Exception as error:
+            from app.harness import recovery
+            failure = recovery(error, "Editable local steps; context was not interpreted.")
+            notice = failure["reason"] + " Showing editable local steps instead. Context was not used to interpret your free time."
     duration = {"low": 10, "steady": 25, "high": 40}[payload.energy]
     cursor, remaining, blocks = start, payload.available_minutes, []
     for item in candidates[:3]:
@@ -132,7 +134,9 @@ def preview(payload: DayPlanRequest, request: Request):
         cursor += timedelta(minutes=minutes + 5); remaining -= minutes + 5
     return {"blocks": blocks, "window_start": start.isoformat(), "timezone_name": payload.timezone_name,
         "available_minutes": payload.available_minutes, "context": payload.context, "mode": mode, "notice": notice,
-        "break_minutes": 5, "saved": False}
+        "break_minutes": 5, "saved": False,
+        "verification": {"status": "needs_review", "reason": "Capacity and source IDs checked. Review steps before saving sessions."},
+        **({"recovery": failure} if value and candidates and mode == "local" else {})}
 
 
 @router.post("/confirm")
@@ -159,7 +163,14 @@ def confirm(payload: DayPlanConfirm):
             "resource_url": safe_url(block.resource_url), "starts_at": when.isoformat(), "timezone_name": payload.timezone_name})
     try:
         with _work_lock:
-            return {"sessions": db.confirm_work_sessions(blocks)}
+            from app.harness import verify_saved, outcome
+            rows = db.confirm_work_sessions(blocks)
+            if len(rows) != len(blocks):
+                raise HTTPException(500, "The complete saved plan could not be verified. Refresh before retrying.")
+            for row, block in zip(rows, blocks):
+                verify_saved(db.get_work_session, row["id"], {k: block[k] for k in
+                    ("commitment_id", "starts_at", "minutes", "first_step", "email_reminder")})
+            return {"sessions": rows, "verification": outcome("verified", "Each approved session was read back from saved data. Email delivery is not implied.")}
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from None
     except ValueError as exc:
@@ -182,8 +193,18 @@ def change(session_id: int, payload: WorkSessionChange):
         starts_at = when.isoformat()
     try:
         with _work_lock:
-            return db.change_work_session(session_id, payload.action, payload.expected_version,
+            from app.harness import verify_saved
+            row = db.change_work_session(session_id, payload.action, payload.expected_version,
                 progress, starts_at, payload.minutes)
+            expected = {"state": {"start": "active", "pause": "paused", "done": "done", "move": "planned", "skip": "skipped"}[payload.action]}
+            if starts_at:
+                expected.update(starts_at=starts_at, minutes=payload.minutes)
+            row["verification"] = verify_saved(db.get_work_session, session_id, expected)
+            if progress is not None:
+                verify_saved(lambda cid: next((p for p in db.list_work_progress() if p["commitment_id"] == cid), None), row["commitment_id"], progress)
+            if payload.action == "done":
+                verify_saved(db.get_commitment, row["commitment_id"], {"status": "completed"})
+            return row
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from None
     except ValueError as exc:

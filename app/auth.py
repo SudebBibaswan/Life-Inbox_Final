@@ -11,7 +11,7 @@ from typing import Optional
 
 from fastapi import Cookie, HTTPException, Request, Response
 
-from app.config import load_config
+from app.config import load_config, environment_name
 from app.database import ensure_user, get_user_by_email, get_user_by_id
 
 
@@ -64,7 +64,7 @@ def parse_session_token(token: str) -> Optional[int]:
 
 
 def set_session_cookie(response: Response, user_id: int) -> None:
-    secure = os.getenv("LIFE_INBOX_ENV", "local") in {"beta", "production"}
+    secure = environment_name() in {"beta", "production"}
     response.set_cookie(
         key=SESSION_COOKIE,
         value=create_session_token(user_id),

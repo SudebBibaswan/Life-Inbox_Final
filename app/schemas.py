@@ -26,6 +26,7 @@ class AssistantMessageCreate(BaseModel):
 
 
 class CommitmentUpdate(BaseModel):
+    expected_version: Optional[str] = Field(default=None, max_length=80)
     title: str = Field(min_length=1, max_length=500)
     context: str = Field(default="", max_length=120)
     kind: Literal["commitment", "waiting", "follow_up"]
@@ -42,9 +43,17 @@ class CommitmentUpdate(BaseModel):
 
 
 class AssistantAISettings(BaseModel):
+    provider: Literal["openai", "gemini"] = "openai"
     api_key: str = Field(min_length=15, max_length=300)
     model: str = Field(default="gpt-5-mini", min_length=1, max_length=80, pattern=r"^[a-zA-Z0-9._-]+$")
     consent: bool
+
+    @model_validator(mode="before")
+    @classmethod
+    def default_provider_model(cls, value):
+        if isinstance(value, dict) and value.get("provider") == "gemini" and "model" not in value:
+            value = {**value, "model": "gemini-3.5-flash-lite"}
+        return value
 
     @field_validator("api_key", "model", mode="before")
     @classmethod
@@ -105,6 +114,7 @@ class Note(BaseModel):
     id: int
     text: str
     created_at: str
+    updated_at: Optional[str] = None
 
 
 class InboxItemText(BaseModel):
@@ -155,6 +165,7 @@ class ExtractedTextUpdate(BaseModel):
 Priority = Literal["High", "Medium", "Low"]
 AnalysisMode = Literal[
     "openai",
+    "gemini",
     "fallback_no_api_call",
     "fallback_after_api_error",
     "empty_inbox",
@@ -287,13 +298,14 @@ class TaskReminderRequest(BaseModel):
     @field_validator("reminder_at")
     @classmethod
     def valid_reminder_time(cls, value):
-        from datetime import date, datetime
+        from datetime import date, datetime, timezone
         if len(value) == 10:
             date.fromisoformat(value)  # Preserve existing date-only in-app reminders.
         else:
             parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
             if parsed.tzinfo is None:
                 raise ValueError("Include a timezone offset with the reminder time")
+            return parsed.astimezone(timezone.utc).isoformat()
         return value
 
 
@@ -380,6 +392,8 @@ class SearchHit(BaseModel):
     score: float
     keyword_score: float
     semantic_score: float
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None
 
 
 class AskRequest(BaseModel):
@@ -464,6 +478,19 @@ class PersonalPreferences(BaseModel):
     writing_style: Literal["plain", "concise", "warm"] = "plain"
     priority_note: str = Field(default="", max_length=500)
     learn_categories: bool = True
+    display_timezone: Optional[str] = Field(default=None, max_length=80)
+
+    @field_validator("display_timezone")
+    @classmethod
+    def valid_display_timezone(cls, value):
+        if not value:
+            return None
+        from zoneinfo import ZoneInfo
+        try:
+            ZoneInfo(value)
+        except Exception:
+            raise ValueError("Choose a valid IANA timezone") from None
+        return value
 
 
 class WritingCheck(BaseModel):

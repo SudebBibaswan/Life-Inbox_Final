@@ -194,7 +194,7 @@ def test_questions_have_citations_and_do_not_become_captured_facts(assistant_env
     assert len(client.get("/api/items").json()) == 1
     missing = capture(client, "What about volcanoes on Venus?", intent="ask")
     assert missing["citations"] == []
-    assert "enough saved information" in missing["reply"]
+    assert "couldn't find a saved record" in missing["reply"]
     client.delete(f"/api/items/{source['source_item_id']}")
     messages = client.get("/api/assistant/messages").json()
     assert all(not m["citations"] for m in messages)
@@ -283,4 +283,4 @@ def test_new_home_and_original_workspace_available(assistant_env):
     assert "Add Note" in client.get("/inbox").text
     assert client.get("/static/assistant.js").status_code == 200
     assert client.get("/static/assistant.css").status_code == 200
-    assert client.get("/api/assistant/settings").json() == {"timezone": "UTC", "reminder_delivery": "in_app"}
+    assert client.get("/api/assistant/settings").json() == {"timezone": "UTC", "display_timezone": "UTC", "timestamp_storage": "UTC", "reminder_delivery": "in_app"}

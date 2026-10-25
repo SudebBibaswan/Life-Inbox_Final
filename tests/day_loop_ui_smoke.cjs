@@ -52,6 +52,7 @@ function makeDom() {
     } else throw new Error('Unexpected API: ' + path);
     return {ok: status < 400, status, json: async () => JSON.parse(JSON.stringify(body))};
   };
+  w.eval(fs.readFileSync('app/static/timestamps.js', 'utf8'));
   w.eval(fs.readFileSync('app/static/day_loop.js', 'utf8'));
   return dom;
 }

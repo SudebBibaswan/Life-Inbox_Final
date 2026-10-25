@@ -24,11 +24,59 @@ class ClearRequest(BaseModel):
     token: str = Field(min_length=1, max_length=2000)
 
 
-def _environment(request):
+def _local_database():
     from app import database as db
-    # An implicit default or a remote database is insufficient for a destructive reset.
-    if os.getenv("LIFE_INBOX_ENV") != "local" or db.engine.dialect.name != "sqlite":
-        raise HTTPException(403, "Set LIFE_INBOX_ENV=local and use an identified local SQLite database. Production and unidentified environments cannot be reset.")
+    from app.config import environment_name
+    environment = environment_name(default="")
+    if not environment:
+        raise HTTPException(403, "Local environment is not explicitly configured. Add LIFE_INBOX_ENV=local to the project-root .env and restart Uvicorn. Process settings take precedence; check that .env loading is enabled.")
+    if environment in {"production", "beta"}:
+        raise HTTPException(403, "Reset is blocked in production and beta environments.")
+    if environment != "local":
+        raise HTTPException(403, "LIFE_INBOX_ENV is invalid. Use local only for an explicitly identified local development installation, then restart Uvicorn.")
+    if db.engine.dialect.name != "sqlite":
+        raise HTTPException(403, "The active database is not SQLite. Local reset is disabled; no database was changed.")
+    name = db.engine.url.database
+    if not name or name == ":memory:" or str(name).startswith(("\\\\", "//")) or db.engine.url.query:
+        raise HTTPException(403, "The active database file could not be identified safely. Use a file-backed local SQLite DATABASE_URL and restart Uvicorn.")
+    project = Path(__file__).resolve().parents[1]
+    configured_root = os.getenv("LIFE_INBOX_LOCAL_DATA_DIR")
+    root = Path(configured_root).expanduser() if configured_root else project / "data"
+    if not root.is_absolute() or not root.is_dir() or root.resolve() in {Path(root.anchor), project}:
+        raise HTTPException(403, "The permitted local data directory is invalid. LIFE_INBOX_LOCAL_DATA_DIR must identify a dedicated existing absolute data directory.")
+    root = root.resolve()
+    if str(root).startswith(("\\\\", "//")):
+        raise HTTPException(403, "The permitted data directory is on network storage. Reset requires a local data directory.")
+    try:
+        # PRAGMA identifies the file actually opened by SQLAlchemy, even when its
+        # URL was relative and the process working directory subsequently changed.
+        with db.engine.connect() as connection:
+            databases = connection.exec_driver_sql("PRAGMA database_list").all()
+            active = next((row[2] for row in databases if row[1] == "main"), None)
+            if not active:
+                raise HTTPException(403, "The active SQLite database path could not be identified.")
+            path = Path(active).resolve()
+            if str(path).startswith(("\\\\", "//")):
+                raise HTTPException(403, "The active SQLite database is on network storage. Local reset is disabled.")
+            if not path.is_relative_to(root) or path == root:
+                raise HTTPException(403, "The active database is outside the permitted local data directory. Verify DATABASE_URL and LIFE_INBOX_LOCAL_DATA_DIR; the application will not switch databases.")
+            if not path.is_file() or path != Path(name).resolve():
+                raise HTTPException(403, "The active SQLite file does not match its configured identity. Restart from the project directory and verify DATABASE_URL.")
+            inspector = inspect(connection)
+            required = {table.name: set(table.c.keys()) for table in db.Base.metadata.sorted_tables}
+            tables = set(inspector.get_table_names())
+            if any(table not in tables or not columns.issubset({c["name"] for c in inspector.get_columns(table)})
+                   for table, columns in required.items()):
+                raise HTTPException(403, "The database is not an identified Life Inbox schema. Verify the active database and apply python -m alembic upgrade head before retrying.")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(403, "The active database identity could not be verified. Check local database access and migrations; reset remains disabled.") from None
+    return path
+
+
+def _environment(request):
+    path = _local_database()
     if not request.client or request.client.host not in {"127.0.0.1", "::1", "localhost", "testclient"}:
         raise HTTPException(403, "Open the local application at 127.0.0.1 to clear your data.")
     origin = request.headers.get("origin")
@@ -36,12 +84,6 @@ def _environment(request):
     if request.headers.get("sec-fetch-site") == "cross-site" or (origin and
         (urlparse(origin).netloc != request.url.netloc or urlparse(origin).scheme != request.url.scheme)):
         raise HTTPException(403, "Open data management from this application.")
-    name = db.engine.url.database
-    if not name or name == ":memory:" or str(name).startswith(("\\\\", "//")):
-        raise HTTPException(403, "The local database file cannot be identified safely.")
-    path = Path(name).resolve()
-    if not path.is_file():
-        raise HTTPException(403, "The local database file cannot be identified safely.")
     return path
 
 
@@ -162,9 +204,11 @@ def recover_interrupted_resets():
     """Recover files after a crash rolled back the DB transaction; never resurrect a committed reset."""
     from app import database as db
     from app.capture.storage import upload_root
-    if os.getenv("LIFE_INBOX_ENV") != "local" or db.engine.dialect.name != "sqlite" or not db.engine.url.database:
+    try:
+        path = _local_database()
+    except HTTPException:
         return
-    backup_root = Path(db.engine.url.database).resolve().parent / "reset-backups"
+    backup_root = path.parent / "reset-backups"
     if not backup_root.is_dir():
         return
     root = upload_root().resolve()
@@ -215,7 +259,9 @@ def prepare(request: Request, response: Response):
         snapshot = _snapshot(session, _scope(session, owner))
         files, shared, _ = _file_plan(session, owner)
     response.headers["Cache-Control"] = "no-store"
-    return {"token": _token(owner, version, path), "counts": {key: len(rows) for key, rows in snapshot.items()},
+    return {"token": _token(owner, version, path),
+            "diagnostics": {"environment": "local", "database": "SQLite", "identity": "Life Inbox", "location": "Permitted local data directory"},
+            "counts": {key: len(rows) for key, rows in snapshot.items()},
             "files": len(files), "shared_files_preserved": shared,
             "legacy_policy": "Only legacy copies with proven ownership are deleted; unattributed or other-owner copies are preserved.",
             "preserved": ["Account and sign-in infrastructure", "Other users and shared files", "Application code, environment secrets and schema history"],
@@ -287,7 +333,7 @@ def clear(payload: ClearRequest, request: Request, response: Response):
                     except OSError:
                         recovery_failed = True
             if recovery_failed:
-                raise HTTPException(500, f"Reset failed and file recovery needs attention. Your database was rolled back. Recovery files: {backup}") from None
+                raise HTTPException(500, "Reset failed and file recovery needs attention. Your database was rolled back. Ask the local administrator to inspect reset-backups in the configured data directory.") from None
             if isinstance(error, HTTPException):
                 raise
             raise HTTPException(500, "Reset failed. Database changes were rolled back and removed uploads restored. No success was reported.") from None

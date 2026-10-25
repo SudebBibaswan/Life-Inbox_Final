@@ -10,7 +10,7 @@ async function refreshNoteViews() {
 }
 
 async function noteDialog(itemId, deleting) {
-  const heading = deleting ? 'Permanently delete this note?' : 'Edit saved note';
+  const heading = deleting ? 'Remove this saved item from Memory?' : 'Edit saved note';
   const root = openDialog(heading);
   const requestId = crypto.randomUUID(); root.dataset.noteRequest = requestId;
   root.append(el('p', 'muted', 'Loading the current saved note…'));
@@ -29,9 +29,20 @@ async function noteDialog(itemId, deleting) {
     const option = el('option', '', name); option.value = value; category.append(option);
   }
   category.value = note.category || '';
-  if (deleting) form.append(el('p', 'dialog-copy', (note.title ? note.title + '\n' : '') + note.raw_text.slice(0, 300)),
-    el('p', 'muted', 'This permanently removes the saved note from active views and retrieval. Independent tasks, commitments, reminders and historical messages remain. Backups and external copies are not erased.'));
+  if (deleting) form.append(el('p', 'dialog-copy', (note.title ? note.title + '\n' : '') +
+    (note.raw_text || note.extracted_text || note.source_url || note.original_filename || 'Saved capture').slice(0, 300)),
+    el('p', 'muted', 'This permanently removes this saved item from Memory, active views and retrieval. Uploaded files are deleted only when no saved item still references them. Independent tasks, commitments, reminders and historical messages remain. Backups and external copies are not erased.'));
   else form.append(label('Note content', text), label('Title (optional)', title), label('Category', category));
+  if (!deleting && note.history?.length) {
+    const history = el('details', 'card-evidence'); history.append(el('summary', '', 'Previous saved versions'));
+    for (const entry of note.history.slice().reverse()) history.append(
+      el('p', '', `${timeLabel(entry.at)} · ${entry.text.slice(0, 180)}`),
+      button('Review this version', 'source-link', () => {
+        text.value = entry.text; title.value = entry.title || ''; category.value = entry.category || '';
+        status.textContent = 'Previous wording loaded for review. Save Changes to restore it.'; text.focus();
+      }));
+    form.append(history);
+  }
   const actions = el('div', 'dialog-actions');
   const cancel = button('Cancel', 'secondary', () => $('detailDialog').close());
   const save = el('button', deleting ? 'secondary clear-activity' : 'primary', deleting ? 'Permanently Delete' : 'Save Changes'); save.type = 'submit';
@@ -46,6 +57,7 @@ async function noteDialog(itemId, deleting) {
       const result = await api(`/api/assistant/notes/${itemId}`, jsonOptions(deleting ? 'DELETE' : 'PUT',
         deleting ? {confirm:true, expected_version:note.version} :
           {text:text.value, title:title.value, category:category.value || null, expected_version:note.version}));
+      if (result.verification && result.verification.status !== 'verified') throw new Error(result.verification.reason);
       // Apply the confirmed canonical result even if a subsequent refresh fails.
       if (deleting) state.messages = state.messages.filter(m => m.source_item_id !== itemId);
       else for (const message of state.messages) if (message.source_item_id === itemId) {
@@ -53,8 +65,8 @@ async function noteDialog(itemId, deleting) {
       }
       renderMessages(); $('detailDialog').close();
       try { localStorage.setItem('lifeInbox.noteChange.' + (state.user.id || state.user.email), crypto.randomUUID()); } catch { /* Optional cross-tab signal. */ }
-      try { await refreshNoteViews(); notify(deleting ? 'Saved note deleted.' : 'Note updated.'); }
-      catch { notify((deleting ? 'Note deleted.' : 'Note updated.') + ' Reload to refresh the remaining views.'); }
+      try { await refreshNoteViews(); notify(deleting ? 'Saved item removed from Memory.' : 'Note updated.'); }
+      catch { notify((deleting ? 'Saved item removed.' : 'Note updated.') + ' Reload to refresh the remaining views.'); }
     } catch (error) { status.textContent = error.message; }
     finally { busy = false; save.disabled = false; cancel.disabled = false; $('closeDialog').disabled = false; }
   });

@@ -1,8 +1,54 @@
 """Canonical note CRUD synchronizes active views, not historical message copies."""
 from fastapi.testclient import TestClient
 from sqlalchemy import select
+import pytest
 
 from tests.test_assistant import assistant_env, capture
+
+
+@pytest.mark.parametrize('kind', ['url', 'pdf', 'image', 'voice'])
+def test_remove_individual_memory_capture(assistant_env, monkeypatch, tmp_path, kind):
+    client, app, db = assistant_env
+    from app.capture.storage import store_pdf_bytes, store_image_bytes, store_audio_bytes
+    monkeypatch.setenv('LIFE_INBOX_UPLOAD_DIR', str(tmp_path / 'uploads'))
+    storage = {'pdf': lambda: store_pdf_bytes(b'test fixture'),
+               'image': lambda: store_image_bytes(b'test fixture', '.png'),
+               'voice': lambda: store_audio_bytes(b'test fixture', '.wav')}
+    relative = storage[kind]() if kind in storage else None
+    owner = client.get('/api/auth/me').json()['id']
+    other = capture(client, 'Keep this unrelated saved memory.')['source_item_id']
+    with db.SessionLocal() as session:
+        item = db.InboxItemRecord(owner_user_id=owner, item_type=kind, raw_text='',
+            extracted_text='UniqueCoconut saved document.', storage_path=relative,
+            source_url='https://example.com' if kind == 'url' else None, processing_status='ready',
+            created_at='2026-10-25T00:00:00+00:00')
+        session.add(item)
+        session.add(db.AssistantEmbeddingRecord(owner_user_id=owner, fingerprint='stale', model='fake', vector_json='[1]'))
+        session.commit()
+        item_id = item.id
+    before = note(client, item_id)
+    endpoint = f'/api/assistant/notes/{item_id}'
+    assert client.put(endpoint, json={'text':'Cannot overwrite a file', 'expected_version':before['version']}).status_code == 404
+    assert client.request('DELETE', endpoint, json={'confirm':False, 'expected_version':before['version']}).status_code == 400
+    with TestClient(app) as stranger:
+        stranger.post('/api/auth/dev-login', json={'email':'foreign@example.com'})
+        assert stranger.get(endpoint).status_code == 404
+        assert stranger.request('DELETE', endpoint, json={'confirm':True, 'expected_version':before['version']}).status_code == 404
+    with db.SessionLocal() as session:
+        session.get(db.InboxItemRecord, item_id).extracted_text = 'UniqueCoconut updated document.'
+        session.commit()
+    assert client.request('DELETE', endpoint, json={'confirm':True, 'expected_version':before['version']}).status_code == 409
+    current = note(client, item_id)
+    result = client.request('DELETE', endpoint, json={'confirm':True, 'expected_version':current['version']})
+    assert result.status_code == 200, result.text
+    assert result.json()['verification']['status'] == 'verified'
+    assert client.get(f'/api/items/{item_id}').status_code == 404
+    assert client.get(f'/api/items/{other}').status_code == 200
+    assert client.get('/api/items?q=UniqueCoconut').json() == []
+    if relative:
+        assert not (tmp_path / 'uploads' / relative).exists()
+    with db.SessionLocal() as session:
+        assert session.scalar(select(db.AssistantEmbeddingRecord)) is None
 
 
 def note(client, item):

@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, HTTPException, Request, Response
 
 from app.schemas import EmailAlertsSetup, EmailAlertTestRequest
+from app.config import environment_name
 
 router = APIRouter(prefix="/api/alerts/email", tags=["email alerts"])
 _send_lock = threading.RLock()
@@ -28,7 +29,7 @@ class GmailCredentials:
 
 
 def local_request(request):
-    if os.getenv("LIFE_INBOX_ENV", "local") != "local" or not request.client or request.client.host not in {
+    if environment_name() != "local" or not request.client or request.client.host not in {
         "127.0.0.1", "::1", "localhost", "testclient"
     }:
         raise HTTPException(403, "Email setup is for local testing at 127.0.0.1 only.")
@@ -207,6 +208,13 @@ def _attempt(value, key, day, kind, subject, text):
     delivery_id = db.reserve_email_alert(key, day, kind)
     if delivery_id is None:
         return {"state": "skipped", "message": "Already attempted, or today's three-attempt limit was reached."}
+    from app.timestamps import utc_now_iso
+    with db.SessionLocal() as session:
+        row = session.get(db.EmailAlertDeliveryRecord, delivery_id)
+        if row.owner_user_id != db.require_owner_id():
+            raise HTTPException(404, "Delivery not found.")
+        row.last_attempt_at = utc_now_iso()
+        session.commit()
     try:
         send_email(value, subject, text)
         db.finish_email_alert(delivery_id, "accepted")
@@ -243,7 +251,7 @@ def test_email(payload: EmailAlertTestRequest, request: Request):
 
 def run_cycle(now=None):
     from app import database as db
-    if os.getenv("LIFE_INBOX_ENV", "local") != "local":
+    if environment_name() != "local":
         return
     now = now or datetime.now(timezone.utc)
     # Only owners who explicitly connected in this process are visited. No global inbox query.
