@@ -68,8 +68,13 @@ def test_home_page_loads(client):
 @pytest.mark.parametrize(
     ("path", "content_type", "expected_content"),
     [
-        ("/static/styles.css", "text/css", ".wrap"),
+        ("/static/styles.css", "text/css", ".shell"),
         ("/static/app.js", "javascript", "async function addNote()"),
+        ("/static/nav.js", "javascript", "VIEWS"),
+        ("/static/delight.js", "javascript", "lifeInboxToast"),
+        ("/static/logo.svg", "image/svg+xml", "Life Inbox"),
+        ("/static/favicon.svg", "image/svg+xml", "Life Inbox"),
+        ("/static/fonts/inter-latin-var.woff2", "font/woff2", ""),
     ],
 )
 def test_static_assets_load(client, path, content_type, expected_content):

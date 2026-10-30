@@ -16,11 +16,18 @@ class AppConfig:
     database_url: str
     upload_dir: str
     session_secret: str
-    auth_mode: str  # dev | google_stub
+    auth_mode: str  # dev | password | google_stub
     environment: str  # local | beta | production
     max_upload_mb: int
     allow_dev_login: bool
     timezone: str
+    google_client_id: str = ""
+    google_client_secret: str = ""
+    public_url: str = ""
+
+    @property
+    def google_enabled(self) -> bool:
+        return bool(self.google_client_id and self.google_client_secret)
 
     @property
     def is_sqlite(self) -> bool:
@@ -66,9 +73,11 @@ def load_config(*, strict: Optional[bool] = None) -> AppConfig:
             "LIFE_INBOX_SESSION_SECRET must be at least 32 characters in "
             "beta/production."
         )
-    if auth_mode not in {"dev", "google_stub"}:
-        errors.append("LIFE_INBOX_AUTH_MODE must be 'dev' or 'google_stub'.")
-    if environment in {"beta", "production"} and allow_dev_login and auth_mode == "dev":
+    if auth_mode not in {"dev", "google_stub", "password"}:
+        errors.append(
+            "LIFE_INBOX_AUTH_MODE must be 'dev', 'password' or 'google_stub'."
+        )
+    if environment in {"beta", "production"} and allow_dev_login:
         errors.append(
             "Dev login must be disabled in beta/production "
             "(set LIFE_INBOX_ALLOW_DEV_LOGIN=0)."
@@ -92,6 +101,9 @@ def load_config(*, strict: Optional[bool] = None) -> AppConfig:
         max_upload_mb=max_upload_mb,
         allow_dev_login=allow_dev_login,
         timezone=timezone,
+        google_client_id=os.getenv("LIFE_INBOX_GOOGLE_CLIENT_ID", "").strip(),
+        google_client_secret=os.getenv("LIFE_INBOX_GOOGLE_CLIENT_SECRET", "").strip(),
+        public_url=os.getenv("LIFE_INBOX_PUBLIC_URL", "").strip(),
     )
 
 

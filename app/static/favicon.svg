@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="Life Inbox">
+  <defs>
+    <linearGradient id="t" x1="4" y1="0" x2="44" y2="48" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8E86FF"/>
+      <stop offset="1" stop-color="#3A35A8"/>
+    </linearGradient>
+  </defs>
+  <rect width="48" height="48" rx="12.5" fill="url(#t)"/>
+  <rect x="14" y="9.5" width="20" height="5" rx="2.5" fill="#FFFFFF" fill-opacity="0.6"/>
+  <rect x="9" y="16.5" width="30" height="24" rx="6" fill="#FFFFFF"/>
+  <circle cx="17.5" cy="25" r="4" fill="#FFB02E"/>
+  <rect x="24" y="22.6" width="10.5" height="4.8" rx="2.4" fill="#5B54E0"/>
+  <rect x="16" y="31.5" width="18.5" height="4.2" rx="2.1" fill="#5B54E0" fill-opacity="0.3"/>
+</svg>
