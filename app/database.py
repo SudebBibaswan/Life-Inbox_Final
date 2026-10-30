@@ -114,6 +114,7 @@ class InboxItemRecord(Base):
     storage_path = Column(Text, nullable=True)
     extracted_text = Column(Text, nullable=True)
     ai_description = Column(Text, nullable=True)
+    pinned = Column(Integer, nullable=False, default=0, server_default="0")
     owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(Text, nullable=False)
     updated_at = Column(Text, nullable=True)
@@ -498,10 +499,24 @@ def _item_to_dict(item: InboxItemRecord) -> dict:
         "storage_path": item.storage_path,
         "extracted_text": item.extracted_text,
         "ai_description": item.ai_description,
+        "pinned": bool(item.pinned),
         "owner_user_id": item.owner_user_id,
         "created_at": item.created_at,
         "updated_at": item.updated_at,
     }
+
+
+def set_item_pinned(item_id: int, pinned: bool) -> Optional[dict]:
+    """Pin or unpin one of the current owner's items. Pinning is a view choice,
+    so it does not touch updated_at."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        item = _owned_item(session, item_id, owner_id)
+        if item is None:
+            return None
+        item.pinned = 1 if pinned else 0
+        session.commit()
+        return _item_to_dict(item)
 
 
 def add_item_to_db(raw_text: str) -> dict:
@@ -580,7 +595,9 @@ def list_items_from_db(
                 InboxItemRecord.processing_status == processing_status
             )
 
-        statement = statement.order_by(InboxItemRecord.id.asc()).offset(offset)
+        statement = statement.order_by(
+            InboxItemRecord.pinned.desc(), InboxItemRecord.id.asc()
+        ).offset(offset)
         if limit is not None:
             statement = statement.limit(limit)
         items = session.scalars(statement).all()

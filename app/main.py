@@ -26,6 +26,7 @@ from app.capture.storage import (
 from app.capture.url_fetch import fetch_url, validate_public_http_url
 from app.capture.voice_extract import process_voice_bytes, validate_audio_upload
 from app.database import (
+    set_item_pinned,
     add_image_item_to_db,
     add_item_to_db,
     add_note_to_db,
@@ -803,6 +804,30 @@ def read_item(item_id: int):
     if item is None:
         raise HTTPException(status_code=404, detail="Item not found.")
     return item
+
+
+def _pin_item(item_id: int, pinned: bool) -> dict:
+    try:
+        item = set_item_pinned(item_id, pinned)
+    except Exception as exc:
+        logger.exception("Failed to change pin")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to update this item. Please try again.",
+        ) from exc
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    return item
+
+
+@app.post("/api/items/{item_id}/pin", response_model=InboxItem)
+def pin_item(item_id: int):
+    return _pin_item(item_id, True)
+
+
+@app.post("/api/items/{item_id}/unpin", response_model=InboxItem)
+def unpin_item(item_id: int):
+    return _pin_item(item_id, False)
 
 
 @app.put("/api/items/{item_id}", response_model=InboxItem)

@@ -1,4 +1,6 @@
 (function () {
+  // The page is drawn at 90% on large screens (CSS zoom); measured pixels have to be mapped back
+  function zf() { const z = parseFloat(getComputedStyle(document.documentElement).zoom); return z > 0 ? z : 1; }
   const VIEWS = ['capture', 'library', 'ask', 'organize', 'today', 'tasks'];
   const views = document.querySelectorAll('.view');
   const links = document.querySelectorAll('#nav a');
@@ -10,10 +12,11 @@
     if (!active || !active.offsetWidth) return;
     const box = navEl.getBoundingClientRect();
     const rect = active.getBoundingClientRect();
-    navIndicator.style.width = rect.width + 'px';
-    navIndicator.style.height = rect.height + 'px';
-    navIndicator.style.top = (rect.top - box.top) + 'px';
-    navIndicator.style.transform = 'translateX(' + (rect.left - box.left) + 'px)';
+    const z = zf();
+    navIndicator.style.width = (rect.width / z) + 'px';
+    navIndicator.style.height = (rect.height / z) + 'px';
+    navIndicator.style.top = ((rect.top - box.top) / z) + 'px';
+    navIndicator.style.transform = 'translateX(' + ((rect.left - box.left) / z) + 'px)';
     navIndicator.style.opacity = '1';
     // The first placement should not slide in from the corner.
     if (!navIndicator.classList.contains('ready')) {
@@ -31,6 +34,7 @@
   let firstView = true;
 
   function applyView(name, animateIn) {
+    document.documentElement.dataset.view = name;
     views.forEach(function (v) {
       const active = v.dataset.view === name;
       v.hidden = !active;
@@ -222,8 +226,9 @@
       const r = el.getBoundingClientRect();
       const edge = last ? r.right : r.right;
       h1.style.setProperty('--p', ((edge - hr.left) / hr.width * 100).toFixed(2) + '%');
-      caret.style.transform = 'translate(' + (h1.offsetLeft + (edge - hr.left) + 6).toFixed(1) + 'px,' + (h1.offsetTop + (r.top - hr.top) + r.height * 0.14).toFixed(1) + 'px)';
-      caret.style.height = (r.height * 0.72).toFixed(1) + 'px';
+      const z = zf();
+      caret.style.transform = 'translate(' + (h1.offsetLeft + (edge - hr.left) / z + 6).toFixed(1) + 'px,' + (h1.offsetTop + (r.top - hr.top) / z + r.height / z * 0.14).toFixed(1) + 'px)';
+      caret.style.height = (r.height / z * 0.72).toFixed(1) + 'px';
     }
     h1.classList.add('split');
     // start the caret at the first letter
@@ -306,10 +311,23 @@
         tickHtml('Needs review', count(dash.needs_review), 'amber', 'organize'),
         tickHtml('Related pairs', count(dash.related_items), 'cyan', 'organize')
       ].join('');
-      track.innerHTML = once + once;
       ticker.hidden = false;
+      if (track.dataset.sig === once) return;
+      // Same items already on screen: only swap the numbers, so the strip keeps scrolling without a restart
+      const fresh = document.createElement('div');
+      fresh.innerHTML = once + once;
+      const next = fresh.querySelectorAll('.tick-value');
+      const shown = track.querySelectorAll('.tick-value');
+      if (shown.length && shown.length === next.length) {
+        next.forEach(function (n, i) {
+          if (shown[i].textContent !== n.textContent) { shown[i].textContent = n.textContent; shown[i].dataset.n = n.dataset.n; }
+        });
+      } else {
+        track.innerHTML = once + once;
+      }
+      track.dataset.sig = once;
     } catch (e) {
-      ticker.hidden = true;
+      if (!track.children.length) ticker.hidden = true;
     }
   }
   async function refreshStatus() {
@@ -475,8 +493,9 @@
     activeCard = card || null;
     if (!card) return;
     const r = card.getBoundingClientRect();
-    const x = e.clientX - r.left;
-    const y = e.clientY - r.top;
+    const z = zf();
+    const x = (e.clientX - r.left) / z;
+    const y = (e.clientY - r.top) / z;
     card.style.setProperty('--mx', x + 'px');
     card.style.setProperty('--my', y + 'px');
     if (false && canTilt && card.matches(TILT_SELECTOR)) {

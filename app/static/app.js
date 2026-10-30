@@ -26,6 +26,52 @@ function setStatus(elementId, message, isError = false) {
   element.classList.toggle('error', isError);
 }
 
+// A toast with an Undo button. Falls back to a plain message if toasts are not available.
+function offerUndo(message, onUndo, extra) {
+  if (!window.lifeInboxToast) { setStatus('taskStatus', message); if (extra && extra.onClose) extra.onClose(); return; }
+  window.lifeInboxToast(message, 'success', Object.assign({actionLabel: 'Undo', duration: 6500, onAction: onUndo}, extra || {}));
+}
+
+// Move siblings smoothly when one of them appears or disappears (FLIP)
+function flipLayout(container, mutate) {
+  const items = Array.from(container.children).filter(el => el.nodeType === 1);
+  const first = new Map(items.map(el => [el, el.getBoundingClientRect()]));
+  mutate();
+  items.forEach(el => {
+    if (getComputedStyle(el).display === 'none') return;
+    const a = first.get(el);
+    const b = el.getBoundingClientRect();
+    const dx = a.left - b.left;
+    const dy = a.top - b.top;
+    if (!dx && !dy) return;
+    el.style.transition = 'none';
+    el.style.transform = `translate(${dx}px, ${dy}px)`;
+    requestAnimationFrame(() => {
+      el.style.transition = 'transform 0.6s cubic-bezier(0.16, 1, 0.3, 1)';
+      el.style.transform = '';
+      setTimeout(() => { el.style.transition = ''; }, 650);
+    });
+  });
+}
+
+const pendingDeletes = new Map();
+window.addEventListener('pagehide', () => {
+  pendingDeletes.forEach((entry, id) => {
+    try { fetch(`/api/items/${id}`, {method: 'DELETE', keepalive: true}); } catch (_) { /* nothing more to do */ }
+  });
+});
+
+async function undoTask(taskId) {
+  try {
+    await fetchJson(`/api/tasks/${taskId}/reopen`, {method: 'POST'}, 'Unable to restore this task.');
+    setStatus('taskStatus', 'Task restored.');
+    loadTasks({quiet: true});
+    loadAttention({quiet: true});
+  } catch {
+    setStatus('taskStatus', 'We could not restore this task.', true);
+  }
+}
+
 // A button briefly says what happened, then goes back to normal.
 function flashButton(buttonId, label, idleLabel) {
   const button = document.getElementById(buttonId);
@@ -527,9 +573,49 @@ function timeAgo(iso) {
   return `${Math.floor(value)}${label} ago`;
 }
 
+const PIN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6M10 4v6l-3 4h10l-3-4V4M12 14v7"/></svg>';
+
+// Where a card belongs: pinned first, then oldest first (the same order the server uses)
+function noteSlot(grid, root, pinned) {
+  const id = Number(root.dataset.noteId);
+  const others = Array.from(grid.querySelectorAll(':scope > .note')).filter(el => el !== root && el.style.display !== 'none');
+  for (const el of others) {
+    const elPinned = el.classList.contains('is-pinned');
+    const elId = Number(el.dataset.noteId);
+    if (pinned) {
+      if (!elPinned || elId > id) return el;
+    } else if (!elPinned && elId > id) {
+      return el;
+    }
+  }
+  return null;
+}
+
+async function togglePin(note, root, paint) {
+  if (root.dataset.pinBusy) return;
+  const wantPinned = !root.classList.contains('is-pinned');
+  root.dataset.pinBusy = '1';
+  const grid = root.parentElement;
+  // Show the change straight away: the icon fills, then the card glides to its new place
+  root.classList.toggle('is-pinned', wantPinned);
+  paint();
+  if (grid) flipLayout(grid, () => grid.insertBefore(root, noteSlot(grid, root, wantPinned)));
+  if (window.lifeInboxHaptic) window.lifeInboxHaptic('soft');
+  try {
+    await fetchJson(`/api/items/${note.id}/${wantPinned ? 'pin' : 'unpin'}`, {method: 'POST'}, 'Unable to change the pin.');
+  } catch {
+    root.classList.toggle('is-pinned', !wantPinned);
+    paint();
+    if (grid) flipLayout(grid, () => grid.insertBefore(root, noteSlot(grid, root, !wantPinned)));
+    setStatus('noteStatus', 'We could not change the pin. Please try again.', true);
+  } finally {
+    delete root.dataset.pinBusy;
+  }
+}
+
 function renderNote(note) {
   const root = document.createElement('div');
-  root.className = 'note';
+  root.className = note.pinned ? 'note is-pinned' : 'note';
   root.dataset.noteId = String(note.id);
   root.dataset.kind = note.item_type || 'text';
 
@@ -584,6 +670,23 @@ function renderNote(note) {
   head.className = 'note-top';
   const notReady = note.processing_status && note.processing_status !== 'ready';
   head.innerHTML = `<span class="note-kind"><i class="dot" aria-hidden="true"></i>${esc(KIND_LABEL[note.item_type] || 'Item')}</span>${notReady ? `<span class="pill ${note.processing_status === 'failed' ? 'high' : 'medium'}">${esc(note.processing_status)}</span>` : ''}`;
+
+  const pin = document.createElement('button');
+  pin.type = 'button';
+  pin.className = 'pin-btn';
+  pin.innerHTML = PIN_ICON;
+  const paintPin = () => {
+    const on = root.classList.contains('is-pinned');
+    pin.setAttribute('aria-pressed', on ? 'true' : 'false');
+    pin.setAttribute('aria-label', on ? 'Unpin this item' : 'Pin this item to the top');
+    pin.title = on ? 'Unpin' : 'Pin to the top';
+  };
+  paintPin();
+  pin.addEventListener('click', e => {
+    e.stopPropagation();
+    togglePin(note, root, paintPin);
+  });
+  head.append(pin);
 
   const time = document.createElement('div');
   time.className = 'note-time';
@@ -819,45 +922,49 @@ function showEditNote(note, root) {
 
 async function deleteExistingNote(note, root, editButton, deleteButton) {
   if (pendingNoteActions.has(note.id)) return;
-
-  const confirmed = window.confirm(
-    'Delete this item? This action cannot be undone.'
-  );
-  if (!confirmed) return;
-
   pendingNoteActions.add(note.id);
+  const grid = root.parentElement;
   if (editButton) editButton.disabled = true;
-  if (deleteButton) {
-    deleteButton.disabled = true;
-    deleteButton.textContent = 'Deleting…';
-  }
-  setStatus('noteStatus', 'Deleting note…');
+  if (deleteButton) deleteButton.disabled = true;
 
-  try {
-    await fetchJson(
-      `/api/items/${note.id}`,
-      {method: 'DELETE'},
-      'Unable to delete note.'
-    );
-    LifeInboxPagination.afterLoadedNoteDeleted(itemPagination, note.id);
-    root.remove();
-    setStatus('noteStatus', 'Note deleted.');
-    await loadLatestAnalysis();
-    await loadTasks();
-  } catch {
-    setStatus(
-      'noteStatus',
-      'We could not delete this note. It is still here—please try again.',
-      true
-    );
+  // The note leaves the screen right away; the real delete waits a few seconds so it can be undone
+  root.classList.add('note-out');
+  await sleep(280);
+  flipLayout(grid, () => { root.style.display = 'none'; });
+
+  let settled = false;
+  const restore = () => {
+    flipLayout(grid, () => { root.style.display = ''; });
+    requestAnimationFrame(() => root.classList.remove('note-out'));
     if (editButton) editButton.disabled = false;
-    if (deleteButton) {
-      deleteButton.disabled = false;
-      deleteButton.textContent = 'Delete';
+    if (deleteButton) deleteButton.disabled = false;
+  };
+  const commit = async () => {
+    if (settled) return;
+    settled = true;
+    pendingDeletes.delete(note.id);
+    try {
+      await fetchJson(`/api/items/${note.id}`, {method: 'DELETE'}, 'Unable to delete note.');
+      LifeInboxPagination.afterLoadedNoteDeleted(itemPagination, note.id);
+      root.remove();
+      await loadLatestAnalysis();
+      await loadTasks({quiet: true});
+    } catch {
+      restore();
+      setStatus('noteStatus', 'We could not delete this note. It is still here. Please try again.', true);
+    } finally {
+      pendingNoteActions.delete(note.id);
     }
-  } finally {
+  };
+  pendingDeletes.set(note.id, commit);
+  offerUndo('Note deleted.', () => {
+    if (settled) return;
+    settled = true;
+    pendingDeletes.delete(note.id);
     pendingNoteActions.delete(note.id);
-  }
+    restore();
+    setStatus('noteStatus', 'Note restored.');
+  }, {duration: 6500, onClose: commit});
 }
 
 const TASK_CHECK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
@@ -964,7 +1071,7 @@ function renderTask(task) {
           );
           setStatus('taskStatus', `Snoozed until ${iso}.`);
           await loadTasks();
-          await loadAttention();
+          await loadAttention({quiet: true});
         } catch {
           setStatus('taskStatus', 'Could not snooze task.', true);
         }
@@ -989,7 +1096,7 @@ function renderTask(task) {
             setStatus('taskStatus', 'Timing confirmed.');
             await loadTasks();
             await loadDashboard();
-            await loadAttention();
+            await loadAttention({quiet: true});
           } catch {
             setStatus('taskStatus', 'Could not confirm timing.', true);
           }
@@ -1025,7 +1132,7 @@ async function transitionTask(taskId, action, actions) {
     button.disabled = true;
   });
   const startedAt = performance.now();
-  const card = actions.closest ? actions.closest('.task, .focus-card') : null;
+  const card = actions.closest ? actions.closest('.task, .focus-card, .parked-row') : null;
   if (card) card.classList.add('is-updating');
   if (action === 'reopen' && card) card.classList.add('reopen-anim');
   if (action === 'complete' && card) {
@@ -1050,7 +1157,8 @@ async function transitionTask(taskId, action, actions) {
       dismiss: 'Task dismissed.',
       reopen: 'Task reopened.'
     };
-    setStatus('taskStatus', messages[action]);
+    if (action === 'complete' || action === 'dismiss') offerUndo(messages[action], () => undoTask(taskId));
+    else setStatus('taskStatus', messages[action]);
     const root = document.getElementById('tasks');
     const filter = document.getElementById('taskStatusFilter').value;
     if (card && root.contains(card) && filter !== 'all') {
@@ -1063,7 +1171,7 @@ async function transitionTask(taskId, action, actions) {
     } else {
       await loadTasks({quiet: true});
     }
-    loadAttention();
+    loadAttention({quiet: true});
   } catch {
     setStatus(
       'taskStatus',
@@ -1689,6 +1797,7 @@ function renderFocusCard(item) {
   card.className = 'focus-card';
   card.dataset.priority = (item.priority || '').toLowerCase();
   card.dataset.bucket = item.attention_bucket || '';
+  card.dataset.id = String(item.id);
 
   const bar = document.createElement('span');
   bar.className = 'priority-bar';
@@ -1724,26 +1833,173 @@ function renderFocusCard(item) {
   return card;
 }
 
-function fillFocusList(rootId, metaId, items, emptyMessage, metaLabel) {
-  const root = document.getElementById(rootId);
-  root.replaceChildren();
-  document.getElementById(metaId).textContent =
-    items.length ? `${items.length} ${metaLabel}` : '';
-  if (!items.length) {
-    const empty = document.createElement('div');
-    empty.className = 'empty-card';
-    empty.textContent = emptyMessage;
-    root.append(empty);
-    return;
-  }
-  items.forEach((item, index) => {
-    const card = renderFocusCard(item);
-    card.style.setProperty('--i', String(index));
-    root.append(card);
-  });
+// Rebuild a list but let its height glide from the old size to the new one, so what sits below moves smoothly
+function smoothSwap(root, rebuild) {
+  const before = root.offsetHeight;
+  rebuild();
+  const after = root.offsetHeight;
+  if (!before || before === after) return;
+  root.style.height = `${before}px`;
+  root.style.overflow = 'hidden';
+  void root.offsetHeight;
+  root.style.transition = 'height 0.65s cubic-bezier(0.16, 1, 0.3, 1)';
+  root.style.height = `${after}px`;
+  const done = () => { root.style.height = ''; root.style.overflow = ''; root.style.transition = ''; };
+  root.addEventListener('transitionend', done, {once: true});
+  setTimeout(done, 800);
 }
 
-async function loadAttention() {
+function fillFocusList(rootId, metaId, items, emptyMessage, metaLabel, quiet) {
+  const root = document.getElementById(rootId);
+  // Quiet refresh: cards that were already on screen do not replay their entrance animation
+  const known = new Set(quiet ? Array.from(root.querySelectorAll('.focus-card')).map(c => c.dataset.id) : []);
+  const sig = items.map(i => `${i.id}:${i.due_on || ''}:${i.priority || ''}:${i.snoozed_until || ''}`).join('|');
+  if (quiet && root.dataset.sig === sig && root.children.length) {
+    document.getElementById(metaId).textContent = items.length ? `${items.length} ${metaLabel}` : '';
+    return;
+  }
+  root.dataset.sig = sig;
+  document.getElementById(metaId).textContent =
+    items.length ? `${items.length} ${metaLabel}` : '';
+  const build = () => {
+    root.replaceChildren();
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-card';
+      empty.textContent = emptyMessage;
+      root.append(empty);
+      return;
+    }
+    items.forEach((item, index) => {
+      const card = renderFocusCard(item);
+      card.style.setProperty('--i', String(index));
+      if (known.has(String(item.id))) card.classList.add('no-enter');
+      root.append(card);
+    });
+  };
+  if (quiet) smoothSwap(root, build); else build();
+}
+
+const PARKED_ICONS = {
+  today: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg>',
+  tomorrow: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>',
+  dismiss: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+};
+
+async function parkedAction(item, kind, row) {
+  if (pendingTaskActions.has(item.id)) return;
+  const buttons = row.querySelectorAll('button');
+  buttons.forEach(b => { b.disabled = true; });
+  const today = new Date().toISOString().slice(0, 10);
+
+  // Start the exit animation right away; the request runs alongside it
+  collapseCard(row);
+  row.classList.add('is-updating');
+
+  const request = (async () => {
+    if (kind === 'today' || kind === 'tomorrow') {
+      if (item.snoozed_until && item.snoozed_until.slice(0, 10) > today) {
+        await fetchJson(`/api/tasks/${item.id}/snooze`, {
+          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({until: today})
+        }, 'Unable to wake this task.');
+      }
+      await fetchJson(`/api/tasks/${item.id}/confirm-timing`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({timing_text: kind})
+      }, 'Unable to schedule this task.');
+      return kind === 'today' ? 'Moved to today. It now shows under “Needs you now”.' : 'Scheduled for tomorrow.';
+    }
+    await fetchJson(`/api/tasks/${item.id}/dismiss`, {method: 'POST'}, 'Unable to dismiss this task.');
+    return 'Task dismissed.';
+  })();
+
+  try {
+    const message = await request;
+    await sleep(720);
+    row.remove();
+    if (kind === 'dismiss') offerUndo(message, () => undoTask(item.id));
+    else setStatus('taskStatus', message);
+    loadAttention({quiet: true});
+    loadTasks({quiet: true});
+  } catch {
+    // Put the row back the way it was
+    row.classList.remove('is-updating', 'leaving');
+    row.style.height = '';
+    row.style.overflow = '';
+    buttons.forEach(b => { b.disabled = false; });
+    setStatus('taskStatus', 'We could not update this task. Please try again.', true);
+  }
+}
+
+function renderParked(parked, quiet) {
+  document.getElementById('parkedMeta').textContent = parked.length ? `${parked.length} parked` : '';
+  const root = document.getElementById('parkedList');
+  if (quiet && root.querySelector('.parked-row')) {
+    // Reconcile in place: drop rows that left, add rows that arrived, leave the rest untouched
+    const keep = new Set(parked.map(p => String(p.item.id)));
+    root.querySelectorAll('.parked-row').forEach(row => { if (!keep.has(row.dataset.id)) row.remove(); });
+    const present = new Set(Array.from(root.querySelectorAll('.parked-row')).map(r => r.dataset.id));
+    parked.forEach((entry, index) => { if (!present.has(String(entry.item.id))) root.append(buildParkedRow(entry, index)); });
+    if (!parked.length) root.innerHTML = '<div class="empty-card">Nothing parked. Every open task has a date.</div>';
+    return;
+  }
+  root.replaceChildren();
+  if (!parked.length) {
+    root.innerHTML = '<div class="empty-card">Nothing parked. Every open task has a date.</div>';
+    return;
+  }
+  parked.forEach((entry, index) => root.append(buildParkedRow(entry, index)));
+}
+
+function buildParkedRow({item, label, tone}, index) {
+  {
+    const row = document.createElement('div');
+    row.className = 'parked-row';
+    row.dataset.id = String(item.id);
+    row.dataset.priority = (item.priority || '').toLowerCase();
+    row.style.setProperty('--i', String(index));
+
+    const check = document.createElement('label');
+    check.className = 'check';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.setAttribute('aria-label', `Mark "${item.text}" as done`);
+    const mark = document.createElement('span');
+    mark.className = 'box';
+    mark.innerHTML = TASK_CHECK_ICON;
+    check.append(box, mark);
+
+    const text = document.createElement('span');
+    text.className = 'row-text';
+    text.textContent = item.text;
+
+    const pill = document.createElement('span');
+    pill.className = `state-pill ${tone}`;
+    pill.textContent = label;
+
+    const actions = document.createElement('div');
+    actions.className = 'parked-actions';
+    const make = (kind, title) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `secondary p-act ${kind}`;
+      b.innerHTML = `${PARKED_ICONS[kind]}<span>${title}</span>`;
+      b.addEventListener('click', () => parkedAction(item, kind, row));
+      return b;
+    };
+    actions.append(make('today', 'Do today'), make('tomorrow', 'Tomorrow'), make('dismiss', 'Dismiss'));
+
+    box.addEventListener('change', () => {
+      check.classList.add('pop');
+      transitionTask(item.id, 'complete', row);
+    });
+
+    row.append(check, text, pill, actions);
+    return row;
+  }
+}
+
+async function loadAttention(options) {
+  const quiet = Boolean(options && options.quiet);
   const briefingRoot = document.getElementById('briefing');
   try {
     const [briefing, board] = await Promise.all([
@@ -1753,11 +2009,11 @@ async function loadAttention() {
 
     fillFocusList(
       'focusList', 'focusMeta', briefing.focus || [],
-      'Nothing needs you right now. Enjoy the quiet.', 'pending today'
+      'Nothing needs you right now. Enjoy the quiet.', 'pending today', quiet
     );
     fillFocusList(
       'upcomingList', 'upcomingMeta', board.upcoming || [],
-      'Nothing is scheduled ahead yet.', 'upcoming'
+      'Nothing is scheduled ahead yet.', 'upcoming', quiet
     );
 
     const parked = [
@@ -1768,15 +2024,7 @@ async function loadAttention() {
         tone: 'cyan'
       }))
     ];
-    document.getElementById('parkedMeta').textContent =
-      parked.length ? `${parked.length} parked` : '';
-    document.getElementById('parkedList').innerHTML = parked.length
-      ? parked.map(({item, label, tone}) => `
-          <div class="parked-row">
-            <span class="row-text">${esc(item.text)}</span>
-            <span class="state-pill ${tone}">${esc(label)}</span>
-          </div>`).join('')
-      : '<div class="empty-card">Nothing parked. Every open task has a date.</div>';
+    renderParked(parked, quiet);
 
     briefingRoot.innerHTML = `
       <div class="insight-label"><i class="dot violet" aria-hidden="true"></i>Briefing</div>

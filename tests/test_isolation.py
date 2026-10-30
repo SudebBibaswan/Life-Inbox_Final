@@ -291,6 +291,8 @@ def _foreign_id_requests(other_seed: dict, viewer_seed: dict):
         ("DELETE", f"/api/items/{item}", None),
         ("PUT", f"/api/notes/{item}", {"text": "overwritten"}),
         ("DELETE", f"/api/notes/{item}", None),
+        ("POST", f"/api/items/{item}/pin", None),
+        ("POST", f"/api/items/{item}/unpin", None),
         ("GET", f"/api/items/{pdf}", None),
         ("GET", f"/api/items/{pdf}/file", None),
         ("GET", f"/api/items/{image}/file", None),
