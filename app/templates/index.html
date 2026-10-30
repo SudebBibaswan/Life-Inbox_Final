@@ -1,506 +1,175 @@
 <!doctype html>
-<html lang="en">
+<html>
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="color-scheme" content="dark light" />
-  <meta name="theme-color" content="#030303" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Life Inbox</title>
-  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
-  <script>
-    try {
-      var stored = localStorage.getItem('lifeInboxTheme');
-      if (stored === 'light' || stored === 'classic') document.documentElement.dataset.theme = 'light';
-      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.documentElement.classList.add('hero-intro');
-    } catch (e) { /* storage unavailable: keep the default theme */ }
-  </script>
-  <link rel="preload" href="/static/fonts/inter-latin-var.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <div class="orbs" aria-hidden="true"><i class="orb o1"></i><i class="orb o2"></i><i class="orb o3"></i></div>
-  <div class="shell">
-    <div class="top-fade" id="topFade" aria-hidden="true"></div>
-    <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
-    <aside class="sidebar" aria-label="Primary">
-      <a class="brand" href="#capture" aria-label="Life Inbox home">
-        <svg class="brand-mark" viewBox="0 0 48 48" width="28" height="28" aria-hidden="true">
-          <defs>
-            <linearGradient id="lmT" x1="4" y1="0" x2="44" y2="48" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#8E86FF"/><stop offset="0.55" stop-color="#5B54E0"/><stop offset="1" stop-color="#2E2A8F"/></linearGradient>
-            <radialGradient id="lmH" cx="0.3" cy="0" r="0.9"><stop offset="0" stop-color="#fff" stop-opacity="0.34"/><stop offset="0.6" stop-color="#fff" stop-opacity="0"/></radialGradient>
-            <radialGradient id="lmO" cx="0.35" cy="0.3" r="0.8"><stop offset="0" stop-color="#FFE9A8"/><stop offset="1" stop-color="#FFA92E"/></radialGradient>
-            <linearGradient id="lmS" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.65"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
-            <clipPath id="lmC"><rect width="48" height="48" rx="12.5"/></clipPath>
-          </defs>
-          <g class="lm-tile">
-            <rect width="48" height="48" rx="12.5" fill="url(#lmT)"/>
-            <rect width="48" height="48" rx="12.5" fill="url(#lmH)"/>
-            <rect x="0.5" y="0.5" width="47" height="47" rx="12" fill="none" stroke="#fff" stroke-opacity="0.2"/>
-          </g>
-          <g transform="translate(0 1.5)">
-            <rect class="lm-tab" x="15" y="10" width="18" height="4.4" rx="2.2" fill="#fff" fill-opacity="0.6"/>
-            <rect class="lm-card" x="10" y="16" width="28" height="22" rx="5.5" fill="#fff"/>
-            <circle class="lm-dot" cx="17" cy="24" r="3.1" fill="url(#lmO)"/>
-            <rect class="lm-bar lm-bar1" x="22.5" y="22.3" width="11.5" height="3.4" rx="1.7" fill="#5B54E0"/>
-            <rect class="lm-bar lm-bar2" x="15.5" y="30" width="18.5" height="3.4" rx="1.7" fill="#5B54E0" fill-opacity="0.3"/>
-          </g>
-          <g clip-path="url(#lmC)"><rect class="lm-shine" x="-20" y="-6" width="16" height="60" fill="url(#lmS)"/></g>
-        </svg>
-        <span class="brand-name"><b>Life</b><span>Inbox</span></span>
-      </a>
-
-      <nav class="nav" id="nav">
-        <span class="nav-indicator" id="navIndicator" aria-hidden="true"></span>
-        <a href="#capture" data-view="capture">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
-          <span>Capture</span>
-        </a>
-        <a href="#library" data-view="library">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
-          <span>Library</span>
-        </a>
-        <a href="#ask" data-view="ask">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>
-          <span>Ask</span>
-        </a>
-        <a href="#organize" data-view="organize">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>
-          <span>Organize</span>
-        </a>
-        <a href="#today" data-view="today">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>
-          <span>Today</span>
-        </a>
-        <a href="#tasks" data-view="tasks">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>
-          <span>Tasks</span>
-        </a>
-      </nav>
-
-      <div class="nav-tools">
-        <button type="button" id="paletteButton" class="icon-btn" aria-label="Open command menu (Ctrl or Command K)" title="Search and commands  ⌘K">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-3.5-3.5"/></svg>
-        </button>
-        <button type="button" id="themeToggle" class="icon-btn" aria-label="Switch theme" title="Switch theme">
-          <svg class="i-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4"/></svg>
-          <svg class="i-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg>
-        </button>
-        <div class="account">
-          <button type="button" id="accountToggle" class="account-chip" aria-haspopup="true" aria-expanded="false" aria-controls="accountPop" aria-label="Account">
-            <span class="avatar" id="avatarInitials" aria-hidden="true">·</span>
-          </button>
-          <div class="account-pop" id="accountPop" hidden>
-            <div class="pop-id">
-              <span class="avatar" id="avatarBig" aria-hidden="true">·</span>
-              <span class="pop-text">
-                <span id="authUser" class="pop-name">Checking session…</span>
-                <small id="authEmail" class="account-email"></small>
-              </span>
-            </div>
-            <div class="account-actions">
-              <button type="button" id="openAuthButton" class="ghost" data-icon="user" hidden>Sign in or create account</button>
-              <button type="button" id="signOutButton" class="ghost" data-icon="logout" hidden>Sign out</button>
-            </div>
-            <details id="devLoginMenu" class="account-menu" hidden>
-              <summary>Developer sign-in</summary>
-              <form id="devLoginForm" class="auth-form" onsubmit="devLogin(event)">
-                <label>
-                  Dev login email
-                  <input id="devLoginEmail" type="email" maxlength="200" placeholder="you@example.com" required />
-                </label>
-                <button type="submit" class="secondary">Sign in</button>
-              </form>
-            </details>
-            <p id="authStatus" class="status muted" role="status" aria-live="polite"></p>
-          </div>
-        </div>
-      </div>
-    </aside>
-
-    <main class="main" id="main">
-      <!-- CAPTURE -->
-      <section class="view" id="view-capture" data-view="capture" aria-labelledby="t-capture">
-        <header class="view-head">
-          <h1 id="t-capture" class="rise">What’s on your <span class="shimmer">mind?</span></h1>
-          <p class="rise" style="--d: 0.2s">Drop it in now. Sort it out later.</p>
-        </header>
-
-        <div class="composer rise" style="--d: 0.4s">
-          <div class="modes" role="tablist" aria-label="Capture type">
-            <button type="button" role="tab" class="mode is-active" data-icon="note" data-mode="note" aria-selected="true">Note</button>
-            <button type="button" role="tab" class="mode" data-icon="link" data-mode="url" aria-selected="false">Link</button>
-            <button type="button" role="tab" class="mode" data-icon="file" data-mode="pdf" aria-selected="false">PDF</button>
-            <button type="button" role="tab" class="mode" data-icon="image" data-mode="image" aria-selected="false">Image</button>
-            <button type="button" role="tab" class="mode" data-icon="mic" data-mode="voice" aria-selected="false">Voice</button>
-          </div>
-
-          <div class="mode-panel is-active" data-mode="note">
-            <label for="noteTitle" class="sr">Title</label>
-            <input id="noteTitle" class="note-title-input" type="text" maxlength="60" autocomplete="off" placeholder="Title (optional)" />
-            <textarea id="noteText" aria-label="Content" placeholder="Met Rohan yesterday. He recommended Atomic Habits. Need to order it this weekend…"></textarea>
-            <div class="composer-foot">
-              <span class="assure"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Saved exactly as you wrote it</span>
-              <button id="addNoteButton" type="button" class="btn-shiny" onclick="addNote()">Save note</button>
-            </div>
-          </div>
-
-          <div class="mode-panel url-capture" data-mode="url">
-            <label for="urlText" class="sr">Link</label>
-            <input id="urlText" type="url" maxlength="2000" placeholder="https://example.com/article" />
-            <div class="composer-foot">
-              <span class="hint">Public links only. We fetch the page for you.</span>
-              <button id="addUrlButton" type="button" data-icon="bookmark" onclick="addUrl()">Save link</button>
-            </div>
-          </div>
-
-          <div class="mode-panel pdf-capture" data-mode="pdf">
-            <label for="pdfFile" class="sr">PDF file</label>
-            <input id="pdfFile" type="file" accept="application/pdf,.pdf" />
-            <div class="composer-foot">
-              <span class="hint">Text-based PDFs. We read the text.</span>
-              <button id="addPdfButton" type="button" data-icon="upload" onclick="addPdf()">Upload PDF</button>
-            </div>
-          </div>
-
-          <div class="mode-panel image-capture" data-mode="image">
-            <label for="imageFile" class="sr">Image or screenshot</label>
-            <input id="imageFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif" />
-            <div class="composer-foot">
-              <span class="hint">PNG, JPG, WebP or GIF.</span>
-              <button id="addImageButton" type="button" data-icon="upload" onclick="addImage()">Upload image</button>
-            </div>
-          </div>
-
-          <div class="mode-panel voice-capture" data-mode="voice">
-            <div class="voice-actions">
-              <button id="recordVoiceButton" type="button" class="secondary" data-icon="mic" onclick="toggleVoiceRecording()">Record</button>
-              <span class="hint">or</span>
-              <label for="voiceFile" class="sr">Audio file</label>
-              <input id="voiceFile" type="file" accept="audio/*,video/webm,.webm,.wav,.mp3,.m4a,.ogg" />
-            </div>
-            <div class="composer-foot">
-              <span id="voiceStatus" class="status muted" role="status" aria-live="polite"></span>
-              <button id="addVoiceButton" type="button" data-icon="upload" onclick="addVoice()">Upload audio</button>
-            </div>
-          </div>
-        </div>
-
-        <div class="shortcuts rise" style="--d: 0.6s" aria-label="Keyboard shortcuts">
-          <span class="kh"><kbd class="mod">⌘</kbd><kbd>↵</kbd><span>Save</span></span>
-          <span class="kh"><kbd>N</kbd><span>New note</span></span>
-          <span class="kh"><kbd>/</kbd><span>Ask</span></span>
-          <span class="kh"><kbd class="mod">⌘</kbd><kbd>K</kbd><span>Menu</span></span>
-        </div>
-
-        <p id="noteStatus" class="status muted" role="status" aria-live="polite"></p>
-
-        <div class="ticker" id="ticker" hidden aria-label="Live inbox numbers">
-          <div class="ticker-track" id="tickerTrack"></div>
-        </div>
-
-        <div class="features">
-          <a class="feature reveal" href="#organize">
-            <span class="f-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg></span>
-            <h3>Organize</h3>
-            <p>Group everything into topics, priorities and tasks in one pass.</p>
-          </a>
-          <a class="feature reveal" style="--d: 0.15s" href="#ask">
-            <span class="f-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></span>
-            <h3>Ask</h3>
-            <p>Questions answered only from your own notes, with sources.</p>
-          </a>
-          <a class="feature reveal" style="--d: 0.3s" href="#today">
-            <span class="f-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></span>
-            <h3>Today</h3>
-            <p>What needs you now, what is coming, and what slipped.</p>
-          </a>
-        </div>
-      </section>
-
-      <!-- LIBRARY -->
-      <section class="view" id="view-library" data-view="library" aria-labelledby="t-library" hidden>
-        <header class="view-head">
-          <h1 id="t-library"><span class="shimmer">Library</span></h1>
-          <p>Everything you’ve saved, exactly as you saved it.</p>
-        </header>
-
-        <form id="itemSearchForm" class="lib-form" onsubmit="applyItemFilters(event)">
-          <div class="searchbar">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
-            <label for="itemSearch" class="sr">Search your library</label>
-            <input id="itemSearch" type="search" maxlength="200" placeholder="Search notes, links and files…" />
-            <button type="submit" class="btn-shiny"><svg class="btn-ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-3.5-3.5"/></svg>Search</button>
-          </div>
-
-          <div class="chips" id="typeChips" role="group" aria-label="Filter by type">
-            <button type="button" class="fchip is-active" data-icon="grid" data-type="">All</button>
-            <button type="button" class="fchip" data-icon="note" data-type="text">Notes</button>
-            <button type="button" class="fchip" data-icon="link" data-type="url">Links</button>
-            <button type="button" class="fchip" data-icon="file" data-type="pdf">PDFs</button>
-            <button type="button" class="fchip" data-icon="image" data-type="image">Images</button>
-            <button type="button" class="fchip" data-icon="mic" data-type="voice">Voice</button>
-            <span class="chip-sep" aria-hidden="true"></span>
-            <button type="button" class="fchip more" id="moreFiltersButton" aria-expanded="false" aria-controls="moreFilters">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
-              <span>More filters</span><b class="more-count" id="moreCount" hidden>0</b>
-            </button>
-          </div>
-
-          <select id="itemTypeFilter" hidden tabindex="-1" aria-hidden="true">
-            <option value="">All</option>
-            <option value="text">Text</option>
-            <option value="url">URL</option>
-            <option value="pdf">PDF</option>
-            <option value="image">Image</option>
-            <option value="voice">Voice</option>
-          </select>
-
-          <div class="more-filters" id="moreFilters" hidden>
-            <label>
-              <span>Category</span>
-              <select id="categoryFilter">
-                <option value="">All</option>
-              </select>
-            </label>
-            <label>
-              <span>Priority</span>
-              <select id="priorityFilter">
-                <option value="">All</option>
-                <option value="High">High</option>
-                <option value="Medium">Medium</option>
-                <option value="Low">Low</option>
-              </select>
-            </label>
-            <label>
-              <span>Status</span>
-              <select id="processingStatusFilter">
-                <option value="">All</option>
-                <option value="ready">Ready</option>
-                <option value="processing">Processing</option>
-                <option value="failed">Failed</option>
-              </select>
-            </label>
-            <div class="search-actions">
-              <button type="submit" class="secondary" data-icon="check">Apply</button>
-              <button type="button" id="clearFiltersButton" class="ghost" data-icon="x" onclick="clearItemFilters()">Clear all</button>
-            </div>
-          </div>
-        </form>
-        <p id="searchStatus" class="status muted" role="status" aria-live="polite"></p>
-        <div id="notes"><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div></div>
-      </section>
-
-      <!-- ASK -->
-      <section class="view" id="view-ask" data-view="ask" aria-labelledby="t-ask" hidden>
-        <header class="view-head">
-          <h1 id="t-ask">Ask your <span class="shimmer">inbox</span></h1>
-          <p>Answers come only from what you saved, with sources. If the evidence is weak, it says so.</p>
-        </header>
-
-        <form id="askForm" class="ask-form" onsubmit="askInbox(event)">
-          <label for="askQuestion" class="sr">Question</label>
-          <div class="ask-field">
-            <input id="askQuestion" type="search" maxlength="500" placeholder="What did I plan about car insurance?" required />
-            <button type="submit" id="askButton" class="btn-shiny">Ask</button>
-          </div>
-          <div class="ask-examples">
-            <button type="button" class="chip" data-icon="calendar" onclick="fillAskExample('What deadlines or renewals did I mention?')">Renewals</button>
-            <button type="button" class="chip" data-icon="book" onclick="fillAskExample('What books or articles should I read?')">Reading list</button>
-            <button type="button" class="chip" data-icon="utensils" onclick="fillAskExample('What restaurant recommendations do I have?')">Restaurants</button>
-          </div>
-        </form>
-        <p id="askStatus" class="status muted" role="status" aria-live="polite"></p>
-        <div id="askOutput" class="panel ask-output">
-          <span class="muted">Your answer will appear here.</span>
-        </div>
-      </section>
-
-      <!-- ORGANIZE -->
-      <section class="view" id="view-organize" data-view="organize" aria-labelledby="t-organize" hidden>
-        <header class="org-head">
-          <div class="org-head-text">
-            <span class="phase-pill idle" id="orgPill"><i class="dot" aria-hidden="true"></i><span id="orgPillText">Not analyzed yet</span></span>
-            <h1 id="t-organize"><span class="shimmer">Organize</span></h1>
-            <p id="orgLead">Group everything into clusters, priorities and to-dos.</p>
-          </div>
-          <div class="org-cta">
-            <button id="analyzeButton" type="button" class="btn-shiny" onclick="analyzeInbox()">Analyze Entire Inbox with AI</button>
-            <small>Uses AI when a key is set, otherwise built-in rules. Your original notes are never changed.</small>
-          </div>
-        </header>
-        <p id="analysisStatus" class="status muted" role="status" aria-live="polite"></p>
-
-        <div class="org-layout">
-          <div class="org-main">
-            <section class="org-section">
-              <div class="sec-head">
-                <h2>Detected clusters</h2>
-                <span class="sec-meta" id="clusterMeta"></span>
-              </div>
-              <div id="orgGroups" class="clusters"><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div></div>
-            </section>
-
-            <section class="org-section">
-              <div class="sec-head">
-                <h2>Extracted actions</h2>
-                <a class="sec-link" href="#tasks">Open tasks</a>
-              </div>
-              <div id="orgTodos" class="actions-list"></div>
-            </section>
-          </div>
-
-          <aside class="org-aside" aria-label="Insights">
-            <div class="ins-card" id="aiOutput">
-              <div class="ins-head ok"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg><h3>Analysis</h3></div>
-              <p class="ins-text">Save a few notes, then analyze. Results are saved and marked stale if your inbox changes.</p>
-            </div>
-
-            <div class="ins-card" id="orgPriority"></div>
-
-            <div class="ins-card">
-              <div class="ins-head"><h3>Topics</h3></div>
-              <form id="topicForm" class="topic-form" onsubmit="createTopic(event)">
-                <label class="grow">
-                  <span class="sr">New topic</span>
-                  <input id="topicName" maxlength="80" placeholder="New topic, e.g. Home projects" required />
-                </label>
-                <button type="submit" class="secondary" data-icon="plus">Add</button>
-              </form>
-              <p id="topicStatus" class="status muted" role="status" aria-live="polite"></p>
-              <div id="topics" class="topic-list"></div>
-            </div>
-
-            <p id="dashboardStatus" class="status muted" role="status" aria-live="polite"></p>
-            <div id="dashboard" class="ins-stack"></div>
-          </aside>
-        </div>
-      </section>
-
-      <!-- TODAY -->
-      <section class="view" id="view-today" data-view="today" aria-labelledby="t-today" hidden>
-        <header class="view-head">
-          <h1 id="t-today">Today’s <span class="shimmer">focus</span></h1>
-          <p>Your prioritized actions and key insights for the day. Ambiguous dates ask before they’re trusted.</p>
-        </header>
-        <p id="briefingStatus" class="status muted" role="status" aria-live="polite"></p>
-
-        <section class="t-section">
-          <div class="sec-head"><h2>Needs you now</h2><span class="sec-meta" id="focusMeta"></span></div>
-          <div id="focusList" class="focus-list"></div>
-        </section>
-
-        <section class="t-section">
-          <div class="sec-head"><h2>Coming up</h2><span class="sec-meta" id="upcomingMeta"></span></div>
-          <div id="upcomingList" class="focus-list"></div>
-        </section>
-
-        <section class="t-section">
-          <div class="sec-head"><h2>Parked</h2><span class="sec-meta" id="parkedMeta"></span></div>
-          <div id="parkedList" class="parked"></div>
-        </section>
-
-        <section class="t-section">
-          <div class="sec-head"><h2>Key insights</h2></div>
-          <div class="insights">
-            <div class="insight" id="briefing"></div>
-            <div class="insight">
-              <div class="insight-label"><i class="dot cyan" aria-hidden="true"></i>Calendar</div>
-              <p class="insight-text">Calendar previews always ask first. Nothing is written to Google Calendar.</p>
-              <div id="calendarPreview" class="cal-preview"></div>
-              <p id="calendarStatus" class="status muted" role="status" aria-live="polite"></p>
-            </div>
-          </div>
-        </section>
-
-        <section class="t-section">
-          <div class="sec-head"><h2 class="with-icon">Suggested for you <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg></h2></div>
-          <div id="suggestList" class="suggest-list"></div>
-        </section>
-      </section>
-
-      <!-- TASKS -->
-      <section class="view" id="view-tasks" data-view="tasks" aria-labelledby="t-tasks" hidden>
-        <header class="view-head">
-          <h1 id="t-tasks"><span class="shimmer">Tasks</span></h1>
-          <p>Created from your inbox. Complete or dismiss as you go.</p>
-        </header>
-
-        <div class="utabs" id="taskTabs" role="tablist" aria-label="Task status">
-          <button type="button" role="tab" class="utab is-active" data-status="open" aria-selected="true">Active <span class="tab-count" data-count-for="open"></span></button>
-          <button type="button" role="tab" class="utab" data-status="completed" aria-selected="false">Completed <span class="tab-count" data-count-for="completed"></span></button>
-          <button type="button" role="tab" class="utab" data-status="dismissed" aria-selected="false">Dismissed <span class="tab-count" data-count-for="dismissed"></span></button>
-          <button type="button" role="tab" class="utab" data-status="all" aria-selected="false">All tasks <span class="tab-count" data-count-for="all"></span></button>
-        </div>
-        <label for="taskStatusFilter" class="sr">Show</label>
-        <select id="taskStatusFilter" hidden tabindex="-1" onchange="changeTaskStatusFilter()">
-          <option value="open">Open</option>
-          <option value="completed">Completed</option>
-          <option value="dismissed">Dismissed</option>
-          <option value="all">All</option>
-        </select>
-        <p id="taskStatus" class="status muted" role="status" aria-live="polite"></p>
-        <div id="tasks"><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div></div>
-      </section>
-      <footer class="foot">
-        <span>Life Inbox · your notes, organized</span>
-        <span class="foot-status" id="footStatus"><i class="foot-dot" id="footDot"></i><span id="footText">Checking status…</span></span>
-      </footer>
-    </main>
-  </div>
-
-  <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
-
-  <div class="palette" id="palette" hidden role="dialog" aria-modal="true" aria-label="Command menu">
-    <div class="palette-card">
-      <div class="palette-input">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-3.5-3.5"/></svg>
-        <label for="paletteInput" class="sr">Type a command or search</label>
-        <input id="paletteInput" type="text" placeholder="Type a command, or ask anything…" autocomplete="off" spellcheck="false" />
-        <kbd>esc</kbd>
-      </div>
-      <ul class="palette-list" id="paletteList" role="listbox"></ul>
-      <div class="palette-foot"><span><kbd>↑</kbd><kbd>↓</kbd> move</span><span><kbd>↵</kbd> run</span></div>
-    </div>
-  </div>
-
-  <div class="gate" id="authGate" hidden role="dialog" aria-modal="true" aria-labelledby="gateTitle">
-    <div class="gate-card">
-      <div class="brand gate-brand"><img class="brand-mark" src="/static/logo.svg" alt="" width="28" height="28" /><span class="brand-name"><b>Life</b><span>Inbox</span></span></div>
-      <h1 id="gateTitle">Welcome back</h1>
-      <p class="gate-sub" id="gateSub">Sign in to open your inbox.</p>
-      <div class="modes gate-tabs" role="tablist">
-        <button type="button" role="tab" class="mode is-active" data-gate="login" aria-selected="true">Sign in</button>
-        <button type="button" role="tab" class="mode" data-gate="register" aria-selected="false">Create account</button>
-      </div>
-      <form id="authForm" class="gate-form" novalidate>
-        <label data-only="register" hidden>
-          <span>Name</span>
-          <input id="gateName" type="text" maxlength="80" autocomplete="name" placeholder="Ada Lovelace" />
-        </label>
+  <div class="wrap">
+    <h1>Life Inbox</h1>
+    <p class="sub">Capture first. Organize the whole inbox with AI when you are ready.</p>
+    <div class="auth-bar">
+      <span id="authUser" class="muted">Checking session…</span>
+      <form id="devLoginForm" class="auth-form" onsubmit="devLogin(event)">
         <label>
-          <span>Email</span>
-          <input id="gateEmail" type="email" maxlength="200" autocomplete="email" placeholder="you@example.com" required />
+          Dev login email
+          <input id="devLoginEmail" type="email" maxlength="200" placeholder="you@example.com" required />
         </label>
-        <label>
-          <span>Password</span>
-          <input id="gatePassword" type="password" maxlength="128" autocomplete="current-password" placeholder="At least 10 characters" required />
-        </label>
-        <p id="gateError" class="status error" role="alert" aria-live="assertive"></p>
-        <button type="submit" id="gateSubmit" class="btn-shiny">Sign in</button>
+        <button type="submit" class="secondary">Sign in</button>
+        <button type="button" class="secondary" onclick="logoutSession()">Sign out</button>
       </form>
-      <div class="gate-or" aria-hidden="true"><span>or</span></div>
-      <a class="google-btn" id="googleButton" href="/api/auth/google/start">
-        <svg viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>
-        <span>Continue with Google</span>
-      </a>
-      <button type="button" class="ghost gate-close" id="gateClose" hidden>Not now</button>
+      <p id="authStatus" class="status muted" role="status" aria-live="polite"></p>
     </div>
+
+    <textarea id="noteText" placeholder="Example: Met Rohan yesterday. He recommended Atomic Habits. Need to order it this weekend. Also ask him about that Gurgaon restaurant."></textarea>
+    <br />
+    <button id="addNoteButton" type="button" onclick="addNote()">Add Note</button>
+    <div class="url-capture">
+      <label for="urlText">Capture URL</label>
+      <input id="urlText" type="url" maxlength="2000" placeholder="https://example.com/article" />
+      <button id="addUrlButton" type="button" class="secondary" onclick="addUrl()">Save URL</button>
+    </div>
+    <div class="pdf-capture">
+      <label for="pdfFile">Upload PDF</label>
+      <input id="pdfFile" type="file" accept="application/pdf,.pdf" />
+      <button id="addPdfButton" type="button" class="secondary" onclick="addPdf()">Upload PDF</button>
+    </div>
+    <div class="image-capture">
+      <label for="imageFile">Upload image / screenshot</label>
+      <input id="imageFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif" />
+      <button id="addImageButton" type="button" class="secondary" onclick="addImage()">Upload image</button>
+    </div>
+    <div class="voice-capture">
+      <label for="voiceFile">Voice note</label>
+      <div class="voice-actions">
+        <button id="recordVoiceButton" type="button" class="secondary" onclick="toggleVoiceRecording()">Record</button>
+        <input id="voiceFile" type="file" accept="audio/*,video/webm,.webm,.wav,.mp3,.m4a,.ogg" />
+        <button id="addVoiceButton" type="button" class="secondary" onclick="addVoice()">Upload audio</button>
+      </div>
+      <p id="voiceStatus" class="status muted" role="status" aria-live="polite"></p>
+    </div>
+    <button id="analyzeButton" type="button" class="secondary" onclick="analyzeInbox()">Analyze Entire Inbox with AI</button>
+    <p id="noteStatus" class="status muted" role="status" aria-live="polite"></p>
+
+    <h2>Ask My Inbox</h2>
+    <p class="sub">Search and ask questions grounded in your saved notes, URLs, and PDFs.</p>
+    <form id="askForm" class="ask-form" onsubmit="askInbox(event)">
+      <label>
+        Question
+        <input id="askQuestion" type="search" maxlength="500" placeholder="What did I plan about car insurance?" required />
+      </label>
+      <div class="ask-examples">
+        <button type="button" class="secondary" onclick="fillAskExample('What deadlines or renewals did I mention?')">Renewals</button>
+        <button type="button" class="secondary" onclick="fillAskExample('What books or articles should I read?')">Reading list</button>
+        <button type="button" class="secondary" onclick="fillAskExample('What restaurant recommendations do I have?')">Restaurants</button>
+      </div>
+      <button type="submit" id="askButton">Ask</button>
+    </form>
+    <p id="askStatus" class="status muted" role="status" aria-live="polite"></p>
+    <div id="askOutput" class="panel ask-output">
+      <span class="muted">Answers cite inbox items. If evidence is weak, Life Inbox says so instead of guessing.</span>
+    </div>
+
+    <h2>Organized dashboard</h2>
+    <p id="dashboardStatus" class="status muted" role="status" aria-live="polite"></p>
+    <div id="dashboard" class="dashboard">
+      <span class="muted">Analyze your inbox to populate topics, priorities, and related items.</span>
+    </div>
+
+    <h2>Topics / spaces</h2>
+    <form id="topicForm" class="topic-form" onsubmit="createTopic(event)">
+      <label>
+        New topic
+        <input id="topicName" maxlength="80" placeholder="e.g. Home projects" required />
+      </label>
+      <button type="submit">Add topic</button>
+    </form>
+    <p id="topicStatus" class="status muted" role="status" aria-live="polite"></p>
+    <div id="topics"></div>
+
+    <h2>AI-organized inbox</h2>
+    <p id="analysisStatus" class="status muted" role="status" aria-live="polite"></p>
+    <div id="aiOutput" class="panel">
+      <span class="muted">Save a few notes, then click “Analyze Entire Inbox with AI”. Saved analysis reloads on refresh and is marked stale if the inbox changes.</span>
+    </div>
+
+    <h2>Attention</h2>
+    <p class="sub">Today, upcoming, overdue, and unscheduled open tasks. Dates keep the original phrase and require confirmation when ambiguous.</p>
+    <p id="briefingStatus" class="status muted" role="status" aria-live="polite"></p>
+    <div id="briefing" class="panel">
+      <span class="muted">Open tasks with timing appear here after analysis.</span>
+    </div>
+    <div id="attention" class="dashboard"></div>
+    <p id="calendarStatus" class="status muted" role="status" aria-live="polite"></p>
+    <div id="calendarPreview" class="panel">
+      <span class="muted">Calendar previews require confirmation and never write to Google without owner approval.</span>
+    </div>
+
+    <h2>Tasks</h2>
+    <div class="task-toolbar">
+      <label for="taskStatusFilter">Show</label>
+      <select id="taskStatusFilter" onchange="changeTaskStatusFilter()">
+        <option value="open">Open</option>
+        <option value="completed">Completed</option>
+        <option value="dismissed">Dismissed</option>
+      </select>
+    </div>
+    <p id="taskStatus" class="status muted" role="status" aria-live="polite"></p>
+    <div id="tasks"></div>
+
+    <h2>Raw saved notes</h2>
+    <form id="itemSearchForm" class="search-toolbar" onsubmit="applyItemFilters(event)">
+      <label>
+        Search
+        <input id="itemSearch" type="search" maxlength="200" placeholder="Text or title" />
+      </label>
+      <label>
+        Type
+        <select id="itemTypeFilter">
+          <option value="">All</option>
+          <option value="text">Text</option>
+          <option value="url">URL</option>
+          <option value="pdf">PDF</option>
+          <option value="image">Image</option>
+          <option value="voice">Voice</option>
+        </select>
+      </label>
+      <label>
+        Category
+        <select id="categoryFilter">
+          <option value="">All</option>
+        </select>
+      </label>
+      <label>
+        Priority
+        <select id="priorityFilter">
+          <option value="">All</option>
+          <option value="High">High</option>
+          <option value="Medium">Medium</option>
+          <option value="Low">Low</option>
+        </select>
+      </label>
+      <label>
+        Processing
+        <select id="processingStatusFilter">
+          <option value="">All</option>
+          <option value="ready">Ready</option>
+          <option value="processing">Processing</option>
+          <option value="failed">Failed</option>
+        </select>
+      </label>
+      <div class="search-actions">
+        <button type="submit">Search</button>
+        <button type="button" class="secondary" onclick="clearItemFilters()">Clear</button>
+      </div>
+    </form>
+    <p id="searchStatus" class="status muted" role="status" aria-live="polite"></p>
+    <div id="notes"></div>
   </div>
 
   <script src="/static/pagination_state.js"></script>
   <script src="/static/app.js"></script>
-  <script src="/static/nav.js"></script>
-  <script src="/static/auth_ui.js"></script>
-  <script src="/static/delight.js"></script>
 </body>
 </html>

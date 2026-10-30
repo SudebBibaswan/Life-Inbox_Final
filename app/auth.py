@@ -2,28 +2,17 @@
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
 import json
 import os
-import re
-import secrets
 import time
 from typing import Optional
-from urllib.parse import urlencode
 
-import requests
 from fastapi import Cookie, HTTPException, Request, Response
 
 from app.config import load_config
-from app.database import (
-    create_password_user,
-    ensure_user,
-    get_password_hash_by_email,
-    get_user_by_email,
-    get_user_by_id,
-)
+from app.database import ensure_user, get_user_by_email, get_user_by_id
 
 
 SESSION_COOKIE = "life_inbox_session"
@@ -113,137 +102,6 @@ def optional_current_user(
         return None
 
 
-MIN_PASSWORD_LENGTH = 10
-MAX_PASSWORD_LENGTH = 128
-_SCRYPT_N, _SCRYPT_R, _SCRYPT_P = 2**14, 8, 1
-_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-
-
-def hash_password(password: str) -> str:
-    salt = secrets.token_bytes(16)
-    digest = hashlib.scrypt(
-        password.encode("utf-8"),
-        salt=salt,
-        n=_SCRYPT_N,
-        r=_SCRYPT_R,
-        p=_SCRYPT_P,
-        dklen=32,
-    )
-    return "scrypt${}${}${}${}${}".format(
-        _SCRYPT_N,
-        _SCRYPT_R,
-        _SCRYPT_P,
-        base64.b64encode(salt).decode("ascii"),
-        base64.b64encode(digest).decode("ascii"),
-    )
-
-
-def verify_password(password: str, stored: str) -> bool:
-    try:
-        scheme, n, r, p, salt_b64, digest_b64 = stored.split("$")
-        if scheme != "scrypt":
-            return False
-        expected = base64.b64decode(digest_b64)
-        actual = hashlib.scrypt(
-            password.encode("utf-8"),
-            salt=base64.b64decode(salt_b64),
-            n=int(n),
-            r=int(r),
-            p=int(p),
-            dklen=len(expected),
-        )
-    except (ValueError, TypeError):
-        return False
-    return hmac.compare_digest(actual, expected)
-
-
-# Verified against when an email is unknown, so a missing account and a wrong
-# password take about the same time.
-_DUMMY_HASH = hash_password("not-a-real-password")
-
-
-def validate_credentials(email: str, password: str) -> str:
-    cleaned = email.strip().lower()
-    if len(cleaned) > 200 or not _EMAIL_RE.match(cleaned):
-        raise HTTPException(status_code=400, detail="Enter a valid email address.")
-    if len(password) < MIN_PASSWORD_LENGTH:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Password must be at least {MIN_PASSWORD_LENGTH} characters.",
-        )
-    if len(password) > MAX_PASSWORD_LENGTH:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Password must be at most {MAX_PASSWORD_LENGTH} characters.",
-        )
-    return cleaned
-
-
-def register_user(email: str, password: str, display_name: Optional[str]) -> dict:
-    cleaned = validate_credentials(email, password)
-    user = create_password_user(
-        email=cleaned,
-        display_name=(display_name or "").strip()[:80] or cleaned.split("@", 1)[0],
-        password_hash=hash_password(password),
-    )
-    if user is None:
-        raise HTTPException(
-            status_code=409,
-            detail="An account with this email already exists. Try signing in.",
-        )
-    return user
-
-
-def login_user(email: str, password: str) -> dict:
-    cleaned = email.strip().lower()
-    found = get_password_hash_by_email(cleaned)
-    if found is None:
-        verify_password(password, _DUMMY_HASH)
-        raise HTTPException(status_code=401, detail="Invalid email or password.")
-    user, stored = found
-    if not verify_password(password, stored):
-        raise HTTPException(status_code=401, detail="Invalid email or password.")
-    return user
-
-
-class AttemptLimiter:
-    """In-memory sliding window. Per process: use a shared store (for example
-    Redis) if the app runs on more than one worker or instance."""
-
-    def __init__(self, max_attempts: int = 10, window_seconds: int = 300):
-        self.max_attempts = max_attempts
-        self.window_seconds = window_seconds
-        self._hits: dict[str, list[float]] = {}
-
-    def check(self, key: str) -> None:
-        now = time.monotonic()
-        recent = [t for t in self._hits.get(key, []) if now - t < self.window_seconds]
-        if len(recent) >= self.max_attempts:
-            self._hits[key] = recent
-            retry = int(self.window_seconds - (now - recent[0])) + 1
-            raise HTTPException(
-                status_code=429,
-                detail="Too many attempts. Try again in a few minutes.",
-                headers={"Retry-After": str(retry)},
-            )
-        recent.append(now)
-        self._hits[key] = recent
-        if len(self._hits) > 10_000:
-            self._hits = {k: v for k, v in self._hits.items() if v and now - v[-1] < self.window_seconds}
-
-    def reset(self) -> None:
-        self._hits.clear()
-
-
-auth_limiter = AttemptLimiter()
-
-
-def enforce_auth_rate_limit(request: Request, email: str) -> None:
-    host = request.client.host if request.client else "unknown"
-    auth_limiter.check(f"ip:{host}")
-    auth_limiter.check(f"email:{email.strip().lower()}")
-
-
 def dev_login_user(email: str, display_name: Optional[str] = None) -> dict:
     config = load_config(strict=False)
     if not config.allow_dev_login:
@@ -253,128 +111,9 @@ def dev_login_user(email: str, display_name: Optional[str] = None) -> dict:
         raise HTTPException(status_code=400, detail="Valid email required.")
     existing = get_user_by_email(cleaned)
     if existing:
-        if existing["auth_provider"] == "password":
-            # A passwordless sign-in must never open a password account.
-            raise HTTPException(
-                status_code=403,
-                detail="This email uses a password. Sign in with it instead.",
-            )
         return existing
     return ensure_user(
         email=cleaned,
         display_name=display_name or cleaned.split("@", 1)[0],
         auth_provider="dev",
     )
-
-
-# ---------- Google sign-in (OAuth 2.0 authorization code flow) ----------
-
-GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth"
-GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token"
-GOOGLE_USERINFO_URL = "https://openidconnect.googleapis.com/v1/userinfo"
-OAUTH_STATE_COOKIE = "life_inbox_oauth_state"
-OAUTH_STATE_TTL_SECONDS = 600
-
-
-class GoogleAuthError(Exception):
-    """A sign-in problem the browser can show; `reason` is a short code."""
-
-    def __init__(self, reason: str):
-        super().__init__(reason)
-        self.reason = reason
-
-
-def google_enabled() -> bool:
-    return load_config(strict=False).google_enabled
-
-
-def google_redirect_uri(request: Request) -> str:
-    base = load_config(strict=False).public_url or str(request.base_url)
-    return f"{base.rstrip('/')}/api/auth/google/callback"
-
-
-def build_google_login_url(request: Request) -> tuple[str, str]:
-    """Return (Google consent URL, state). The state is also set as a cookie."""
-    config = load_config(strict=False)
-    state = secrets.token_urlsafe(32)
-    query = urlencode(
-        {
-            "client_id": config.google_client_id,
-            "redirect_uri": google_redirect_uri(request),
-            "response_type": "code",
-            "scope": "openid email profile",
-            "state": state,
-            "prompt": "select_account",
-        }
-    )
-    return f"{GOOGLE_AUTH_URL}?{query}", state
-
-
-def set_oauth_state_cookie(response: Response, state: str) -> None:
-    secure = os.getenv("LIFE_INBOX_ENV", "local") in {"beta", "production"}
-    response.set_cookie(
-        key=OAUTH_STATE_COOKIE,
-        value=state,
-        httponly=True,
-        samesite="lax",
-        secure=secure,
-        max_age=OAUTH_STATE_TTL_SECONDS,
-        path="/",
-    )
-
-
-def clear_oauth_state_cookie(response: Response) -> None:
-    response.delete_cookie(OAUTH_STATE_COOKIE, path="/")
-
-
-def state_matches(request: Request, state: str) -> bool:
-    expected = request.cookies.get(OAUTH_STATE_COOKIE) or ""
-    return bool(state) and bool(expected) and hmac.compare_digest(expected, state)
-
-
-def fetch_google_profile(code: str, redirect_uri: str) -> dict:
-    """Exchange the one-time code for the signed-in person's Google profile."""
-    config = load_config(strict=False)
-    try:
-        token = requests.post(
-            GOOGLE_TOKEN_URL,
-            data={
-                "code": code,
-                "client_id": config.google_client_id,
-                "client_secret": config.google_client_secret,
-                "redirect_uri": redirect_uri,
-                "grant_type": "authorization_code",
-            },
-            timeout=10,
-        )
-        if not token.ok:
-            raise GoogleAuthError("google_failed")
-        access_token = token.json().get("access_token")
-        if not access_token:
-            raise GoogleAuthError("google_failed")
-        profile = requests.get(
-            GOOGLE_USERINFO_URL,
-            headers={"Authorization": f"Bearer {access_token}"},
-            timeout=10,
-        )
-        if not profile.ok:
-            raise GoogleAuthError("google_failed")
-        return profile.json()
-    except requests.RequestException as exc:
-        raise GoogleAuthError("google_failed") from exc
-
-
-def login_google_user(profile: dict) -> dict:
-    email = str(profile.get("email", "")).strip().lower()
-    if not email or profile.get("email_verified") is not True:
-        raise GoogleAuthError("google_email")
-    existing = get_user_by_email(email)
-    if existing is not None:
-        # Never merge into a password or dev account: that email was never
-        # verified there, so someone else may have registered it first.
-        if existing["auth_provider"] != "google":
-            raise GoogleAuthError("google_exists")
-        return existing
-    name = str(profile.get("name") or "").strip()[:80] or email.split("@", 1)[0]
-    return ensure_user(email=email, display_name=name, auth_provider="google")
-

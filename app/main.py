@@ -3,13 +3,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, status
-from fastapi.responses import (
-    FileResponse,
-    HTMLResponse,
-    JSONResponse,
-    RedirectResponse,
-    Response,
-)
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from app.capture.image_extract import process_image_bytes, validate_image_upload
@@ -176,37 +170,6 @@ async def bind_owner_from_session(request, call_next):
     return response
 
 
-_CONTENT_SECURITY_POLICY = "; ".join(
-    [
-        "default-src 'self'",
-        # The page uses inline onclick/onsubmit handlers, so inline scripts stay allowed.
-        "script-src 'self' 'unsafe-inline'",
-        "style-src 'self' 'unsafe-inline'",
-        "img-src 'self' data: blob:",
-        "media-src 'self' blob:",
-        "connect-src 'self'",
-        "base-uri 'none'",
-        "form-action 'self'",
-        "frame-ancestors 'none'",
-    ]
-)
-
-
-@app.middleware("http")
-async def add_security_headers(request, call_next):
-    response = await call_next(request)
-    response.headers["Content-Security-Policy"] = _CONTENT_SECURITY_POLICY
-    response.headers["X-Content-Type-Options"] = "nosniff"
-    response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "same-origin"
-    response.headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=(self)"
-    if request.url.path.startswith("/api/"):
-        response.headers["Cache-Control"] = "no-store"
-    if not _is_local_environment():
-        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
-    return response
-
-
 @app.get("/api/health")
 def health():
     from app.config import config_warnings, load_config
@@ -218,8 +181,6 @@ def health():
             "environment": config.environment,
             "database": "postgres" if config.is_postgres else "sqlite",
             "auth_mode": config.auth_mode,
-            "dev_login_enabled": config.allow_dev_login,
-            "google_login_enabled": config.google_enabled,
             "warnings": config_warnings(config),
         }
     except Exception as exc:
@@ -250,32 +211,6 @@ def auth_dev_login(payload: dict, response: Response):
     return user
 
 
-@app.post("/api/auth/register")
-def auth_register(payload: dict, request: Request, response: Response):
-    from app.auth import enforce_auth_rate_limit, register_user, set_session_cookie
-
-    email = str(payload.get("email", ""))
-    enforce_auth_rate_limit(request, email)
-    user = register_user(
-        email,
-        str(payload.get("password", "")),
-        payload.get("display_name") if isinstance(payload.get("display_name"), str) else None,
-    )
-    set_session_cookie(response, user["id"])
-    return user
-
-
-@app.post("/api/auth/login")
-def auth_login(payload: dict, request: Request, response: Response):
-    from app.auth import enforce_auth_rate_limit, login_user, set_session_cookie
-
-    email = str(payload.get("email", ""))
-    enforce_auth_rate_limit(request, email)
-    user = login_user(email, str(payload.get("password", "")))
-    set_session_cookie(response, user["id"])
-    return user
-
-
 @app.post("/api/auth/logout")
 def auth_logout(response: Response):
     from app.auth import clear_session_cookie
@@ -285,64 +220,15 @@ def auth_logout(response: Response):
 
 
 @app.get("/api/auth/google/start")
-def auth_google_start(request: Request):
-    from app.auth import (
-        build_google_login_url,
-        enforce_auth_rate_limit,
-        google_enabled,
-        set_oauth_state_cookie,
+def auth_google_start():
+    """Stub only — real Google OAuth is not activated in this build."""
+    raise HTTPException(
+        status_code=501,
+        detail=(
+            "Google sign-in stub only. Real OAuth consent is not enabled. "
+            "Use /api/auth/dev-login for private-beta local testing."
+        ),
     )
-
-    if not google_enabled():
-        raise HTTPException(
-            status_code=501,
-            detail=(
-                "Google sign-in is not set up. Set LIFE_INBOX_GOOGLE_CLIENT_ID and "
-                "LIFE_INBOX_GOOGLE_CLIENT_SECRET to turn on OAuth."
-            ),
-        )
-    enforce_auth_rate_limit(request, "google")
-    url, state = build_google_login_url(request)
-    response = RedirectResponse(url, status_code=302)
-    set_oauth_state_cookie(response, state)
-    return response
-
-
-@app.get("/api/auth/google/callback")
-def auth_google_callback(
-    request: Request, code: str = "", state: str = "", error: str = ""
-):
-    from app.auth import (
-        GoogleAuthError,
-        clear_oauth_state_cookie,
-        fetch_google_profile,
-        google_enabled,
-        google_redirect_uri,
-        login_google_user,
-        set_session_cookie,
-        state_matches,
-    )
-
-    def back(reason: str):
-        response = RedirectResponse(f"/?auth_error={reason}", status_code=302)
-        clear_oauth_state_cookie(response)
-        return response
-
-    if not google_enabled():
-        return back("google_off")
-    if error:
-        return back("google_denied")
-    if not code or not state_matches(request, state):
-        return back("google_state")
-    try:
-        profile = fetch_google_profile(code, google_redirect_uri(request))
-        user = login_google_user(profile)
-    except GoogleAuthError as exc:
-        return back(exc.reason)
-    response = RedirectResponse("/", status_code=302)
-    clear_oauth_state_cookie(response)
-    set_session_cookie(response, user["id"])
-    return response
 
 
 def _process_url_item(item_id: int) -> dict:
