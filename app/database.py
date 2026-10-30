@@ -467,6 +467,38 @@ def ensure_default_topics(session, owner_user_id: Optional[int] = None) -> None:
     session.flush()
 
 
+def schema_problem() -> Optional[str]:
+    """Return a plain-language message when the database has not been brought up
+    to the latest Alembic revision, or None when it is fine (or cannot be checked).
+    Skipped when tables are auto-created for isolated tests."""
+    if AUTO_CREATE_TABLES:
+        return None
+    try:
+        from pathlib import Path
+
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+        from sqlalchemy import inspect as sa_inspect
+        from sqlalchemy import text as sa_text
+
+        root = Path(__file__).resolve().parent.parent
+        head = ScriptDirectory.from_config(Config(str(root / "alembic.ini"))).get_current_head()
+        with engine.connect() as connection:
+            tables = set(sa_inspect(connection).get_table_names())
+            current = None
+            if "alembic_version" in tables:
+                current = connection.execute(sa_text("SELECT version_num FROM alembic_version")).scalar()
+    except Exception:
+        return None
+    if current == head:
+        return None
+    return (
+        "The database is out of date"
+        f" (it is at {current or 'no revision'}, the app expects {head}). "
+        "Stop the app, run: python -m alembic upgrade head   then start it again."
+    )
+
+
 def init_db():
     """Prepare the DB connection.
 

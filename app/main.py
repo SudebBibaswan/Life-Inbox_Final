@@ -52,6 +52,7 @@ from app.database import (
     get_latest_successful_analysis,
     get_organization_dashboard,
     init_db,
+    schema_problem,
     OwnerRequiredError,
     require_owner_id,
     list_items_from_db,
@@ -117,6 +118,9 @@ app = FastAPI(title="Life Inbox")
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
 
 init_db()
+SCHEMA_PROBLEM = schema_problem()
+if SCHEMA_PROBLEM:
+    logger.error("%s", SCHEMA_PROBLEM)
 
 _OPEN_API_PATHS = ("/api/health", "/api/auth/")
 
@@ -206,6 +210,22 @@ async def add_security_headers(request, call_next):
     if not _is_local_environment():
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
+
+
+@app.middleware("http")
+async def explain_outdated_database(request, call_next):
+    """Instead of an opaque 500 on every page, say what to do."""
+    if SCHEMA_PROBLEM:
+        if request.url.path.startswith("/api/"):
+            return JSONResponse(status_code=503, content={"detail": SCHEMA_PROBLEM})
+        page = (
+            "<!doctype html><meta charset=utf-8><title>Database needs an update</title>"
+            "<body style=\"font:16px/1.6 system-ui;max-width:640px;margin:15vh auto;padding:0 20px;"
+            "background:#101014;color:#eee\"><h1 style=\"font-weight:600\">Database needs an update</h1>"
+            f"<p>{SCHEMA_PROBLEM}</p></body>"
+        )
+        return HTMLResponse(page, status_code=503)
+    return await call_next(request)
 
 
 @app.get("/api/health")
