@@ -2003,7 +2003,9 @@ h1, h2, h3, .view-head p { text-wrap: balance; }
 p, .note-text, .task-desc, .fc-body p, .ins-text, .insight-text, .src-excerpt { text-wrap: pretty; }
 
 /* One keyboard focus ring everywhere: a soft halo, never the browser's blue outline */
-:is(a, button, summary, select, input, textarea, [role="tab"]):focus-visible { outline: none; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-strong) 28%, transparent); }
+:is(a, button, summary, [role="tab"]):focus-visible { outline: none; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-strong) 28%, transparent); }
+/* Text fields stay natural: no rectangle, just the caret (their container reacts instead) */
+input:focus-visible, textarea:focus-visible, select:focus-visible, .note-title-input:focus, .composer textarea:focus, .composer input:focus, .searchbar input:focus, .ask-field input:focus { outline: none !important; box-shadow: none !important; }
 
 /* The iOS sheet curve for anything that pops up; a small spring for toasts and the checkbox */
 .account-pop, .remind-menu, .tune-menu { animation-timing-function: var(--ios); animation-duration: 0.42s; }
@@ -2036,6 +2038,11 @@ p, .note-text, .task-desc, .fc-body p, .ins-text, .insight-text, .src-excerpt { 
 .check:hover input:not(:checked):not(:disabled) + .box svg, .cl-item:hover input:not(:checked) + .box svg { transition: stroke-dashoffset 0.22s var(--ios), opacity 0.12s ease; opacity: 0.8; }
 .check input:checked + .box svg, .cl-item input:checked + .box svg { transition: stroke-dashoffset 0.28s var(--ios), opacity 0.1s ease; opacity: 1; }
 .check input:disabled + .box svg { opacity: 0; }
+
+/* Writing fields: no frame when focused. The caret is enough; the line under the title warms up a little. */
+.note-title-input:focus, .note-title-input:focus-visible { border: 0 !important; border-bottom: 1px solid color-mix(in srgb, var(--accent-strong) 45%, var(--border)) !important; box-shadow: none !important; outline: none !important; }
+.composer textarea:focus, .composer textarea:focus-visible, .searchbar input:focus, .ask-field input:focus { border-color: transparent !important; box-shadow: none !important; outline: none !important; }
+.note-title-input { transition: border-color 0.35s ease; }
 
 /* ---------- Mobile: floating bottom bar ---------- */
 @media (max-width: 1000px) { #notes { grid-template-columns: repeat(2, 1fr); } }
