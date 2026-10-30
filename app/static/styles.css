@@ -1404,12 +1404,6 @@ html[data-theme="light"] .note-kind { color: color-mix(in srgb, var(--kind) 62%,
 html[data-theme="light"] .note .note-kind .dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--kind) 22%, transparent); }
 
 /* ---- Capture: a livelier stage (dotted texture, drifting aurora behind the composer, gradient-edged card) ---- */
-body::before {
-  content: ""; position: fixed; inset: 0; z-index: 0; pointer-events: none;
-  background-image: radial-gradient(rgba(255, 255, 255, 0.09) 1px, transparent 1.3px); background-size: 28px 28px;
-  -webkit-mask-image: radial-gradient(ellipse 75% 62% at 50% 30%, #000 10%, transparent 78%); mask-image: radial-gradient(ellipse 75% 62% at 50% 30%, #000 10%, transparent 78%);
-}
-html[data-theme="light"] body::before { background-image: radial-gradient(rgba(70, 60, 150, 0.2) 1px, transparent 1.3px); }
 #view-capture { position: relative; isolation: isolate; }
 #view-capture::before, #view-capture::after { content: ""; position: absolute; z-index: -1; pointer-events: none; border-radius: 50%; filter: blur(60px); }
 #view-capture::before { left: 50%; top: 250px; width: 920px; height: 440px; margin-left: -460px;
@@ -1997,6 +1991,51 @@ html[data-theme="light"] .task-prio { color: color-mix(in srgb, var(--prio) 70%,
 .weekly-card .wk-stat { transition: opacity 0.6s ease calc(0.35s + var(--i, 0) * 0.09s), transform 0.8s var(--glide) calc(0.35s + var(--i, 0) * 0.09s), box-shadow 0.4s ease; }
 .weekly-card:not(.in) .wk-stat, .weekly-card:not(.in) .wk-lead, .weekly-card:not(.in) .wk-ring-wrap { transition-duration: 0.01s; transition-delay: 0s; }
 @media (prefers-reduced-motion: reduce) { .weekly-card .wk-lead, .weekly-card .wk-stat, .weekly-card .wk-ring-wrap, .weekly-card .wk-cap { opacity: 1; transform: none; transition: none; } .weekly-card .wk-ring, .weekly-card .wk-cap { --pp: var(--wkp); transition: none; } }
+
+/* ======================================================================
+   Final touch, Apple-inspired: one motion language, quiet details, tidy type
+   ====================================================================== */
+:root { --ios: cubic-bezier(0.32, 0.72, 0, 1); --spring: cubic-bezier(0.34, 1.35, 0.64, 1); }
+::selection { background: color-mix(in srgb, var(--accent-strong) 32%, transparent); color: inherit; }
+html { -webkit-tap-highlight-color: transparent; scroll-padding-top: 96px; }
+a, button, summary, label, [role="tab"], input, select, textarea { touch-action: manipulation; }
+h1, h2, h3, .view-head p { text-wrap: balance; }
+p, .note-text, .task-desc, .fc-body p, .ins-text, .insight-text, .src-excerpt { text-wrap: pretty; }
+
+/* One keyboard focus ring everywhere: a soft halo, never the browser's blue outline */
+:is(a, button, summary, select, input, textarea, [role="tab"]):focus-visible { outline: none; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent-strong) 28%, transparent); }
+
+/* The iOS sheet curve for anything that pops up; a small spring for toasts and the checkbox */
+.account-pop, .remind-menu, .tune-menu { animation-timing-function: var(--ios); animation-duration: 0.42s; }
+.toast { animation: toast-in 0.55s var(--spring) both; }
+.toast.out { animation: toast-out 0.3s var(--ios) both; }
+.box { transition-timing-function: var(--spring); }
+.check input:active + .box { transform: scale(0.88); }
+
+/* Things you can press give a little under the finger */
+.feature, .pin-card, .fchip, .acct-chip, .tool-link, .rm-item, .suggest-chip, .smart-chip { transition-timing-function: var(--ios); }
+.feature:active, .pin-card:active { transform: scale(0.985) !important; transition-duration: 0.12s !important; }
+.fchip:active, .acct-chip:active, .suggest-chip:active, .rm-item:active { transform: scale(0.96); transition-duration: 0.1s; }
+
+/* Empty states: a soft tray and a calm sentence, not a dashed box */
+.empty-card { display: grid; justify-items: center; gap: 12px; padding: 40px 20px; border: 0; border-radius: 22px; background: var(--surface-2); color: var(--muted); line-height: 1.5; }
+.empty-card::before { content: ""; width: 30px; height: 30px; background-color: currentColor; opacity: 0.4; -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><path d='M4 13l2-7h12l2 7v5H4v-5zM4 13h5l1 2h4l1-2h5'/></svg>") center / contain no-repeat; mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'><path d='M4 13l2-7h12l2 7v5H4v-5zM4 13h5l1 2h4l1-2h5'/></svg>") center / contain no-repeat; }
+
+/* ---- Checkbox, finer: a thin ring, and a ghost tick draws in on hover as a hint of what it will do ---- */
+.box { width: 20px !important; height: 20px !important; }
+.box, .cl-item .box { border-width: 1.1px !important; border-color: color-mix(in srgb, var(--muted) 42%, transparent) !important; }
+.cl-item .box { width: 18px !important; height: 18px !important; }
+.box svg { width: 11px; height: 11px; stroke-width: 2.1; transition: stroke-dashoffset 0.38s var(--ios), stroke 0.25s ease, opacity 0.25s ease; }
+.check:hover input:not(:checked):not(:disabled) + .box, .cl-item:hover input:not(:checked) + .box { border-color: color-mix(in srgb, var(--ink) 50%, transparent) !important; background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.check:hover input:not(:checked):not(:disabled) + .box svg, .cl-item:hover input:not(:checked) + .box svg { stroke: var(--muted); stroke-dashoffset: 0; opacity: 0.8; }
+.check input:checked + .box svg, .cl-item input:checked + .box svg { stroke: #fff; opacity: 1; stroke-dashoffset: 0; }
+.check input:checked + .box { transition: background-color 0.28s ease, border-color 0.28s ease, transform 0.35s var(--spring); }
+
+/* Tick preview: quick in, instant out, so nothing lingers after the pointer leaves */
+.box svg { transition: stroke-dashoffset 0.1s ease-in, opacity 0.08s ease, stroke 0.1s ease; opacity: 0; }
+.check:hover input:not(:checked):not(:disabled) + .box svg, .cl-item:hover input:not(:checked) + .box svg { transition: stroke-dashoffset 0.22s var(--ios), opacity 0.12s ease; opacity: 0.8; }
+.check input:checked + .box svg, .cl-item input:checked + .box svg { transition: stroke-dashoffset 0.28s var(--ios), opacity 0.1s ease; opacity: 1; }
+.check input:disabled + .box svg { opacity: 0; }
 
 /* ---------- Mobile: floating bottom bar ---------- */
 @media (max-width: 1000px) { #notes { grid-template-columns: repeat(2, 1fr); } }
