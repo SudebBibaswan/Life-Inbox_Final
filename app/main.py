@@ -1,3 +1,4 @@
+import json
 import logging
 from pathlib import Path
 from typing import List, Optional
@@ -26,7 +27,14 @@ from app.capture.storage import (
 from app.capture.url_fetch import fetch_url, validate_public_http_url
 from app.capture.voice_extract import process_voice_bytes, validate_audio_upload
 from app.database import (
+    clear_task_reminder,
+    export_inbox,
+    export_markdown,
+    keep_item,
+    list_dormant_items,
     set_item_pinned,
+    suggest_topics,
+    weekly_summary,
     add_image_item_to_db,
     add_item_to_db,
     add_note_to_db,
@@ -799,6 +807,9 @@ def get_items(
     processing_status: Optional[str] = Query(None, max_length=100),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    pinned: Optional[bool] = Query(None),
+    created_after: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    created_before: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
 ):
     try:
         return list_items_from_db(
@@ -809,6 +820,9 @@ def get_items(
             processing_status=processing_status,
             limit=limit,
             offset=offset,
+            pinned=pinned,
+            created_after=created_after,
+            created_before=created_before,
         )
     except Exception as exc:
         logger.exception("Failed to load inbox items")
@@ -838,6 +852,47 @@ def _pin_item(item_id: int, pinned: bool) -> dict:
     if item is None:
         raise HTTPException(status_code=404, detail="Item not found.")
     return item
+
+
+@app.post("/api/items/{item_id}/keep", response_model=InboxItem)
+def keep_dormant_item(item_id: int):
+    item = keep_item(item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    return item
+
+
+@app.get("/api/revisit", response_model=List[InboxItem])
+def revisit_items(days: int = Query(30, ge=0, le=3650), limit: int = Query(20, ge=1, le=100)):
+    """Notes nobody has touched for a while, so they can be kept or let go."""
+    return list_dormant_items(days=days, limit=limit)
+
+
+@app.get("/api/weekly")
+def weekly(days: int = Query(7, ge=1, le=90)):
+    return weekly_summary(days)
+
+
+@app.get("/api/topics/suggestions")
+def topic_suggestions():
+    return suggest_topics()
+
+
+@app.get("/api/export")
+def export_my_data(fmt: str = Query("json", alias="format", pattern="^(json|markdown)$")):
+    data = export_inbox()
+    stamp = data["exported_at"][:10].replace("-", "")
+    if fmt == "markdown":
+        return Response(
+            export_markdown(data),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="life-inbox-{stamp}.md"'},
+        )
+    return Response(
+        json.dumps(data, indent=2, ensure_ascii=False),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="life-inbox-{stamp}.json"'},
+    )
 
 
 @app.post("/api/items/{item_id}/pin", response_model=InboxItem)
@@ -1016,6 +1071,14 @@ def snooze_task(task_id: int, payload: TaskSnoozeRequest):
             status_code=500,
             detail="Unable to snooze task. Please try again.",
         ) from exc
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    return task
+
+
+@app.delete("/api/tasks/{task_id}/reminder", response_model=Task)
+def remove_task_reminder(task_id: int):
+    task = clear_task_reminder(task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found.")
     return task
@@ -1347,6 +1410,7 @@ def ask_my_inbox(payload: AskRequest):
         return build_grounded_answer(
             payload.question.strip(),
             item_type=payload.item_type,
+            item_id=payload.item_id,
         )
     except Exception as exc:
         logger.exception("Ask My Inbox failed")
@@ -1407,6 +1471,20 @@ def analyze_inbox():
             status_code=500,
             detail="Unable to analyze inbox. Please try again.",
         ) from exc
+
+
+@app.get("/share", response_class=HTMLResponse)
+def share_target():
+    """Where a browser bookmarklet or the phone's Share sheet lands."""
+    return (APP_DIR / "templates" / "share.html").read_text(encoding="utf-8")
+
+
+@app.get("/manifest.webmanifest")
+def web_manifest():
+    return Response(
+        (APP_DIR / "static" / "manifest.webmanifest").read_text(encoding="utf-8"),
+        media_type="application/manifest+json",
+    )
 
 
 @app.get("/", response_class=HTMLResponse)

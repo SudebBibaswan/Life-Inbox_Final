@@ -7,7 +7,10 @@ const itemFilterFields = {
   item_type: 'itemTypeFilter',
   category: 'categoryFilter',
   priority: 'priorityFilter',
-  processing_status: 'processingStatusFilter'
+  processing_status: 'processingStatusFilter',
+  pinned: 'pinnedFilter',
+  created_after: 'afterFilter',
+  created_before: 'beforeFilter'
 };
 
 // Finished results (saved, completed, failed) pop up as toasts; "working…" stays inline.
@@ -184,8 +187,100 @@ function populateCategoryFilter(data) {
   if (window.paintLibraryFilters) window.paintLibraryFilters();
 }
 
+// ---- Smart search: "pdf from last week", "pinned links", "images past 10 days" ----
+const SMART_TYPES = [
+  [/\b(links?|urls?|websites?|web pages?)\b/, 'url', 'Links'],
+  [/\b(pdfs?|documents?)\b/, 'pdf', 'PDFs'],
+  [/\b(images?|photos?|pictures?|screenshots?)\b/, 'image', 'Images'],
+  [/\b(voice(?: notes?)?|audio|recordings?)\b/, 'voice', 'Voice']
+];
+
+function isoDay(date) {
+  const pad = n => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function parseSmartQuery(raw) {
+  let text = ` ${(raw || '').toLowerCase()} `;
+  const found = {pinned: '', item_type: '', after: '', before: '', labels: {}};
+  const take = (pattern, apply) => {
+    const match = text.match(pattern);
+    if (!match) return false;
+    text = text.replace(pattern, ' ');
+    apply(match);
+    return true;
+  };
+  if (take(/\bpinned\b/, () => { found.pinned = 'true'; })) found.labels.pinned = 'Pinned';
+  for (const [pattern, type, label] of SMART_TYPES) {
+    if (take(pattern, () => { found.item_type = type; })) { found.labels.type = label; break; }
+  }
+  const today = new Date();
+  const day = n => { const d = new Date(today); d.setDate(d.getDate() + n); return d; };
+  const monday = () => day(-((today.getDay() + 6) % 7));
+  const setRange = (after, before, label) => { found.after = isoDay(after); found.before = isoDay(before); found.labels.when = label; };
+  if (take(/\byesterday\b/, () => {})) setRange(day(-1), day(0), 'Yesterday');
+  else if (take(/\btoday\b/, () => {})) setRange(day(0), day(1), 'Today');
+  else if (take(/\blast week\b/, () => {})) setRange(new Date(monday().setDate(monday().getDate() - 7)), monday(), 'Last week');
+  else if (take(/\bthis week\b/, () => {})) setRange(monday(), day(1), 'This week');
+  else if (take(/\blast month\b/, () => {})) setRange(new Date(today.getFullYear(), today.getMonth() - 1, 1), new Date(today.getFullYear(), today.getMonth(), 1), 'Last month');
+  else if (take(/\bthis month\b/, () => {})) setRange(new Date(today.getFullYear(), today.getMonth(), 1), day(1), 'This month');
+  else take(/\b(?:in the |from the )?(?:past|last) (\d{1,3}) (days?|weeks?|months?)\b/, m => {
+    const n = Number(m[1]);
+    const days = n * (m[2].startsWith('month') ? 30 : m[2].startsWith('week') ? 7 : 1);
+    setRange(day(-days), day(1), `Last ${n} ${m[2]}`);
+  });
+  const recognised = Object.keys(found.labels).length > 0;
+  const rest = text.replace(/\b(from|of|the|my|show|me|all|in|with)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  return {recognised, found, rest};
+}
+
+function paintSmartChips() {
+  const box = document.getElementById('smartChips');
+  const pinned = document.getElementById('pinnedFilter').value;
+  const after = document.getElementById('afterFilter');
+  const before = document.getElementById('beforeFilter');
+  box.replaceChildren();
+  const add = (label, onRemove) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'smart-chip';
+    chip.innerHTML = `<span>${esc(label)}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>`;
+    chip.setAttribute('aria-label', `Remove filter ${label}`);
+    chip.addEventListener('click', () => { onRemove(); paintSmartChips(); applyItemFilters(new Event('submit')); });
+    box.append(chip);
+  };
+  if (pinned) add('Pinned', () => { document.getElementById('pinnedFilter').value = ''; });
+  if (after.value || before.value) {
+    add(after.dataset.label || `Since ${after.value || 'the start'}`, () => {
+      after.value = ''; before.value = ''; delete after.dataset.label;
+    });
+  }
+  box.hidden = !box.children.length;
+  const chip = document.getElementById('pinnedChip');
+  if (chip) { chip.classList.toggle('is-active', Boolean(pinned)); chip.setAttribute('aria-pressed', pinned ? 'true' : 'false'); }
+}
+window.paintSmartChips = paintSmartChips;
+
 function applyItemFilters(event) {
   event.preventDefault();
+  const search = document.getElementById('itemSearch');
+  const smart = parseSmartQuery(search.value);
+  if (smart.recognised) {
+    // Turn the words into filters you can see and remove, and keep only the real search words
+    if (smart.found.pinned) document.getElementById('pinnedFilter').value = 'true';
+    if (smart.found.item_type) {
+      document.getElementById('itemTypeFilter').value = smart.found.item_type;
+      if (window.paintLibraryFilters) window.paintLibraryFilters();
+    }
+    if (smart.found.after) {
+      const after = document.getElementById('afterFilter');
+      after.value = smart.found.after;
+      after.dataset.label = smart.found.labels.when;
+      document.getElementById('beforeFilter').value = smart.found.before;
+    }
+    search.value = smart.rest;
+  }
+  paintSmartChips();
   const values = {};
   const params = itemFilterParams();
   for (const name of Object.keys(itemFilterFields)) {
@@ -204,6 +299,8 @@ function clearItemFilters() {
       Object.keys(itemFilterFields).map(name => [name, ''])
     )
   );
+  delete document.getElementById('afterFilter').dataset.label;
+  paintSmartChips();
   loadNotes();
 }
 
@@ -403,6 +500,22 @@ async function addVoice() {
   input.value = '';
 }
 
+// After a transcribed voice note, look for tasks in it and say how many were found
+async function tasksFromVoice() {
+  try {
+    const before = new Set((await fetchJson('/api/tasks?status=all', undefined, 'tasks')).map(t => t.id));
+    await fetchJson('/api/analyze', {method: 'POST'}, 'analyze');
+    const fresh = (await fetchJson('/api/tasks?status=all', undefined, 'tasks')).filter(t => !before.has(t.id));
+    await loadTasks({quiet: true});
+    loadAttention({quiet: true});
+    if (fresh.length && window.lifeInboxToast) {
+      window.lifeInboxToast(`Found ${fresh.length} task${fresh.length === 1 ? '' : 's'} in your voice note.`, 'success', {
+        actionLabel: 'Review', duration: 9000, onAction: () => { location.hash = '#tasks'; }
+      });
+    }
+  } catch { /* the note itself is saved; tasks can still be made from Organize */ }
+}
+
 async function uploadVoiceFile(file, statusMessage) {
   setButtonBusy('addVoiceButton', true, 'Uploading…', 'Upload audio');
   setStatus('noteStatus', statusMessage);
@@ -427,6 +540,7 @@ async function uploadVoiceFile(file, statusMessage) {
     await loadNotes();
     await loadLatestAnalysis();
     await loadDashboard();
+    if (item.processing_status === 'ready' && item.extracted_text) tasksFromVoice();
   } catch {
     setStatus('noteStatus', 'We could not upload that voice note.', true);
   } finally {
@@ -573,6 +687,181 @@ function timeAgo(iso) {
   return `${Math.floor(value)}${label} ago`;
 }
 
+// ---- Checklists inside notes: "- [ ] milk" becomes a box you can tick ----
+const CHECK_LINE = /^(\s*[-*]\s+)\[( |x|X)\]\s+(.*)$/;
+
+function renderChecklist(note, title) {
+  const lines = (note.raw_text || '').split('\n');
+  const start = title ? 1 : 0;
+  if (!lines.slice(start).some(line => CHECK_LINE.test(line))) return null;
+  const list = document.createElement('div');
+  list.className = 'checklist';
+  lines.slice(start).forEach((line, offset) => {
+    const index = start + offset;
+    const match = line.match(CHECK_LINE);
+    if (!match) {
+      if (line.trim()) {
+        const p = document.createElement('p');
+        p.className = 'note-excerpt';
+        p.textContent = line.trim();
+        list.append(p);
+      }
+      return;
+    }
+    const row = document.createElement('label');
+    row.className = 'cl-item' + (match[2].toLowerCase() === 'x' ? ' is-done' : '');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = match[2].toLowerCase() === 'x';
+    box.setAttribute('aria-label', match[3]);
+    const mark = document.createElement('span');
+    mark.className = 'box';
+    mark.innerHTML = TASK_CHECK_ICON;
+    const label = document.createElement('span');
+    label.className = 'cl-text';
+    label.textContent = match[3];
+    row.append(box, mark, label);
+    box.addEventListener('change', () => toggleChecklistLine(note, index, box, row));
+    list.append(row);
+  });
+  return list;
+}
+
+async function toggleChecklistLine(note, index, box, row) {
+  const lines = (note.raw_text || '').split('\n');
+  const match = (lines[index] || '').match(CHECK_LINE);
+  if (!match) return;
+  const done = box.checked;
+  row.classList.toggle('is-done', done);
+  lines[index] = `${match[1]}[${done ? 'x' : ' '}] ${match[3]}`;
+  const next = lines.join('\n');
+  try {
+    const updated = await fetchJson(`/api/items/${note.id}`, {
+      method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({raw_text: next})
+    }, 'Unable to update this checklist.');
+    note.raw_text = updated.raw_text;
+    note.updated_at = updated.updated_at;
+    if (window.lifeInboxHaptic) window.lifeInboxHaptic('soft');
+  } catch {
+    box.checked = !done;
+    row.classList.toggle('is-done', !done);
+    setStatus('noteStatus', 'We could not update that checklist. Please try again.', true);
+  }
+}
+
+const ASK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>';
+const TUNE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>';
+
+function iconActionButton(label, svg, onClick) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'secondary ic-btn';
+  button.innerHTML = svg;
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.addEventListener('click', event => { event.stopPropagation(); onClick(); });
+  return button;
+}
+
+// ---- Ask about one item ----
+let askScope = null;
+function setAskScope(scope) {
+  askScope = scope;
+  const box = document.getElementById('askScope');
+  const input = document.getElementById('askQuestion');
+  if (scope) {
+    box.querySelector('.ask-scope-text').textContent = `Asking only about “${scope.title}”`;
+    input.placeholder = 'What would you like to know about this?';
+  } else {
+    input.placeholder = 'What did I plan about car insurance?';
+  }
+  box.hidden = !scope;
+}
+
+function openAskAbout(note) {
+  setAskScope({id: note.id, title: pinTitle(note).slice(0, 60)});
+  location.hash = '#ask';
+  setTimeout(() => document.getElementById('askQuestion').focus(), 350);
+}
+document.getElementById('askScopeClear').addEventListener('click', () => setAskScope(null));
+
+// ---- Adjust topic, priority and tags on one item ----
+let openTuneEl = null;
+function closeTuneMenu() {
+  if (!openTuneEl) return;
+  const el = openTuneEl;
+  openTuneEl = null;
+  el.classList.add('out');
+  setTimeout(() => el.remove(), 220);
+}
+document.addEventListener('click', event => {
+  if (openTuneEl && !openTuneEl.contains(event.target) && !event.target.closest('.ic-btn')) closeTuneMenu();
+});
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closeTuneMenu(); });
+
+async function openTuneMenu(note, button) {
+  if (openTuneEl) { closeTuneMenu(); return; }
+  const menu = document.createElement('div');
+  menu.className = 'tune-menu';
+  menu.innerHTML = '<p class="tune-note muted">Loading…</p>';
+  document.body.append(menu);
+  const rect = button.getBoundingClientRect();
+  menu.style.left = `${Math.max(12, Math.min(rect.left - 100, window.innerWidth - 332))}px`;
+  openTuneEl = menu;
+  const place = () => {
+    const below = rect.bottom + 8;
+    menu.style.top = `${below + menu.offsetHeight > window.innerHeight ? Math.max(12, rect.top - menu.offsetHeight - 8) : below}px`;
+  };
+  place();
+  let insight;
+  let topics = [];
+  try {
+    [insight, topics] = await Promise.all([
+      fetchJson(`/api/items/${note.id}/insight`, undefined, 'none'),
+      fetchJson('/api/topics', undefined, 'topics')
+    ]);
+  } catch {
+    menu.innerHTML = '<p class="tune-note">Run <b>Organize</b> first. Once your inbox has been analysed, you can adjust the topic, priority and tags here.</p>';
+    place();
+    return;
+  }
+  menu.innerHTML = `
+    <label><span>Topic</span><select class="t-topic"><option value="">Automatic</option>${topics.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label>
+    <label><span>Priority</span><select class="t-prio"><option value="">Automatic</option><option>High</option><option>Medium</option><option>Low</option></select></label>
+    <label><span>Tags</span><input class="t-tags" type="text" maxlength="120" placeholder="insurance, family" /></label>
+    <div class="tune-actions"><button type="button" class="ghost t-reset">Reset to automatic</button><button type="button" class="secondary t-save">Save</button></div>`;
+  const topicSel = menu.querySelector('.t-topic');
+  const prioSel = menu.querySelector('.t-prio');
+  const tagsInput = menu.querySelector('.t-tags');
+  topicSel.value = insight.user_topic_id ? String(insight.user_topic_id) : '';
+  prioSel.value = insight.user_priority || '';
+  tagsInput.value = (insight.user_tags || []).join(', ');
+  place();
+  const send = async body => fetchJson(`/api/items/${note.id}/insight`, {
+    method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  }, 'Unable to save.');
+  menu.querySelector('.t-save').addEventListener('click', async () => {
+    try {
+      const wasSet = {topic: Boolean(insight.user_topic_id), prio: Boolean(insight.user_priority), tags: Boolean(insight.user_tags && insight.user_tags.length)};
+      const clearing = (wasSet.topic && !topicSel.value) || (wasSet.prio && !prioSel.value) || (wasSet.tags && !tagsInput.value.trim());
+      if (clearing) await send({clear_overrides: true});
+      const body = {};
+      if (topicSel.value) body.user_topic_id = Number(topicSel.value);
+      if (prioSel.value) body.user_priority = prioSel.value;
+      const tags = tagsInput.value.split(',').map(t => t.trim()).filter(Boolean).slice(0, 12);
+      if (tags.length) body.user_tags = tags;
+      if (Object.keys(body).length) await send(body);
+      closeTuneMenu();
+      setStatus('noteStatus', 'Saved. Your choices come before the automatic ones.');
+      loadDashboard();
+    } catch { setStatus('noteStatus', 'We could not save those changes.', true); }
+  });
+  menu.querySelector('.t-reset').addEventListener('click', async () => {
+    try { await send({clear_overrides: true}); closeTuneMenu(); setStatus('noteStatus', 'Back to automatic.'); loadDashboard(); }
+    catch { setStatus('noteStatus', 'We could not reset that.', true); }
+  });
+}
+
 const PIN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6M10 4v6l-3 4h10l-3-4V4M12 14v7"/></svg>';
 
 // Where a card belongs: pinned first, then oldest first (the same order the server uses)
@@ -591,6 +880,49 @@ function noteSlot(grid, root, pinned) {
   return null;
 }
 
+// Pinned notes on the Capture screen: a quiet row of shortcuts
+function pinTitle(item) {
+  if (item.item_type === 'text') {
+    const {title, body} = splitNoteText(item.raw_text);
+    return title || body.split('\n')[0].replace(CHECK_LINE, '$3') || 'Note';
+  }
+  return item.title || item.original_filename || item.source_url || KIND_LABEL[item.item_type] || 'Item';
+}
+
+async function loadPinnedStrip() {
+  const strip = document.getElementById('pinnedStrip');
+  if (!strip) return;
+  try {
+    const items = await fetchJson('/api/items?pinned=true&limit=4', undefined, 'Unable to load pinned items.');
+    strip.replaceChildren();
+    if (!items.length) { strip.hidden = true; return; }
+    const label = document.createElement('div');
+    label.className = 'pinned-label';
+    label.innerHTML = `${PIN_ICON}<span>Pinned</span>`;
+    const row = document.createElement('div');
+    row.className = 'pinned-row';
+    items.forEach((item, index) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'pin-card';
+      card.dataset.kind = item.item_type;
+      card.style.setProperty('--i', String(index));
+      card.innerHTML = '<i class="dot" aria-hidden="true"></i><span></span>';
+      card.querySelector('span').textContent = pinTitle(item);
+      card.addEventListener('click', () => {
+        document.getElementById('pinnedFilter').value = 'true';
+        updateUrl({pinned: 'true'});
+        paintSmartChips();
+        location.hash = '#library';
+        loadNotes();
+      });
+      row.append(card);
+    });
+    strip.append(label, row);
+    strip.hidden = false;
+  } catch { /* the strip is a convenience; stay quiet */ }
+}
+
 async function togglePin(note, root, paint) {
   if (root.dataset.pinBusy) return;
   const wantPinned = !root.classList.contains('is-pinned');
@@ -603,6 +935,7 @@ async function togglePin(note, root, paint) {
   if (window.lifeInboxHaptic) window.lifeInboxHaptic('soft');
   try {
     await fetchJson(`/api/items/${note.id}/${wantPinned ? 'pin' : 'unpin'}`, {method: 'POST'}, 'Unable to change the pin.');
+    loadPinnedStrip();
   } catch {
     root.classList.toggle('is-pinned', !wantPinned);
     paint();
@@ -663,7 +996,9 @@ function renderNote(note) {
     ].join('');
   } else {
     const {title, body} = splitNoteText(note.raw_text);
-    text.innerHTML = `${title ? `<strong class="note-title">${esc(title)}</strong>` : ''}${body ? `<p class="note-excerpt">${esc(body)}</p>` : ''}`;
+    const checklist = renderChecklist(note, title);
+    text.innerHTML = `${title ? `<strong class="note-title">${esc(title)}</strong>` : ''}${checklist ? '' : (body ? `<p class="note-excerpt">${esc(body)}</p>` : '')}`;
+    if (checklist) text.append(checklist);
   }
 
   const head = document.createElement('div');
@@ -990,6 +1325,234 @@ function taskDueText(task) {
   return `Due ${phrase}${date}${state}`;
 }
 
+// ---- Reminders: pick a time on a task, get a browser notification while the app is open ----
+const BELL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 1 1 12 0v5l1.5 2h-15L6 16zM10 20a2 2 0 0 0 4 0"/></svg>';
+
+// A date-only value (a snooze) means 9:00 that morning, in your own time zone
+function reminderDate(value) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [y, m, d] = value.split('-').map(Number);
+    return new Date(y, m - 1, d, 9, 0, 0);
+  }
+  return new Date(value);
+}
+
+function reminderWhen(value) {
+  const d = reminderDate(value);
+  const startOfDay = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((startOfDay(d) - startOfDay(new Date())) / 86400000);
+  const time = d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+  if (diff === 0) return `Today, ${time}`;
+  if (diff === 1) return `Tomorrow, ${time}`;
+  return `${d.toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'})}, ${time}`;
+}
+
+function reminderPresets() {
+  const now = new Date();
+  const at = (dayOffset, hour) => { const d = new Date(now); d.setDate(d.getDate() + dayOffset); d.setHours(hour, 0, 0, 0); return d; };
+  const presets = [{label: 'In 1 hour', date: new Date(now.getTime() + 3600000)}];
+  if (now.getHours() < 17) presets.push({label: 'This evening', date: at(0, 18)});
+  presets.push({label: 'Tomorrow morning', date: at(1, 9)});
+  const toMonday = ((8 - now.getDay()) % 7) || 7;
+  presets.push({label: 'Next Monday', date: at(toMonday, 9)});
+  return presets;
+}
+
+let openReminderMenuEl = null;
+function closeReminderMenu() {
+  if (!openReminderMenuEl) return;
+  const el = openReminderMenuEl;
+  openReminderMenuEl = null;
+  el.classList.add('out');
+  setTimeout(() => el.remove(), 220);
+}
+document.addEventListener('click', event => {
+  if (openReminderMenuEl && !openReminderMenuEl.contains(event.target) && !event.target.closest('.remind-btn')) closeReminderMenu();
+});
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closeReminderMenu(); });
+
+async function saveReminder(task, value, button) {
+  try {
+    if (value) {
+      await fetchJson(`/api/tasks/${task.id}/reminder`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({reminder_at: value})
+      }, 'Unable to set the reminder.');
+      task.reminder_at = value;
+      if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+      setStatus('taskStatus', `We will remind you ${reminderWhen(value)}.`);
+    } else {
+      await fetchJson(`/api/tasks/${task.id}/reminder`, {method: 'DELETE'}, 'Unable to remove the reminder.');
+      task.reminder_at = null;
+      setStatus('taskStatus', 'Reminder removed.');
+    }
+    button.querySelector('span').textContent = task.reminder_at ? reminderWhen(task.reminder_at) : 'Remind me';
+    button.classList.toggle('has-reminder', Boolean(task.reminder_at));
+  } catch {
+    setStatus('taskStatus', 'We could not save that reminder. Please try again.', true);
+  }
+}
+
+// A small calendar and time stepper that match the app (the browser's own picker cannot be styled)
+function buildDateTimePicker(onResize) {
+  const now = new Date();
+  const start = new Date(now.getTime() + 3600000);
+  start.setMinutes(0, 0, 0);
+  let picked = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  let view = new Date(picked.getFullYear(), picked.getMonth(), 1);
+  let hour = start.getHours();
+  let minute = 0;
+  const el = document.createElement('div');
+  el.className = 'dtp';
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  function render() {
+    const monthName = view.toLocaleDateString([], {month: 'long', year: 'numeric'});
+    const first = new Date(view.getFullYear(), view.getMonth(), 1);
+    const lead = (first.getDay() + 6) % 7; // Monday first
+    const days = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
+    const cells = [];
+    for (let i = 0; i < lead; i++) cells.push('<span class="dtp-blank"></span>');
+    for (let d = 1; d <= days; d++) {
+      const date = new Date(view.getFullYear(), view.getMonth(), d);
+      const classes = ['dtp-day'];
+      if (date.getTime() === picked.getTime()) classes.push('is-picked');
+      if (date.getTime() === today.getTime()) classes.push('is-today');
+      cells.push(`<button type="button" class="${classes.join(' ')}" data-day="${d}"${date < today ? ' disabled' : ''}>${d}</button>`);
+    }
+    const pad = n => String(n).padStart(2, '0');
+    el.innerHTML = `
+      <div class="dtp-head">
+        <button type="button" class="dtp-nav" data-nav="-1" aria-label="Previous month"><svg viewBox="0 0 24 24"><path d="M14 7l-5 5 5 5"/></svg></button>
+        <span class="dtp-month">${esc(monthName)}</span>
+        <button type="button" class="dtp-nav" data-nav="1" aria-label="Next month"><svg viewBox="0 0 24 24"><path d="M10 7l5 5-5 5"/></svg></button>
+      </div>
+      <div class="dtp-week">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(d => `<span>${d}</span>`).join('')}</div>
+      <div class="dtp-grid">${cells.join('')}</div>
+      <div class="dtp-time">
+        <div class="dtp-step"><button type="button" data-step="hour:-1" aria-label="Earlier hour">−</button><b>${pad(hour)}</b><button type="button" data-step="hour:1" aria-label="Later hour">+</button></div>
+        <span class="dtp-colon">:</span>
+        <div class="dtp-step"><button type="button" data-step="minute:-5" aria-label="Earlier minute">−</button><b>${pad(minute)}</b><button type="button" data-step="minute:5" aria-label="Later minute">+</button></div>
+      </div>`;
+  }
+  el.addEventListener('click', event => {
+    const target = event.target.closest('button');
+    if (!target) return;
+    event.stopPropagation();
+    if (target.dataset.day) picked = new Date(view.getFullYear(), view.getMonth(), Number(target.dataset.day));
+    else if (target.dataset.nav) view = new Date(view.getFullYear(), view.getMonth() + Number(target.dataset.nav), 1);
+    else if (target.dataset.step) {
+      const [unit, delta] = target.dataset.step.split(':');
+      if (unit === 'hour') hour = (hour + Number(delta) + 24) % 24;
+      else minute = (minute + Number(delta) + 60) % 60;
+    }
+    render();
+    if (onResize) onResize();
+  });
+  render();
+  return {
+    el,
+    value: () => new Date(picked.getFullYear(), picked.getMonth(), picked.getDate(), hour, minute, 0)
+  };
+}
+
+function openReminderMenu(task, button) {
+  if (openReminderMenuEl) { closeReminderMenu(); return; }
+  const menu = document.createElement('div');
+  menu.className = 'remind-menu';
+  menu.setAttribute('role', 'menu');
+  const choose = async value => { closeReminderMenu(); await saveReminder(task, value, button); };
+  const head = document.createElement('div');
+  head.className = 'rm-head';
+  head.textContent = 'Remind me';
+  menu.append(head);
+  reminderPresets().forEach(preset => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'rm-item';
+    item.innerHTML = '<span class="rm-label"></span><small class="rm-when"></small>';
+    item.querySelector('.rm-label').textContent = preset.label;
+    item.querySelector('.rm-when').textContent = reminderWhen(preset.date.toISOString());
+    item.addEventListener('click', () => choose(preset.date.toISOString()));
+    menu.append(item);
+  });
+  let place = () => {};
+  const picker = buildDateTimePicker(() => place());
+  const custom = document.createElement('div');
+  custom.className = 'rm-custom';
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'rm-toggle';
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.innerHTML = '<span>Pick a date and time</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
+  const panel = document.createElement('div');
+  panel.className = 'rm-panel';
+  const inner = document.createElement('div');
+  inner.className = 'rm-panel-inner';
+  const set = document.createElement('button');
+  set.type = 'button';
+  set.className = 'rm-set';
+  set.textContent = 'Set reminder';
+  set.addEventListener('click', () => choose(picker.value().toISOString()));
+  inner.append(picker.el, set);
+  panel.append(inner);
+  toggle.addEventListener('click', () => {
+    const open = !panel.classList.contains('open');
+    panel.classList.toggle('open', open);
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    place();
+  });
+  custom.append(toggle, panel);
+  menu.append(custom);
+  if (task.reminder_at) {
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'rm-item rm-remove';
+    remove.innerHTML = '<span class="rm-label">Remove reminder</span>';
+    remove.addEventListener('click', () => choose(null));
+    menu.append(remove);
+  }
+  document.body.append(menu);
+  place = () => {
+    const rect = button.getBoundingClientRect();
+    const width = menu.offsetWidth;
+    menu.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - width - 12))}px`;
+    const below = rect.bottom + 8;
+    const height = menu.offsetHeight;
+    const flip = below + height > window.innerHeight && rect.top - height - 8 >= 12;
+    menu.style.top = `${flip ? rect.top - height - 8 : Math.max(12, Math.min(below, window.innerHeight - height - 12))}px`;
+  };
+  place();
+  openReminderMenuEl = menu;
+}
+
+const REMINDER_FIRED_KEY = 'lifeInboxReminderFired';
+async function checkReminders() {
+  let tasks;
+  try { tasks = await fetchJson('/api/tasks?status=open', undefined, 'reminders'); } catch { return; }
+  let fired = {};
+  try { fired = JSON.parse(localStorage.getItem(REMINDER_FIRED_KEY) || '{}'); } catch { /* start fresh */ }
+  const now = Date.now();
+  for (const task of tasks) {
+    if (!task.reminder_at || fired[task.id] === task.reminder_at) continue;
+    const due = reminderDate(task.reminder_at).getTime();
+    if (Number.isNaN(due) || due > now) continue;
+    fired[task.id] = task.reminder_at;
+    if (now - due > 86400000) continue; // long past: do not replay old reminders
+    if (window.lifeInboxToast) {
+      window.lifeInboxToast(`Reminder: ${task.text}`, 'success', {
+        actionLabel: 'View', duration: 12000, onAction: () => { location.hash = '#tasks'; }
+      });
+    }
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try { new Notification('Life Inbox reminder', {body: task.text, tag: `task-${task.id}`}); } catch { /* not allowed here */ }
+    }
+  }
+  try { localStorage.setItem(REMINDER_FIRED_KEY, JSON.stringify(fired)); } catch { /* storage unavailable */ }
+}
+setTimeout(checkReminders, 4000);
+setInterval(checkReminders, 30000);
+window.addEventListener('focus', checkReminders);
+
 function renderTask(task) {
   const root = document.createElement('div');
   root.className = 'task';
@@ -1029,7 +1592,7 @@ function renderTask(task) {
   title.textContent = task.text;
   const prio = document.createElement('span');
   prio.className = 'task-prio';
-  prio.innerHTML = `<i class="dot" aria-hidden="true"></i><span>${esc(task.priority)}</span>`;
+  prio.textContent = task.priority;
   head.append(title, prio);
   body.append(head);
 
@@ -1050,7 +1613,9 @@ function renderTask(task) {
   const statePill = document.createElement('span');
   statePill.className = `state-pill ${info.tone}`;
   statePill.textContent = info.label;
-  foot.append(due, statePill);
+  // "Open" is the normal state and says nothing; only unusual states (snoozed, overdue, done) get a label
+  foot.append(due);
+  if (info.label !== 'Open') foot.append(statePill);
   body.append(foot);
 
   if (task.status === 'open') {
@@ -1080,6 +1645,12 @@ function renderTask(task) {
         transitionTask(task.id, 'dismiss', actions);
       })
     );
+    const remind = document.createElement('button');
+    remind.type = 'button';
+    remind.className = 'secondary remind-btn' + (task.reminder_at ? ' has-reminder' : '');
+    remind.innerHTML = `${BELL_ICON}<span>${task.reminder_at ? esc(reminderWhen(task.reminder_at)) : 'Remind me'}</span>`;
+    remind.addEventListener('click', event => { event.stopPropagation(); openReminderMenu(task, remind); });
+    actions.append(remind);
     if (task.timing_text && !task.timing_confirmed) {
       actions.append(
         actionButton('Confirm date', 'secondary', async () => {
@@ -1346,7 +1917,6 @@ function renderAnalysis(data) {
         const look = clusterStyle(bucket.name, i);
         return `
         <section class="cluster" style="--c:${look.color};--i:${i}">
-          <span class="accent-bar" aria-hidden="true"></span>
           <div class="cluster-top">
             <span class="c-icon">${look.icon}</span>
             <div class="c-title">
@@ -1620,9 +2190,46 @@ async function loadTopics() {
       more.addEventListener('click', () => toggleExpand(more, '.topic-list'));
       root.appendChild(more);
     }
+    loadTopicSuggestions();
   } catch {
     setStatus('topicStatus', 'We could not load topics.', true);
   }
+}
+
+async function loadTopicSuggestions() {
+  const box = document.getElementById('topicSuggestions');
+  if (!box) return;
+  try {
+    const list = await fetchJson('/api/topics/suggestions', undefined, 'suggestions');
+    box.replaceChildren();
+    if (!list.length) { box.hidden = true; return; }
+    const label = document.createElement('div');
+    label.className = 'mini-label';
+    label.textContent = 'Suggested topics. You decide.';
+    const row = document.createElement('div');
+    row.className = 'suggest-chips';
+    list.forEach(s => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'suggest-chip';
+      chip.innerHTML = `<span></span><small>${s.item_count}</small><b aria-hidden="true">+</b>`;
+      chip.firstChild.textContent = s.name;
+      chip.title = `Seen in ${s.item_count} items. Add as a topic.`;
+      chip.addEventListener('click', async () => {
+        chip.disabled = true;
+        try {
+          await fetchJson('/api/topics', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: s.name})}, 'Unable to create topic.');
+          chip.classList.add('leaving');
+          setStatus('topicStatus', `Topic “${s.name}” added.`);
+          await loadTopics();
+          await loadDashboard();
+        } catch { chip.disabled = false; setStatus('topicStatus', 'Could not add that topic.', true); }
+      });
+      row.append(chip);
+    });
+    box.append(label, row);
+    box.hidden = false;
+  } catch { box.hidden = true; }
 }
 
 async function createTopic(event) {
@@ -1713,6 +2320,8 @@ function renderAskResponse(data) {
     <div class="answer-meta">
       <span class="conf ${esc(level)}"><i class="dot" aria-hidden="true"></i>${esc(levelLabel)}</span>
       ${how ? `<span class="answer-how">${esc(how)}</span>` : ''}
+      ${data.time_window ? `<span class="answer-how">Only items saved ${esc(data.time_window.label)}</span>` : ''}
+      ${data.scoped_item_id ? '<span class="answer-how">Only this item</span>' : ''}
     </div>
     <p class="answer-text">${esc(mainText)}</p>
     ${related.length ? `
@@ -1728,7 +2337,7 @@ function renderAskResponse(data) {
             <span class="src-n">${i + 1}</span>
             <div class="src-body">
               <div class="src-title">${esc(cite.title)}</div>
-              <div class="src-meta">${esc(KIND_NAMES[cite.item_type] || 'Item')} #${cite.item_id} · ${esc(String(cite.source_kind).replaceAll('_', ' '))}</div>
+              <div class="src-meta">${esc(KIND_NAMES[cite.item_type] || 'Item')} #${cite.item_id} · ${esc(String(cite.source_kind).replaceAll('_', ' '))}${cite.created_at ? ` · saved ${esc(friendlyDate(cite.created_at))}` : ''}</div>
               <p class="src-excerpt">${esc(cite.excerpt)}</p>
             </div>
             ${cite.preview_url ? `<a class="src-open" href="${esc(cite.preview_url)}" target="_blank" rel="noopener" aria-label="Open source">Open</a>` : ''}
@@ -1749,7 +2358,7 @@ async function askInbox(event) {
       {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({question})
+        body: JSON.stringify(askScope ? {question, item_id: askScope.id} : {question})
       },
       'Unable to answer from your inbox.'
     );
@@ -1799,10 +2408,6 @@ function renderFocusCard(item) {
   card.dataset.bucket = item.attention_bucket || '';
   card.dataset.id = String(item.id);
 
-  const bar = document.createElement('span');
-  bar.className = 'priority-bar';
-  bar.setAttribute('aria-hidden', 'true');
-
   const check = document.createElement('label');
   check.className = 'check';
   const box = document.createElement('input');
@@ -1829,7 +2434,7 @@ function renderFocusCard(item) {
   time.className = 'fc-time';
   time.textContent = dueLabel(item);
 
-  card.append(bar, check, body, time);
+  card.append(check, body, time);
   return card;
 }
 
@@ -1998,6 +2603,151 @@ function buildParkedRow({item, label, tone}, index) {
   }
 }
 
+// ---- Today: "Worth a second look" (dormant notes) and "This week" ----
+function daysAgo(iso) {
+  const days = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 86400000));
+  return days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
+}
+
+async function loadRevisit() {
+  const section = document.getElementById('revisitSection');
+  if (!section) return;
+  try {
+    const items = await fetchJson('/api/revisit?days=30&limit=6', undefined, 'revisit');
+    const list = document.getElementById('revisitList');
+    list.replaceChildren();
+    section.hidden = !items.length;
+    document.getElementById('revisitMeta').textContent = items.length ? `${items.length} to review` : '';
+    items.forEach((item, index) => {
+      const row = document.createElement('div');
+      row.className = 'parked-row';
+      row.dataset.id = String(item.id);
+      row.style.setProperty('--i', String(index));
+      const text = document.createElement('span');
+      text.className = 'row-text';
+      text.textContent = pinTitle(item);
+      const when = document.createElement('span');
+      when.className = 'state-pill';
+      when.textContent = `Saved ${daysAgo(item.reviewed_at || item.updated_at || item.created_at)}`;
+      const actions = document.createElement('div');
+      actions.className = 'parked-actions';
+      const keep = document.createElement('button');
+      keep.type = 'button';
+      keep.className = 'secondary p-act today';
+      keep.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg><span>Keep</span>`;
+      keep.addEventListener('click', async () => {
+        keep.disabled = true;
+        collapseCard(row);
+        try {
+          await fetchJson(`/api/items/${item.id}/keep`, {method: 'POST'}, 'Unable to update this note.');
+          setTimeout(() => { row.remove(); loadRevisit(); }, 760);
+        } catch {
+          row.classList.remove('leaving'); row.style.height = ''; row.style.overflow = ''; keep.disabled = false;
+          setStatus('noteStatus', 'We could not update that note.', true);
+        }
+      });
+      const letGo = document.createElement('button');
+      letGo.type = 'button';
+      letGo.className = 'secondary p-act dismiss';
+      letGo.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span>Let go</span>`;
+      letGo.addEventListener('click', () => {
+        // Hide it now; the real delete waits a few seconds so it can be undone
+        keep.disabled = letGo.disabled = true;
+        collapseCard(row);
+        let settled = false;
+        const commit = async () => {
+          if (settled) return;
+          settled = true;
+          try { await fetchJson(`/api/items/${item.id}`, {method: 'DELETE'}, 'Unable to delete note.'); row.remove(); loadRevisit(); loadNotes(); }
+          catch { row.classList.remove('leaving'); row.style.height = ''; row.style.overflow = ''; keep.disabled = letGo.disabled = false; setStatus('noteStatus', 'We could not delete that note.', true); }
+        };
+        offerUndo('Note deleted.', () => {
+          if (settled) return;
+          settled = true;
+          row.classList.remove('leaving'); row.style.height = ''; row.style.overflow = ''; keep.disabled = letGo.disabled = false;
+        }, {duration: 6500, onClose: commit});
+      });
+      actions.append(keep, letGo);
+      row.append(text, when, actions);
+      list.append(row);
+    });
+  } catch { section.hidden = true; }
+}
+
+const WK_ICONS = {
+  saved: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l2-7h12l2 7v5H4v-5zM4 13h5l1 2h4l1-2h5"/></svg>',
+  finished: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>',
+  open: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>',
+  overdue: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3L12 4zM12 10v4M12 17v.01"/></svg>'
+};
+
+function countUpTo(el, target, duration = 900) {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || target < 2) { el.textContent = target; return; }
+  const started = performance.now();
+  (function tick(now) {
+    const t = Math.min(1, (now - started) / duration);
+    el.textContent = Math.round(target * (1 - Math.pow(1 - t, 3)));
+    if (t < 1) requestAnimationFrame(tick);
+  })(started);
+}
+
+// The "This week" card plays its animation every time it scrolls into view, and resets when it leaves
+function watchWeeklyCard() {
+  const card = document.getElementById('weeklyCard');
+  if (!card || !('IntersectionObserver' in window)) { if (card) card.classList.add('in'); return; }
+  const play = () => {
+    card.classList.add('in');
+    card.querySelectorAll('[data-n]').forEach(el => countUpTo(el, Number(el.dataset.n), el.closest('.wk-pct') ? 1400 : 1000));
+  };
+  const reset = () => {
+    card.classList.remove('in');
+    card.querySelectorAll('[data-n]').forEach(el => { el.textContent = '0'; });
+  };
+  new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.intersectionRatio >= 0.4 && !card.classList.contains('in')) play();
+      else if (entry.intersectionRatio === 0 && card.classList.contains('in')) reset();
+    }
+  }, {threshold: [0, 0.4]}).observe(card);
+}
+watchWeeklyCard();
+
+async function loadWeekly() {
+  const section = document.getElementById('weeklySection');
+  if (!section) return;
+  try {
+    const w = await fetchJson('/api/weekly', undefined, 'weekly');
+    const card = document.getElementById('weeklyCard');
+    document.getElementById('weeklyMeta').textContent = 'last 7 days';
+    const total = w.finished + w.open;
+    const pct = total ? Math.round((w.finished / total) * 100) : 0;
+    const tile = (kind, n, label, color, i) =>
+      `<div class="wk-stat" style="--c:${color}; --i:${i}"><span class="wk-ic">${WK_ICONS[kind]}</span><b data-n="${n}">${n}</b><span class="wk-label">${label}</span></div>`;
+    const plural = (n, one, many) => `<b class="wk-num">${n}</b> ${n === 1 ? one : many}`;
+    const summary = `You saved ${plural(w.saved, 'item', 'items')} and finished ${plural(w.finished, 'task', 'tasks')}.`
+      + (w.open ? ` ${plural(w.open, 'is', 'are')} still open${w.overdue ? `, <b class="wk-num">${w.overdue}</b> overdue` : ''}.` : '');
+    card.innerHTML = `
+      <div class="wk-top">
+        <div class="wk-ring-wrap" role="img" aria-label="${pct} percent of tasks done">
+          <div class="wk-ring" style="--wkp:${pct}"></div>
+          <div class="wk-cap" style="--wkp:${pct}" aria-hidden="true"></div>
+          <span class="wk-pct"><b data-n="${pct}">${pct}</b><small>%</small></span>
+        </div>
+        <div class="wk-lead">
+          <p class="wk-summary">${summary}</p>
+          <p class="wk-sub">${w.finished} of ${total} tasks done${w.overdue ? `, ${w.overdue} overdue` : ''}</p>
+        </div>
+      </div>
+      <div class="wk-stats">
+        ${tile('saved', w.saved, 'saved', '#8b5cf6', 0)}${tile('finished', w.finished, 'finished', '#10b981', 1)}${tile('open', w.open, 'open', '#f59e0b', 2)}${tile('overdue', w.overdue, 'overdue', '#f43f5e', 3)}
+      </div>
+`;
+    // Numbers start at 0 and count up each time the card scrolls into view (see watchWeeklyCard)
+    if (!card.classList.contains('in')) card.querySelectorAll('[data-n]').forEach(el => { el.textContent = '0'; });
+    section.hidden = false;
+  } catch { section.hidden = true; }
+}
+
 async function loadAttention(options) {
   const quiet = Boolean(options && options.quiet);
   const briefingRoot = document.getElementById('briefing');
@@ -2041,6 +2791,7 @@ async function loadAttention(options) {
       : '<div class="empty-card">No suggestions right now. Dates that need your confirmation will show up here.</div>';
 
     setStatus('briefingStatus', '');
+    if (!quiet) { loadRevisit(); loadWeekly(); }
   } catch {
     setStatus('briefingStatus', 'Could not load your focus for today.', true);
   }
@@ -2092,6 +2843,17 @@ async function previewCalendarForTask(task) {
     setStatus('calendarStatus', error.message || 'Calendar preview failed.', true);
   }
 }
+
+(function setupBookmarklet() {
+  const link = document.getElementById('bookmarkletLink');
+  if (!link) return;
+  const code = `(function(){window.open('${location.origin}/share?url='+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title),'_blank','width=460,height=520')})()`;
+  link.setAttribute('href', 'javascript:' + code);
+  link.addEventListener('click', event => {
+    event.preventDefault();
+    setStatus('noteStatus', 'Drag this link to your bookmarks bar. Click it on any page to save that page here.');
+  });
+})();
 
 async function loadAuthUser() {
   try {
@@ -2154,6 +2916,7 @@ async function logoutSession() {
 }
 
 syncControlsFromUrl();
+paintSmartChips();
 loadAuthUser();
 loadNotes();
 loadLatestAnalysis();
@@ -2161,6 +2924,7 @@ loadTasks();
 loadTopics();
 loadDashboard();
 loadAttention();
+loadPinnedStrip();
 
 window.addEventListener('popstate', () => {
   syncControlsFromUrl();

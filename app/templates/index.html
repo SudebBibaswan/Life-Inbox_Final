@@ -7,6 +7,7 @@
   <meta name="theme-color" content="#030303" />
   <title>Life Inbox</title>
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <script>
     try {
       var stored = localStorage.getItem('lifeInboxTheme');
@@ -96,6 +97,28 @@
                 <span id="authUser" class="pop-name">Checking session…</span>
                 <small id="authEmail" class="account-email"></small>
               </span>
+            </div>
+            <div class="acct-section">
+              <div class="acct-label">Your data</div>
+              <div class="acct-row">
+                <span class="acct-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg></span>
+                <span class="acct-text">
+                  <b>Export</b>
+                  <small>Download everything you saved</small>
+                  <span class="acct-chips">
+                    <a class="acct-chip" href="/api/export?format=json" download>JSON</a>
+                    <a class="acct-chip" href="/api/export?format=markdown" download>Markdown</a>
+                  </span>
+                </span>
+              </div>
+              <div class="acct-row">
+                <span class="acct-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-3.5L7 20V4z"/></svg></span>
+                <span class="acct-text">
+                  <b>Save from any page</b>
+                  <small>Drag this to your bookmarks bar</small>
+                  <span class="acct-chips"><a class="acct-chip acct-drag" id="bookmarkletLink" href="#" draggable="true" title="Drag me to your bookmarks bar">＋ Life Inbox</a></span>
+                </span>
+              </div>
             </div>
             <div class="account-actions">
               <button type="button" id="openAuthButton" class="ghost" data-icon="user" hidden>Sign in or create account</button>
@@ -198,6 +221,8 @@
           <div class="ticker-track" id="tickerTrack"></div>
         </div>
 
+        <section class="pinned-strip" id="pinnedStrip" aria-label="Pinned" hidden></section>
+
         <div class="features">
           <a class="feature reveal" href="#organize">
             <span class="f-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg></span>
@@ -239,12 +264,20 @@
             <button type="button" class="fchip" data-icon="file" data-type="pdf">PDFs</button>
             <button type="button" class="fchip" data-icon="image" data-type="image">Images</button>
             <button type="button" class="fchip" data-icon="mic" data-type="voice">Voice</button>
+            <button type="button" class="fchip" id="pinnedChip" aria-pressed="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6M10 4v6l-3 4h10l-3-4V4M12 14v7"/></svg><span>Pinned</span>
+            </button>
             <span class="chip-sep" aria-hidden="true"></span>
             <button type="button" class="fchip more" id="moreFiltersButton" aria-expanded="false" aria-controls="moreFilters">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>
               <span>More filters</span><b class="more-count" id="moreCount" hidden>0</b>
             </button>
           </div>
+
+          <input type="hidden" id="pinnedFilter" />
+          <input type="hidden" id="afterFilter" />
+          <input type="hidden" id="beforeFilter" />
+          <div class="smart-chips" id="smartChips" hidden aria-live="polite"></div>
 
           <select id="itemTypeFilter" hidden tabindex="-1" aria-hidden="true">
             <option value="">All</option>
@@ -302,6 +335,12 @@
           <div class="ask-field">
             <input id="askQuestion" type="search" maxlength="500" placeholder="What did I plan about car insurance?" required />
             <button type="submit" id="askButton" class="btn-shiny">Ask</button>
+          </div>
+          <div class="ask-scope" id="askScope" hidden>
+            <span class="ask-scope-text"></span>
+            <button type="button" id="askScopeClear" aria-label="Ask all of your inbox again">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
+            </button>
           </div>
           <div class="ask-examples">
             <button type="button" class="chip" data-icon="calendar" onclick="fillAskExample('What deadlines or renewals did I mention?')">Renewals</button>
@@ -367,6 +406,7 @@
                 <button type="submit" class="secondary" data-icon="plus">Add</button>
               </form>
               <p id="topicStatus" class="status muted" role="status" aria-live="polite"></p>
+              <div id="topicSuggestions" class="topic-suggest" hidden></div>
               <div id="topics" class="topic-list"></div>
             </div>
 
@@ -385,23 +425,34 @@
         <p id="briefingStatus" class="status muted" role="status" aria-live="polite"></p>
 
         <section class="t-section">
-          <div class="sec-head"><h2>Needs you now</h2><span class="sec-meta" id="focusMeta"></span></div>
+          <div class="sec-head"><h2 class="has-ic"><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M13 3L5 14h6l-1 7 8-11h-6l1-7z"/></svg></span>Needs you now</h2><span class="sec-meta" id="focusMeta"></span></div>
           <div id="focusList" class="focus-list"></div>
         </section>
 
         <section class="t-section">
-          <div class="sec-head"><h2>Coming up</h2><span class="sec-meta" id="upcomingMeta"></span></div>
+          <div class="sec-head"><h2 class="has-ic"><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="3"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></span>Coming up</h2><span class="sec-meta" id="upcomingMeta"></span></div>
           <div id="upcomingList" class="focus-list"></div>
         </section>
 
         <section class="t-section">
-          <div class="sec-head"><h2>Parked</h2><span class="sec-meta" id="parkedMeta"></span></div>
+          <div class="sec-head"><h2 class="has-ic"><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 13l2-7h12l2 7v5H4v-5zM4 13h5l1 2h4l1-2h5"/></svg></span>Parked</h2><span class="sec-meta" id="parkedMeta"></span></div>
           <p class="sec-hint">No date yet, or snoozed for later. Tick one off, give it a day, or let it go.</p>
           <div id="parkedList" class="parked"></div>
         </section>
 
+        <section class="t-section" id="revisitSection" hidden>
+          <div class="sec-head"><h2 class="has-ic"><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg></span>Worth a second look</h2><span class="sec-meta" id="revisitMeta"></span></div>
+          <p class="sec-hint">Saved a while ago and not touched since. Keep it, or let it go.</p>
+          <div id="revisitList" class="parked"></div>
+        </section>
+
+        <section class="t-section" id="weeklySection" hidden>
+          <div class="sec-head"><h2 class="has-ic"><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 20V11M12 20V5M19 20v-7"/></svg></span>This week</h2><span class="sec-meta" id="weeklyMeta"></span></div>
+          <div id="weeklyCard" class="weekly-card"></div>
+        </section>
+
         <section class="t-section">
-          <div class="sec-head"><h2>Key insights</h2></div>
+          <div class="sec-head"><h2 class="has-ic"><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/></svg></span>Key insights</h2></div>
           <div class="insights">
             <div class="insight" id="briefing"></div>
             <div class="insight">
@@ -414,7 +465,7 @@
         </section>
 
         <section class="t-section">
-          <div class="sec-head"><h2 class="with-icon">Suggested for you <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg></h2></div>
+          <div class="sec-head"><h2 class="has-ic"><span class="sec-ic" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg></span>Suggested for you</h2></div>
           <div id="suggestList" class="suggest-list"></div>
         </section>
       </section>

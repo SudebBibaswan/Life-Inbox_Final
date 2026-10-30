@@ -3,7 +3,7 @@ import json
 import os
 import re
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -115,6 +115,7 @@ class InboxItemRecord(Base):
     extracted_text = Column(Text, nullable=True)
     ai_description = Column(Text, nullable=True)
     pinned = Column(Integer, nullable=False, default=0, server_default="0")
+    reviewed_at = Column(Text, nullable=True)
     owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(Text, nullable=False)
     updated_at = Column(Text, nullable=True)
@@ -551,6 +552,182 @@ def set_item_pinned(item_id: int, pinned: bool) -> Optional[dict]:
         return _item_to_dict(item)
 
 
+def _last_touched(item: InboxItemRecord) -> str:
+    return max(
+        value
+        for value in (item.created_at, item.updated_at, item.reviewed_at)
+        if value
+    )
+
+
+def keep_item(item_id: int) -> Optional[dict]:
+    """"Yes, still worth keeping": restart the dormant-note timer."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        item = _owned_item(session, item_id, owner_id)
+        if item is None:
+            return None
+        item.reviewed_at = datetime.now(timezone.utc).isoformat()
+        session.commit()
+        return _item_to_dict(item)
+
+
+def list_dormant_items(days: int = 30, limit: int = 20) -> list[dict]:
+    """Unpinned, ready items nobody has touched for `days` days (oldest first)."""
+    owner_id = require_owner_id()
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    with SessionLocal() as session:
+        items = session.scalars(
+            select(InboxItemRecord)
+            .where(
+                InboxItemRecord.owner_user_id == owner_id,
+                InboxItemRecord.pinned == 0,
+                InboxItemRecord.processing_status == READY_STATUS,
+            )
+            .order_by(InboxItemRecord.id.asc())
+        ).all()
+        dormant = [item for item in items if _last_touched(item) <= cutoff]
+        dormant.sort(key=_last_touched)
+        return [_item_to_dict(item) for item in dormant[:limit]]
+
+
+def clear_task_reminder(task_id: int) -> Optional[dict]:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        task = _owned_task(session, task_id, owner_id)
+        if task is None:
+            return None
+        task.reminder_at = None
+        task.updated_at = datetime.now(timezone.utc).isoformat()
+        session.commit()
+        return _task_to_dict(session, task)
+
+
+_SUGGESTION_STOPWORDS = frozenset(
+    "about above after again also another because before being between could dinner "
+    "does doing down during each from have having here into just like more most much "
+    "need other over really should some such than that their them then there these "
+    "they this those through today tomorrow under until very want were what when where "
+    "which while will with without would your yesterday weekend week month next before "
+    "pay call buy book send take make renew check look ideas idea note notes".split()
+)
+
+
+def suggest_topics(limit: int = 5, min_items: int = 3) -> list[dict]:
+    """Words that keep coming back across different items but are not a topic yet.
+    The person approves each one; nothing is created here."""
+    owner_id = require_owner_id()
+    existing = " ".join(t["name"].lower() for t in list_topics_from_db(include_archived=True))
+    with SessionLocal() as session:
+        items = session.scalars(
+            select(InboxItemRecord).where(
+                InboxItemRecord.owner_user_id == owner_id,
+                InboxItemRecord.processing_status == READY_STATUS,
+            )
+        ).all()
+        seen: dict[str, set[int]] = {}
+        for item in items:
+            blob = " ".join(
+                part for part in (item.title, item.raw_text, item.extracted_text) if part
+            ).lower()
+            for word in set(re.findall(r"[a-z]{5,}", blob)):
+                if word in _SUGGESTION_STOPWORDS or word in existing:
+                    continue
+                seen.setdefault(word, set()).add(item.id)
+        ranked = sorted(
+            ((word, ids) for word, ids in seen.items() if len(ids) >= min_items),
+            key=lambda pair: (-len(pair[1]), pair[0]),
+        )
+        return [
+            {"name": word.capitalize(), "item_count": len(ids), "item_ids": sorted(ids)[:6]}
+            for word, ids in ranked[:limit]
+        ]
+
+
+def weekly_summary(days: int = 7) -> dict:
+    """What happened in the last `days` days, in numbers and one plain sentence."""
+    owner_id = require_owner_id()
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=days)).isoformat()
+    today = now.date().isoformat()
+    with SessionLocal() as session:
+        items = session.scalars(
+            select(InboxItemRecord)
+            .where(
+                InboxItemRecord.owner_user_id == owner_id,
+                InboxItemRecord.created_at >= cutoff,
+            )
+            .order_by(InboxItemRecord.id.desc())
+        ).all()
+        tasks = session.scalars(
+            select(TaskRecord).where(TaskRecord.owner_user_id == owner_id)
+        ).all()
+    by_type: dict[str, int] = {}
+    for item in items:
+        by_type[item.item_type] = by_type.get(item.item_type, 0) + 1
+    finished = [t for t in tasks if t.status == "completed" and (t.updated_at or "") >= cutoff]
+    open_tasks = [t for t in tasks if t.status == "open"]
+    overdue = [t for t in open_tasks if t.due_on and t.due_on[:10] < today]
+    parts = [
+        f"You saved {len(items)} item{'s' if len(items) != 1 else ''}"
+        f" and finished {len(finished)} task{'s' if len(finished) != 1 else ''}."
+    ]
+    if open_tasks:
+        parts.append(
+            f"{len(open_tasks)} {'are' if len(open_tasks) != 1 else 'is'} still open"
+            + (f", {len(overdue)} overdue." if overdue else ".")
+        )
+    return {
+        "days": days,
+        "since": cutoff,
+        "saved": len(items),
+        "saved_by_type": by_type,
+        "finished": len(finished),
+        "open": len(open_tasks),
+        "overdue": len(overdue),
+        "highlights": [
+            {"id": i.id, "title": i.title or ((i.raw_text or i.original_filename or "Item").strip().splitlines() or ["Item"])[0][:60]}
+            for i in items[:3]
+        ],
+        "summary": " ".join(parts),
+    }
+
+
+def export_inbox() -> dict:
+    """Everything the current owner has, as plain data (files are not included)."""
+    return {
+        "app": "Life Inbox",
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "items": list_items_from_db(limit=None),
+        "tasks": list_tasks_from_db("all"),
+        "topics": list_topics_from_db(include_archived=True),
+        "note": "Uploaded files (PDFs, images, voice) are not part of this export; their extracted text is.",
+    }
+
+
+def export_markdown(data: dict) -> str:
+    lines = ["# Life Inbox export", "", f"Exported {data['exported_at']}", ""]
+    lines += ["## Items", ""]
+    for item in data["items"]:
+        title = item.get("title") or item.get("original_filename") or f"Item {item['id']}"
+        pin = " (pinned)" if item.get("pinned") else ""
+        lines += [f"### {title}{pin}", "", f"*{item['item_type']} · saved {item['created_at']}*", ""]
+        if item.get("source_url"):
+            lines += [item["source_url"], ""]
+        body = item.get("raw_text") or item.get("extracted_text")
+        if body:
+            lines += [body, ""]
+    lines += ["## Tasks", ""]
+    for task in data["tasks"]:
+        mark = "x" if task["status"] == "completed" else " "
+        due = f" (due {task['due_on'][:10]})" if task.get("due_on") else ""
+        lines.append(f"- [{mark}] {task['text']}{due}")
+    lines += ["", "## Topics", ""]
+    lines += [f"- {t['name']}" for t in data["topics"]]
+    lines += ["", data["note"], ""]
+    return "\n".join(lines)
+
+
 def add_item_to_db(raw_text: str) -> dict:
     now = datetime.now(timezone.utc).isoformat()
     owner_id = require_owner_id()
@@ -575,12 +752,24 @@ def list_items_from_db(
     processing_status: Optional[str] = None,
     limit: Optional[int] = 100,
     offset: int = 0,
+    pinned: Optional[bool] = None,
+    created_after: Optional[str] = None,
+    created_before: Optional[str] = None,
+    item_id: Optional[int] = None,
 ) -> list[dict]:
     owner_id = require_owner_id()
     with SessionLocal() as session:
         statement = select(InboxItemRecord).where(
             InboxItemRecord.owner_user_id == owner_id
         )
+        if pinned is not None:
+            statement = statement.where(InboxItemRecord.pinned == (1 if pinned else 0))
+        if created_after:
+            statement = statement.where(InboxItemRecord.created_at >= created_after)
+        if created_before:
+            statement = statement.where(InboxItemRecord.created_at < created_before)
+        if item_id is not None:
+            statement = statement.where(InboxItemRecord.id == item_id)
 
         if category or priority:
             statement = statement.join(

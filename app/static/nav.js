@@ -60,7 +60,13 @@
   function show(name) {
     const canMorph = !firstView && !reducedMotion && typeof document.startViewTransition === 'function';
     firstView = false;
-    if (canMorph) document.startViewTransition(function () { applyView(name, false); });
+    if (canMorph) {
+      try {
+        const t = document.startViewTransition(function () { applyView(name, false); });
+        // The browser can abandon a transition (tab hidden, quick clicks); the screen still switches
+        ['ready', 'finished', 'updateCallbackDone'].forEach(function (k) { if (t && t[k] && t[k].catch) t[k].catch(function () {}); });
+      } catch (e) { applyView(name, false); }
+    }
     else applyView(name, true);
   }
 
@@ -379,6 +385,13 @@
       libForm.requestSubmit();
     });
   });
+  const pinnedChip = document.getElementById('pinnedChip');
+  if (pinnedChip) pinnedChip.addEventListener('click', function () {
+    const field = document.getElementById('pinnedFilter');
+    field.value = field.value ? '' : 'true';
+    if (window.paintSmartChips) window.paintSmartChips();
+    libForm.requestSubmit();
+  });
   moreButton.addEventListener('click', function () { setMore(morePanel.hidden); });
   document.getElementById('clearFiltersButton').addEventListener('click', function () { setTimeout(paintLibraryFilters, 0); });
   window.addEventListener('popstate', function () { setTimeout(paintLibraryFilters, 0); });
@@ -487,7 +500,14 @@
     card.style.setProperty('--rx', '0deg');
     card.style.setProperty('--ry', '0deg');
   }
+  let queuedMove = null;
   document.addEventListener('pointermove', function (e) {
+    // One style update per frame, however fast the pointer moves
+    if (queuedMove) { queuedMove = e; return; }
+    queuedMove = e;
+    requestAnimationFrame(function () { const ev = queuedMove; queuedMove = null; handlePointerMove(ev); });
+  }, { passive: true });
+  function handlePointerMove(e) {
     const card = e.target.closest && e.target.closest(CARD_SELECTOR);
     if (activeCard && activeCard !== card) resetTilt(activeCard);
     activeCard = card || null;
@@ -502,6 +522,6 @@
       card.style.setProperty('--rx', ((0.5 - y / r.height) * 5).toFixed(2) + 'deg');
       card.style.setProperty('--ry', ((x / r.width - 0.5) * 6).toFixed(2) + 'deg');
     }
-  }, { passive: true });
+  }
   document.addEventListener('pointerleave', function () { resetTilt(activeCard); activeCard = null; });
 })();

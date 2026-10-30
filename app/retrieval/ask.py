@@ -46,6 +46,7 @@ def _build_citations(ranked: list[RankedPassage]) -> list[dict]:
                 "excerpt": row.passage.passage[:320],
                 "source_kind": row.passage.source_kind,
                 "preview_url": row.passage.preview_url,
+                "created_at": row.passage.created_at,
                 "score": round(row.score, 4),
             }
         )
@@ -232,12 +233,31 @@ def build_grounded_answer(
     *,
     limit: int = 5,
     item_type: Optional[str] = None,
+    item_id: Optional[int] = None,
 ) -> dict:
+    from app.attention.dates import today_in_configured_tz
+    from app.retrieval.timeparse import parse_time_window
+
+    window = parse_time_window(question, today=today_in_configured_tz())
+    payload = _grounded_payload(question, limit, item_type, item_id, window)
+    payload["time_window"] = (
+        {"label": window.label, "after": window.after, "before": window.before}
+        if window
+        else None
+    )
+    payload["scoped_item_id"] = item_id
+    return payload
+
+
+def _grounded_payload(question, limit, item_type, item_id, window) -> dict:
     ranked = search_passages(
         question,
         limit=limit,
         item_type=item_type,
         min_score=0.15,
+        item_id=item_id,
+        created_after=window.after if window else None,
+        created_before=window.before if window else None,
     )
     if not ranked:
         return _insufficient_payload(question)

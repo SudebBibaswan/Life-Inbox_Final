@@ -293,6 +293,8 @@ def _foreign_id_requests(other_seed: dict, viewer_seed: dict):
         ("DELETE", f"/api/notes/{item}", None),
         ("POST", f"/api/items/{item}/pin", None),
         ("POST", f"/api/items/{item}/unpin", None),
+        ("POST", f"/api/items/{item}/keep", None),
+        ("DELETE", f"/api/tasks/{task}/reminder", None),
         ("GET", f"/api/items/{pdf}", None),
         ("GET", f"/api/items/{pdf}/file", None),
         ("GET", f"/api/items/{image}/file", None),
@@ -658,3 +660,21 @@ def test_public_database_helpers_require_an_owner():
         if "require_owner_id" not in names and not has_owner_param:
             offenders.append(node.name)
     assert offenders == []
+
+
+def test_new_collections_never_show_the_other_users_data(two_users):
+    for viewer, other in _directions(two_users):
+        for path in ("/api/export", "/api/export?format=markdown", "/api/weekly",
+                     "/api/revisit?days=0", "/api/topics/suggestions"):
+            response = viewer.client.get(path)
+            assert response.status_code == 200, path
+            _assert_no_leak(response, other.leak, path)
+        foreign_item = other.seed["note_ids"][0]
+        asked = viewer.client.post(
+            "/api/ask", json={"question": "what is the plan", "item_id": foreign_item}
+        )
+        assert asked.status_code == 200
+        assert asked.json()["citations"] == []
+        _assert_no_leak(asked, other.leak, "scoped ask")
+        listed = viewer.client.get("/api/items?pinned=false")
+        _assert_no_leak(listed, other.leak, "filtered items")

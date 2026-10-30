@@ -301,6 +301,7 @@ class SearchHit(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=500)
     item_type: Optional[str] = Field(default=None, max_length=100)
+    item_id: Optional[int] = None
 
 
 class AskCitation(BaseModel):
@@ -311,6 +312,7 @@ class AskCitation(BaseModel):
     excerpt: str
     source_kind: str
     preview_url: Optional[str] = None
+    created_at: Optional[str] = None
     score: float
 
 
@@ -321,3 +323,5 @@ class AskResponse(BaseModel):
     citations: List[AskCitation]
     answer_kind: Literal["grounded_summary", "model_generated"]
     mode: Literal["llm_grounded", "extractive_fallback"] = "extractive_fallback"
+    time_window: Optional[dict] = None
+    scoped_item_id: Optional[int] = None

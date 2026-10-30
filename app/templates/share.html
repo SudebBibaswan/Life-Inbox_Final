@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Saving to Life Inbox</title>
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script>
+    try { if (localStorage.getItem('lifeInboxTheme') === 'light') document.documentElement.dataset.theme = 'light'; } catch (e) {}
+  </script>
+</head>
+<body>
+  <main class="share-wrap">
+    <div class="share-card" id="card" data-state="saving">
+      <img class="share-logo" src="/static/logo.svg" alt="" width="44" height="44" />
+      <h1 id="shareTitle">Saving…</h1>
+      <p id="shareText" class="muted">Adding this to your inbox.</p>
+      <div class="share-actions" id="shareActions" hidden>
+        <a class="share-btn" href="/#library">Open Library</a>
+        <button type="button" class="secondary" id="shareClose">Close</button>
+      </div>
+    </div>
+  </main>
+  <script>
+    (function () {
+      const p = new URLSearchParams(location.search);
+      const title = (p.get('title') || '').trim();
+      const text = (p.get('text') || '').trim();
+      const urlParam = (p.get('url') || '').trim();
+      const looksLikeUrl = function (s) { return /^https?:\/\/\S+$/i.test(s); };
+      const url = urlParam || (looksLikeUrl(text) ? text : '');
+      const card = document.getElementById('card');
+      const h = document.getElementById('shareTitle');
+      const t = document.getElementById('shareText');
+      const actions = document.getElementById('shareActions');
+      function done(state, heading, body) {
+        card.dataset.state = state; h.textContent = heading; t.textContent = body; actions.hidden = false;
+      }
+      async function save() {
+        if (!url && !text && !title) { done('error', 'Nothing to save', 'Share some text or a link to Life Inbox.'); return; }
+        try {
+          const res = url
+            ? await fetch('/api/items/url', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: url }) })
+            : await fetch('/api/items', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ raw_text: [title, text].filter(Boolean).join('\n\n').slice(0, 2000) }) });
+          if (res.status === 401) { done('error', 'Please sign in first', 'Open Life Inbox, sign in, then share again.'); return; }
+          if (!res.ok) { let d = 'Something went wrong. Please try again.'; try { const j = await res.json(); if (typeof j.detail === 'string') d = j.detail; } catch (e) {} done('error', 'Could not save', d); return; }
+          done('ok', 'Saved to your inbox', url ? 'The link was added to your Library.' : 'The note was added to your Library.');
+        } catch (e) {
+          done('error', 'Could not reach the app', 'Check that Life Inbox is running.');
+        }
+      }
+      document.getElementById('shareClose').addEventListener('click', function () { window.close(); history.length > 1 ? history.back() : (location.href = '/'); });
+      save();
+    })();
+  </script>
+</body>
+</html>

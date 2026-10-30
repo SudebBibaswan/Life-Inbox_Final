@@ -1,0 +1,15 @@
+{
+  "name": "Life Inbox",
+  "short_name": "Life Inbox",
+  "description": "Drop it in now. Sort it out later.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#030303",
+  "theme_color": "#030303",
+  "icons": [{ "src": "/static/logo.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }],
+  "share_target": {
+    "action": "/share",
+    "method": "GET",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  }
+}
