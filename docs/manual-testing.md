@@ -14,7 +14,7 @@ Open http://127.0.0.1:8000
 ## Core smoke (Milestone 1+)
 
 - [ ] Home page loads with capture box, analyze button, tasks, notes
-- [ ] Save a note → appears under Raw saved notes
+- [ ] Save a note → appears in Library
 - [ ] Edit a note → text updates; analysis status becomes stale if prior analysis existed
 - [ ] Delete a note → removed; linked orphan task disappears after analyze+delete
 - [ ] Analyze Entire Inbox → buckets, todos, priority view, mode shown
