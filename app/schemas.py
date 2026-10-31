@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import List, Literal, Optional, Set
 
 from pydantic import (
@@ -51,6 +52,22 @@ class InboxItemCreate(InboxItemText):
 
 class InboxItemUpdate(InboxItemText):
     pass
+
+
+class ImportRequest(BaseModel):
+    texts: List[str] = Field(min_length=1, max_length=500)
+
+
+class ImportResult(BaseModel):
+    imported: int
+    duplicates: int
+    too_long: int
+    empty: int
+
+
+class TaskBulkRequest(BaseModel):
+    ids: List[int] = Field(min_length=1, max_length=200)
+    action: Literal["complete", "reopen", "dismiss"]
 
 
 class InboxItem(BaseModel):
@@ -205,12 +222,26 @@ class TaskTimingConfirm(BaseModel):
     timing_text: Optional[str] = Field(default=None, max_length=200)
 
 
+def _require_iso_moment(value: str) -> str:
+    """Accept an ISO date or date-time; anything else would break the attention board later."""
+    cleaned = value.strip()
+    try:
+        datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("Use an ISO date such as 2030-01-31 or 2030-01-31T09:30:00") from exc
+    return cleaned
+
+
 class TaskSnoozeRequest(BaseModel):
     until: str = Field(min_length=8, max_length=32)
+
+    _check_until = field_validator("until")(_require_iso_moment)
 
 
 class TaskReminderRequest(BaseModel):
     reminder_at: str = Field(min_length=8, max_length=32)
+
+    _check_reminder = field_validator("reminder_at")(_require_iso_moment)
 
 
 class CalendarPreviewRequest(BaseModel):

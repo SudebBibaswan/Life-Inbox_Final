@@ -25,29 +25,25 @@
     <div class="scroll-progress" id="scrollProgress" aria-hidden="true"></div>
     <aside class="sidebar" aria-label="Primary">
       <a class="brand" href="#capture" aria-label="Life Inbox home">
-        <svg class="brand-mark" viewBox="0 0 48 48" width="28" height="28" aria-hidden="true">
+        <svg class="brand-mark" viewBox="0 0 120 120" width="28" height="28" aria-hidden="true">
           <defs>
-            <linearGradient id="lmT" x1="4" y1="0" x2="44" y2="48" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#8E86FF"/><stop offset="0.55" stop-color="#5B54E0"/><stop offset="1" stop-color="#2E2A8F"/></linearGradient>
-            <radialGradient id="lmH" cx="0.3" cy="0" r="0.9"><stop offset="0" stop-color="#fff" stop-opacity="0.34"/><stop offset="0.6" stop-color="#fff" stop-opacity="0"/></radialGradient>
-            <radialGradient id="lmO" cx="0.35" cy="0.3" r="0.8"><stop offset="0" stop-color="#FFE9A8"/><stop offset="1" stop-color="#FFA92E"/></radialGradient>
-            <linearGradient id="lmS" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#fff" stop-opacity="0"/><stop offset="0.5" stop-color="#fff" stop-opacity="0.65"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
-            <clipPath id="lmC"><rect width="48" height="48" rx="12.5"/></clipPath>
+            <linearGradient id="lmTile" x1="0" y1="0" x2="0" y2="120" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#1D1A2B"/><stop offset="1" stop-color="#08070D"/></linearGradient>
+            <radialGradient id="lmGlow" cx="60" cy="62" r="46" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#8B6CFF" stop-opacity="0.42"/><stop offset="1" stop-color="#8B6CFF" stop-opacity="0"/></radialGradient>
+            <linearGradient id="lmTray" x1="0" y1="70" x2="0" y2="100" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#D8D1FF"/></linearGradient>
+            <linearGradient id="lmSun" x1="40" y1="54" x2="80" y2="74" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#EDE6FF"/><stop offset="0.38" stop-color="#9B7BFF"/><stop offset="0.74" stop-color="#4F8DFF"/><stop offset="1" stop-color="#FF8DB6"/></linearGradient>
+            <linearGradient id="lmRay" x1="0" y1="14" x2="0" y2="44" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFB3CC"/><stop offset="1" stop-color="#9B7BFF"/></linearGradient>
+            <clipPath id="lmSky"><rect x="0" y="0" width="120" height="74"/></clipPath>
           </defs>
-          <g class="lm-tile">
-            <rect width="48" height="48" rx="12.5" fill="url(#lmT)"/>
-            <rect width="48" height="48" rx="12.5" fill="url(#lmH)"/>
-            <rect x="0.5" y="0.5" width="47" height="47" rx="12" fill="none" stroke="#fff" stroke-opacity="0.2"/>
-          </g>
-          <g transform="translate(0 1.5)">
-            <rect class="lm-tab" x="15" y="10" width="18" height="4.4" rx="2.2" fill="#fff" fill-opacity="0.6"/>
-            <rect class="lm-card" x="10" y="16" width="28" height="22" rx="5.5" fill="#fff"/>
-            <circle class="lm-dot" cx="17" cy="24" r="3.1" fill="url(#lmO)"/>
-            <rect class="lm-bar lm-bar1" x="22.5" y="22.3" width="11.5" height="3.4" rx="1.7" fill="#5B54E0"/>
-            <rect class="lm-bar lm-bar2" x="15.5" y="30" width="18.5" height="3.4" rx="1.7" fill="#5B54E0" fill-opacity="0.3"/>
-          </g>
-          <g clip-path="url(#lmC)"><rect class="lm-shine" x="-20" y="-6" width="16" height="60" fill="url(#lmS)"/></g>
+          <rect width="120" height="120" rx="32" fill="url(#lmTile)"/>
+          <rect class="lm-glow" width="120" height="120" rx="32" fill="url(#lmGlow)"/>
+          <rect x="0.75" y="0.75" width="118.5" height="118.5" rx="31.25" fill="none" stroke="#fff" stroke-opacity="0.12" stroke-width="1.5"/>
+          <g transform="rotate(-45 60 66)"><rect class="lm-ray lm-ray1" x="57.5" y="16" width="5" height="11" rx="2.5" fill="url(#lmRay)"/></g>
+          <g><rect class="lm-ray lm-ray2" x="57.5" y="16" width="5" height="11" rx="2.5" fill="url(#lmRay)"/></g>
+          <g transform="rotate(45 60 66)"><rect class="lm-ray lm-ray3" x="57.5" y="16" width="5" height="11" rx="2.5" fill="url(#lmRay)"/></g>
+          <g clip-path="url(#lmSky)"><path class="lm-sun" d="M40 74a20 20 0 0 1 40 0z" fill="url(#lmSun)"/></g>
+          <path d="M20 74h17a23 23 0 0 0 46 0h17v12a12 12 0 0 1-12 12H32a12 12 0 0 1-12-12z" fill="url(#lmTray)"/>
         </svg>
-        <span class="brand-name"><b>Life</b><span>Inbox</span></span>
+        <span class="brand-name" aria-hidden="true">life <i class="bn-mark"><i class="bn-dot"></i></i>ınbox</span>
       </a>
 
       <nav class="nav" id="nav">
@@ -100,7 +96,7 @@
             </div>
             <div class="acct-section">
               <div class="acct-label">Your data</div>
-              <div class="acct-row">
+              <div class="acct-row" title="Download everything you saved">
                 <span class="acct-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg></span>
                 <span class="acct-text">
                   <b>Export</b>
@@ -111,10 +107,21 @@
                   </span>
                 </span>
               </div>
-              <div class="acct-row">
+              <div class="acct-row" title="Bring in a Life Inbox JSON backup, or .md / .txt notes">
+                <span class="acct-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 19h14"/></svg></span>
+                <span class="acct-text">
+                  <b>Import</b>
+                  <small>Bring in a Life Inbox JSON backup, or .md / .txt notes</small>
+                  <span class="acct-chips">
+                    <button type="button" class="acct-chip" id="importButton">Choose files</button>
+                    <input type="file" id="importFile" accept=".json,.md,.txt,text/markdown,text/plain,application/json" multiple hidden />
+                  </span>
+                </span>
+              </div>
+              <div class="acct-row" title="Drag the button to your bookmarks bar to save any page">
                 <span class="acct-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-3.5L7 20V4z"/></svg></span>
                 <span class="acct-text">
-                  <b>Save from any page</b>
+                  <b>Save a page</b>
                   <small>Drag this to your bookmarks bar</small>
                   <span class="acct-chips"><a class="acct-chip acct-drag" id="bookmarkletLink" href="#" draggable="true" title="Drag me to your bookmarks bar">＋ Life Inbox</a></span>
                 </span>
@@ -143,9 +150,11 @@
     <main class="main" id="main">
       <!-- CAPTURE -->
       <section class="view" id="view-capture" data-view="capture" aria-labelledby="t-capture">
+        <div class="hero-aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+
         <header class="view-head">
           <h1 id="t-capture" class="rise">What’s on your <span class="shimmer">mind?</span></h1>
-          <p class="rise" style="--d: 0.2s">Drop it in now. Sort it out later.</p>
+          <p class="rise" style="--d: 0.2s">Drop it in now. Life Inbox sorts it out later.</p>
         </header>
 
         <div class="composer rise" style="--d: 0.4s">
@@ -159,10 +168,10 @@
 
           <div class="mode-panel is-active" data-mode="note">
             <label for="noteTitle" class="sr">Title</label>
-            <input id="noteTitle" class="note-title-input" type="text" maxlength="60" autocomplete="off" placeholder="Title (optional)" />
-            <textarea id="noteText" aria-label="Content" placeholder="Met Rohan yesterday. He recommended Atomic Habits. Need to order it this weekend…"></textarea>
+            <input id="noteTitle" class="note-title-input" type="text" maxlength="60" autocomplete="off" placeholder="Give it a title (optional)" />
+            <textarea id="noteText" aria-label="Content" placeholder="Met Rohan yesterday. He recommended Atomic Habits. Order it this weekend…"></textarea>
             <div class="composer-foot">
-              <span class="assure"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Saved exactly as you wrote it</span>
+              <span class="assure"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Your words stay exactly as you wrote them</span>
               <button id="addNoteButton" type="button" class="btn-shiny" onclick="addNote()">Save note</button>
             </div>
           </div>
@@ -171,7 +180,7 @@
             <label for="urlText" class="sr">Link</label>
             <input id="urlText" type="url" maxlength="2000" placeholder="https://example.com/article" />
             <div class="composer-foot">
-              <span class="hint">Public links only. We fetch the page for you.</span>
+              <span class="hint">Paste a public link. We read the page so you don’t have to.</span>
               <button id="addUrlButton" type="button" data-icon="bookmark" onclick="addUrl()">Save link</button>
             </div>
           </div>
@@ -180,7 +189,7 @@
             <label for="pdfFile" class="sr">PDF file</label>
             <input id="pdfFile" type="file" accept="application/pdf,.pdf" />
             <div class="composer-foot">
-              <span class="hint">Text-based PDFs. We read the text.</span>
+              <span class="hint">Text PDFs work best. We read them for you.</span>
               <button id="addPdfButton" type="button" data-icon="upload" onclick="addPdf()">Upload PDF</button>
             </div>
           </div>
@@ -189,7 +198,7 @@
             <label for="imageFile" class="sr">Image or screenshot</label>
             <input id="imageFile" type="file" accept="image/png,image/jpeg,image/webp,image/gif,.png,.jpg,.jpeg,.webp,.gif" />
             <div class="composer-foot">
-              <span class="hint">PNG, JPG, WebP or GIF.</span>
+              <span class="hint">Screenshots, photos, whiteboards. PNG, JPG, WebP or GIF.</span>
               <button id="addImageButton" type="button" data-icon="upload" onclick="addImage()">Upload image</button>
             </div>
           </div>
@@ -216,7 +225,6 @@
         </div>
 
         <p id="noteStatus" class="status muted" role="status" aria-live="polite"></p>
-
         <div class="ticker" id="ticker" hidden aria-label="Live inbox numbers">
           <div class="ticker-track" id="tickerTrack"></div>
         </div>
@@ -227,17 +235,17 @@
           <a class="feature reveal" href="#organize">
             <span class="f-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg></span>
             <h3>Organize</h3>
-            <p>Group everything into topics, priorities and tasks in one pass.</p>
+            <p>Turns a pile of notes into topics, priorities and to-dos in one pass.</p>
           </a>
           <a class="feature reveal" style="--d: 0.15s" href="#ask">
             <span class="f-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg></span>
             <h3>Ask</h3>
-            <p>Questions answered only from your own notes, with sources.</p>
+            <p>Ask in plain words. Answers come only from your notes, with sources.</p>
           </a>
           <a class="feature reveal" style="--d: 0.3s" href="#today">
             <span class="f-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg></span>
             <h3>Today</h3>
-            <p>What needs you now, what is coming, and what slipped.</p>
+            <p>What needs you now, what’s coming, and what slipped.</p>
           </a>
         </div>
       </section>
@@ -401,7 +409,7 @@
               <form id="topicForm" class="topic-form" onsubmit="createTopic(event)">
                 <label class="grow">
                   <span class="sr">New topic</span>
-                  <input id="topicName" maxlength="80" placeholder="New topic, e.g. Home projects" required />
+                  <input id="topicName" maxlength="80" placeholder="Name a new topic" required />
                 </label>
                 <button type="submit" class="secondary" data-icon="plus">Add</button>
               </form>
@@ -482,6 +490,8 @@
           <button type="button" role="tab" class="utab" data-status="completed" aria-selected="false">Completed <span class="tab-count" data-count-for="completed"></span></button>
           <button type="button" role="tab" class="utab" data-status="dismissed" aria-selected="false">Dismissed <span class="tab-count" data-count-for="dismissed"></span></button>
           <button type="button" role="tab" class="utab" data-status="all" aria-selected="false">All tasks <span class="tab-count" data-count-for="all"></span></button>
+          <i class="utab-ink" aria-hidden="true"></i>
+          <button type="button" class="bulk-toggle" id="bulkToggle" aria-pressed="false">Select</button>
         </div>
         <label for="taskStatusFilter" class="sr">Show</label>
         <select id="taskStatusFilter" hidden tabindex="-1" onchange="changeTaskStatusFilter()">
@@ -493,6 +503,12 @@
         <p id="taskStatus" class="status muted" role="status" aria-live="polite"></p>
         <div id="tasks"><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div></div>
       </section>
+      <div class="bulk-bar" id="bulkBar" role="toolbar" aria-label="Selected tasks" hidden>
+        <span class="bulk-count" id="bulkCount">0 selected</span>
+        <button type="button" data-bulk="complete">Complete</button>
+        <button type="button" data-bulk="dismiss">Dismiss</button>
+        <button type="button" data-bulk="cancel" class="ghost">Cancel</button>
+      </div>
       <footer class="foot">
         <span>Life Inbox · your notes, organized</span>
         <span class="foot-status" id="footStatus"><i class="foot-dot" id="footDot"></i><span id="footText">Checking status…</span></span>
@@ -517,7 +533,7 @@
 
   <div class="gate" id="authGate" hidden role="dialog" aria-modal="true" aria-labelledby="gateTitle">
     <div class="gate-card">
-      <div class="brand gate-brand"><img class="brand-mark" src="/static/logo.svg" alt="" width="28" height="28" /><span class="brand-name"><b>Life</b><span>Inbox</span></span></div>
+      <div class="brand gate-brand"><img class="brand-mark" src="/static/logo.svg" alt="" width="28" height="28" /><span class="brand-name" aria-hidden="true">life <i class="bn-mark"><i class="bn-dot"></i></i>ınbox</span></div>
       <h1 id="gateTitle">Welcome back</h1>
       <p class="gate-sub" id="gateSub">Sign in to open your inbox.</p>
       <div class="modes gate-tabs" role="tablist">

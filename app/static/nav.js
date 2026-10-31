@@ -1,4 +1,15 @@
 (function () {
+  // A reload must open at the top. Browsers restore the old scroll position after scripts run, so take that over
+  // and re-assert the top once the page has loaded, unless the person has already started scrolling.
+  try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch (e) { /* ignore */ }
+  let touchedScroll = false;
+  ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach(function (ev) {
+    window.addEventListener(ev, function () { touchedScroll = true; }, { passive: true, once: true });
+  });
+  function stayAtTop() { if (!touchedScroll && window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'instant' }); }
+  window.addEventListener('load', function () { stayAtTop(); setTimeout(stayAtTop, 250); setTimeout(stayAtTop, 900); });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) stayAtTop(); });
+
   // The page is drawn at 90% on large screens (CSS zoom); measured pixels have to be mapped back
   function zf() { const z = parseFloat(getComputedStyle(document.documentElement).zoom); return z > 0 ? z : 1; }
   const VIEWS = ['capture', 'library', 'ask', 'organize', 'today', 'tasks'];
@@ -103,13 +114,39 @@
   tasksLink.appendChild(badge);
   const taskFilter = document.getElementById('taskStatusFilter');
   const taskTabs = document.querySelectorAll('#taskTabs .utab');
+  const tabInk = document.querySelector('#taskTabs .utab-ink');
+  function moveTabInk() {
+    const active = document.querySelector('#taskTabs .utab.is-active');
+    if (!tabInk || !active || !active.offsetWidth) return;
+    const first = !tabInk.dataset.placed;
+    if (first) tabInk.style.transition = 'none';
+    tabInk.style.width = active.offsetWidth + 'px';
+    tabInk.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+    if (first) { tabInk.dataset.placed = '1'; void tabInk.offsetWidth; tabInk.style.transition = ''; }
+  }
   function paintTaskTabs() {
     taskTabs.forEach(function (tab) {
       const on = tab.dataset.status === taskFilter.value;
       tab.classList.toggle('is-active', on);
       tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      tab.tabIndex = on ? 0 : -1;
     });
+    moveTabInk();
   }
+  // Arrow keys move between the tabs, like a native tab list
+  document.getElementById('taskTabs').addEventListener('keydown', function (e) {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
+    const list = Array.prototype.slice.call(taskTabs);
+    const i = list.indexOf(document.activeElement);
+    if (i < 0) return;
+    e.preventDefault();
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + list.length) % list.length;
+    list[next].focus();
+    list[next].click();
+  });
+  window.addEventListener('resize', moveTabInk);
+  window.addEventListener('hashchange', function () { setTimeout(moveTabInk, 60); });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(moveTabInk);
   window.paintTaskTabs = paintTaskTabs;
   taskTabs.forEach(function (tab) {
     tab.addEventListener('click', function () {
@@ -121,8 +158,23 @@
   document.addEventListener('tasks:counts', function (e) {
     const counts = e.detail;
     document.querySelectorAll('#taskTabs .tab-count').forEach(function (el) {
-      el.textContent = counts[el.dataset.countFor];
+      const next = Number(counts[el.dataset.countFor]);
+      const prev = el.textContent === '' ? null : Number(el.textContent);
+      if (prev === next) return;
+      if (prev === null) {
+        // first paint: count up from zero so the numbers feel alive
+        const t0 = performance.now(), dur = 700;
+        (function frame(now) {
+          const k = Math.min(1, (now - t0) / dur);
+          el.textContent = Math.round(next * (1 - Math.pow(1 - k, 3)));
+          if (k < 1) requestAnimationFrame(frame);
+        })(t0);
+      } else {
+        el.textContent = next;
+        el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+      }
     });
+    setTimeout(moveTabInk, 0);
     badge.textContent = counts.open;
     badge.hidden = counts.open === 0;
   });
@@ -198,6 +250,20 @@
   });
   setTimeout(moveNavIndicator, 0);
   onScroll();
+
+  // Logo: the sun rises out of the tray and its rays light up, once on load and again on hover
+  (function () {
+    const mark = document.querySelector('.sidebar .brand-mark');
+    const brand = mark && mark.closest('.brand');
+    if (!mark || !brand) return;
+    function play() {
+      if (mark.classList.contains('lm-play')) return;
+      mark.classList.add('lm-play');
+      setTimeout(function () { mark.classList.remove('lm-play'); }, 1450);
+    }
+    setTimeout(play, 250);
+    brand.addEventListener('mouseenter', play);
+  })();
 
   // Capture heading: types itself out on every load. A soft wipe reveals it, a caret glides along.
   (function () {

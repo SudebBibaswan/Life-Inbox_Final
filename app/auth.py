@@ -244,6 +244,26 @@ def enforce_auth_rate_limit(request: Request, email: str) -> None:
     auth_limiter.check(f"email:{email.strip().lower()}")
 
 
+# Expensive calls (model, transcription, outbound fetch, large uploads), counted per signed-in
+# owner. Only enforced outside local mode, where one person's own laptop is the only user.
+cost_limiter = AttemptLimiter(max_attempts=60, window_seconds=600)
+
+
+def _cost_limits_enabled() -> bool:
+    return load_config(strict=False).environment != "local"
+
+
+def enforce_cost_limit(bucket: str) -> None:
+    from app.database import get_current_owner_id
+
+    if not _cost_limits_enabled():
+        return
+    owner_id = get_current_owner_id()
+    if owner_id is None:
+        return
+    cost_limiter.check(f"{bucket}:{owner_id}")
+
+
 def dev_login_user(email: str, display_name: Optional[str] = None) -> dict:
     config = load_config(strict=False)
     if not config.allow_dev_login:

@@ -41,7 +41,7 @@ function flipLayout(container, mutate) {
   const first = new Map(items.map(el => [el, el.getBoundingClientRect()]));
   mutate();
   items.forEach(el => {
-    if (getComputedStyle(el).display === 'none') return;
+    if (!el.isConnected || getComputedStyle(el).display === 'none') return;
     const a = first.get(el);
     const b = el.getBoundingClientRect();
     const dx = a.left - b.left;
@@ -93,12 +93,17 @@ function sleep(ms) {
 
 // Fold a card away smoothly before the list refreshes.
 function collapseCard(card) {
-  if (!card || card.classList.contains('leaving')) return;
-  card.style.height = `${card.offsetHeight}px`;
-  card.style.overflow = 'hidden';
-  void card.offsetHeight;
+  // Fade the card out, then take it out of the flow while its neighbours glide into the gap (transforms only).
+  // It stays in the DOM, so an Undo can bring it straight back.
+  if (!card || card.classList.contains('leaving')) return Promise.resolve();
   card.classList.add('leaving');
-  card.style.height = '0px';
+  return new Promise(resolve => {
+    setTimeout(() => {
+      const parent = card.parentElement;
+      if (parent && card.classList.contains('leaving')) flipLayout(parent, () => { card.style.display = 'none'; });
+      resolve();
+    }, 360);
+  });
 }
 
 function setButtonBusy(buttonId, busy, busyLabel, idleLabel) {
@@ -304,10 +309,24 @@ function clearItemFilters() {
   loadNotes();
 }
 
-function changeTaskStatusFilter() {
+let taskSwapToken = 0;
+async function changeTaskStatusFilter() {
   const status = document.getElementById('taskStatusFilter').value;
   updateUrl({task_status: status});
-  loadTasks();
+  const root = document.getElementById('tasks');
+  const token = ++taskSwapToken;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (root && !reduced && root.querySelector('.task, .panel')) {
+    // Hold the height so the page does not jump, let the old cards drift away, then flow the new ones in.
+    root.style.minHeight = root.offsetHeight + 'px';
+    root.classList.add('swap-out');
+    await sleep(230);
+    if (token !== taskSwapToken) return;
+  }
+  await loadTasks();
+  if (!root) return;
+  root.classList.remove('swap-out');
+  setTimeout(() => { if (token === taskSwapToken) root.style.minHeight = ''; }, 900);
 }
 
 async function fetchJson(url, options, friendlyError) {
@@ -1250,8 +1269,69 @@ function showEditNote(note, root) {
     setStatus('noteStatus', 'Edit cancelled.');
   });
 
-  actions.append(saveButton, cancelButton);
-  root.replaceChildren(titleInput, textarea, actions);
+  const historyPanel = document.createElement('div');
+  historyPanel.className = 'note-history';
+  historyPanel.hidden = true;
+  let historyLoaded = false;
+  const historyButton = actionButton('History', 'secondary', async () => {
+    historyPanel.hidden = !historyPanel.hidden;
+    historyButton.setAttribute('aria-expanded', String(!historyPanel.hidden));
+    if (historyPanel.hidden || historyLoaded) return;
+    historyPanel.textContent = 'Loading…';
+    try {
+      const versions = await fetchJson(`/api/items/${note.id}/history`, {}, 'Unable to load history.');
+      historyLoaded = true;
+      renderHistory(versions);
+    } catch {
+      historyPanel.textContent = 'Could not load earlier versions.';
+    }
+  });
+  historyButton.setAttribute('aria-expanded', 'false');
+
+  function renderHistory(versions) {
+    historyPanel.replaceChildren();
+    if (!versions.length) {
+      historyPanel.textContent = 'No earlier versions yet. They appear here after you edit.';
+      return;
+    }
+    versions.forEach((version) => {
+      const row = document.createElement('div');
+      row.className = 'history-row';
+      const when = document.createElement('span');
+      when.className = 'history-when';
+      when.textContent = timeAgo(version.created_at);
+      const preview = document.createElement('span');
+      preview.className = 'history-preview';
+      preview.textContent = version.raw_text.replace(/\s+/g, ' ').slice(0, 90);
+      preview.title = version.raw_text.slice(0, 600);
+      const restore = actionButton('Restore', 'secondary', async () => {
+        if (pendingNoteActions.has(note.id)) return;
+        pendingNoteActions.add(note.id);
+        restore.disabled = true;
+        try {
+          const restored = await fetchJson(
+            `/api/items/${note.id}/restore/${version.id}`,
+            {method: 'POST'},
+            'Unable to restore this version.'
+          );
+          LifeInboxPagination.afterLoadedNoteUpdated(itemPagination, restored);
+          root.replaceWith(renderNote(restored));
+          setStatus('noteStatus', 'Earlier version restored.');
+          await loadLatestAnalysis();
+        } catch {
+          restore.disabled = false;
+          setStatus('noteStatus', 'Could not restore that version.', true);
+        } finally {
+          pendingNoteActions.delete(note.id);
+        }
+      });
+      row.append(when, preview, restore);
+      historyPanel.append(row);
+    });
+  }
+
+  actions.append(saveButton, cancelButton, historyButton);
+  root.replaceChildren(titleInput, textarea, actions, historyPanel);
   textarea.focus();
 }
 
@@ -1712,37 +1792,43 @@ async function transitionTask(taskId, action, actions) {
     if (check) check.classList.add('pop');
   }
 
+  // Dismissing has nothing to celebrate: the card starts leaving the instant it is tapped while the request runs alongside.
+  const earlyExit = (action === 'dismiss' && card) ? collapseCard(card) : null;
+
   try {
     await fetchJson(
       `/api/tasks/${taskId}/${action}`,
       {method: 'POST'},
       'Unable to update task.'
     );
-    // Let the finish play (a beat to enjoy it), then fold the card away before the list refreshes.
-    const celebrate = card ? (action === 'complete' ? 1000 : 800) : 0;
+    // Finishing a task gets a short beat to enjoy it; everything else moves straight on.
+    const celebrate = card && action === 'complete' ? 800 : 0;
     await sleep(Math.max(0, celebrate - (performance.now() - startedAt)));
-    collapseCard(card);
-    await sleep(780);
+    await (earlyExit || collapseCard(card));
     const messages = {
       complete: 'Task completed.',
       dismiss: 'Task dismissed.',
       reopen: 'Task reopened.'
     };
+    // The toast arrives once the cards have settled, and the heavier refreshes wait until it has finished sliding in.
+    await new Promise(resolve => requestAnimationFrame(resolve));
     if (action === 'complete' || action === 'dismiss') offerUndo(messages[action], () => undoTask(taskId));
     else setStatus('taskStatus', messages[action]);
     const root = document.getElementById('tasks');
     const filter = document.getElementById('taskStatusFilter').value;
     if (card && root.contains(card) && filter !== 'all') {
-      // The card is already gone from this view: drop it without rebuilding the whole list.
-      card.remove();
-      if (!root.querySelector('.task')) {
-        root.innerHTML = `<div class="panel muted">${TASK_EMPTY_MESSAGE[filter] || 'No tasks in this view.'}</div>`;
-      }
-      refreshTaskCounts();
+      setTimeout(() => {
+        // The card is already gone from this view: drop it without rebuilding the whole list.
+        card.remove();
+        if (!root.querySelector('.task')) {
+          root.innerHTML = `<div class="panel muted">${TASK_EMPTY_MESSAGE[filter] || 'No tasks in this view.'}</div>`;
+        }
+        refreshTaskCounts();
+      }, 650);
     } else {
-      await loadTasks({quiet: true});
+      setTimeout(() => loadTasks({quiet: true}), 650);
     }
-    loadAttention({quiet: true});
+    setTimeout(() => loadAttention({quiet: true}), 700);
   } catch {
     setStatus(
       'taskStatus',
@@ -1752,7 +1838,7 @@ async function transitionTask(taskId, action, actions) {
     buttons.forEach(button => {
       button.disabled = false;
     });
-    if (card) card.classList.remove('done-anim', 'reopen-anim', 'is-updating');
+    if (card) { card.classList.remove('done-anim', 'reopen-anim', 'is-updating', 'leaving'); card.style.display = ''; }
     await loadTasks();
   } finally {
     pendingTaskActions.delete(taskId);
@@ -1800,9 +1886,11 @@ async function loadTasks(options) {
       return true;
     }
 
-    for (const task of tasks) {
-      root.appendChild(renderTask(task));
-    }
+    tasks.forEach((task, i) => {
+      const card = renderTask(task);
+      if (!quiet) card.style.animationDelay = `${Math.min(i, 9) * 55}ms`;
+      root.appendChild(card);
+    });
     return true;
   } catch {
     setStatus(
@@ -2438,20 +2526,25 @@ function renderFocusCard(item) {
   return card;
 }
 
-// Rebuild a list but let its height glide from the old size to the new one, so what sits below moves smoothly
+// Rebuild a list and let the sections below glide to their new place. Only transforms move, so the page
+// is laid out once instead of on every frame (the old height animation re-flowed the whole Today screen).
 function smoothSwap(root, rebuild) {
-  const before = root.offsetHeight;
+  const view = root.closest('.view') || document;
+  const followers = Array.from(view.querySelectorAll('.t-section, .weekly-card'))
+    .filter(el => !el.contains(root) && (root.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+  const before = followers.map(el => el.getBoundingClientRect().top);
   rebuild();
-  const after = root.offsetHeight;
-  if (!before || before === after) return;
-  root.style.height = `${before}px`;
-  root.style.overflow = 'hidden';
-  void root.offsetHeight;
-  root.style.transition = 'height 0.65s cubic-bezier(0.16, 1, 0.3, 1)';
-  root.style.height = `${after}px`;
-  const done = () => { root.style.height = ''; root.style.overflow = ''; root.style.transition = ''; };
-  root.addEventListener('transitionend', done, {once: true});
-  setTimeout(done, 800);
+  followers.forEach((el, i) => {
+    const dy = before[i] - el.getBoundingClientRect().top;
+    if (Math.abs(dy) < 1) return;
+    el.style.transition = 'none';
+    el.style.transform = `translateY(${dy}px)`;
+    requestAnimationFrame(() => {
+      el.style.transition = 'transform 0.6s cubic-bezier(0.32, 0.72, 0, 1)';
+      el.style.transform = '';
+      setTimeout(() => { el.style.transition = ''; }, 650);
+    });
+  });
 }
 
 function fillFocusList(rootId, metaId, items, emptyMessage, metaLabel, quiet) {
@@ -2530,6 +2623,7 @@ async function parkedAction(item, kind, row) {
     row.classList.remove('is-updating', 'leaving');
     row.style.height = '';
     row.style.overflow = '';
+    row.style.display = '';
     buttons.forEach(b => { b.disabled = false; });
     setStatus('taskStatus', 'We could not update this task. Please try again.', true);
   }
@@ -2642,7 +2736,7 @@ async function loadRevisit() {
           await fetchJson(`/api/items/${item.id}/keep`, {method: 'POST'}, 'Unable to update this note.');
           setTimeout(() => { row.remove(); loadRevisit(); }, 760);
         } catch {
-          row.classList.remove('leaving'); row.style.height = ''; row.style.overflow = ''; keep.disabled = false;
+          row.classList.remove('leaving'); row.style.height = ''; row.style.overflow = ''; row.style.display = ''; keep.disabled = false;
           setStatus('noteStatus', 'We could not update that note.', true);
         }
       });
@@ -2659,12 +2753,12 @@ async function loadRevisit() {
           if (settled) return;
           settled = true;
           try { await fetchJson(`/api/items/${item.id}`, {method: 'DELETE'}, 'Unable to delete note.'); row.remove(); loadRevisit(); loadNotes(); }
-          catch { row.classList.remove('leaving'); row.style.height = ''; row.style.overflow = ''; keep.disabled = letGo.disabled = false; setStatus('noteStatus', 'We could not delete that note.', true); }
+          catch { row.classList.remove('leaving'); row.style.height = ''; row.style.overflow = ''; row.style.display = ''; keep.disabled = letGo.disabled = false; setStatus('noteStatus', 'We could not delete that note.', true); }
         };
         offerUndo('Note deleted.', () => {
           if (settled) return;
           settled = true;
-          row.classList.remove('leaving'); row.style.height = ''; row.style.overflow = ''; keep.disabled = letGo.disabled = false;
+          row.classList.remove('leaving'); row.style.height = ''; row.style.overflow = ''; row.style.display = ''; keep.disabled = letGo.disabled = false;
         }, {duration: 6500, onClose: commit});
       });
       actions.append(keep, letGo);
@@ -2931,3 +3025,133 @@ window.addEventListener('popstate', () => {
   loadNotes();
   loadTasks();
 });
+
+
+/* ---------- Bulk select on the Tasks screen ---------- */
+(function bulkTasks() {
+  const view = document.getElementById('view-tasks');
+  const list = document.getElementById('tasks');
+  const toggle = document.getElementById('bulkToggle');
+  const bar = document.getElementById('bulkBar');
+  const count = document.getElementById('bulkCount');
+  if (!view || !list || !toggle || !bar) return;
+  const selected = new Set();
+
+  function paint() {
+    count.textContent = `${selected.size} selected`;
+    list.querySelectorAll('.task').forEach((card) => {
+      card.classList.toggle('is-selected', selected.has(Number(card.dataset.taskId)));
+    });
+    bar.querySelectorAll('[data-bulk="complete"],[data-bulk="dismiss"]').forEach((b) => { b.disabled = !selected.size; });
+  }
+
+  function setMode(on) {
+    view.classList.toggle('selecting', on);
+    toggle.setAttribute('aria-pressed', String(on));
+    toggle.textContent = on ? 'Done' : 'Select';
+    bar.hidden = !on;
+    if (!on) selected.clear();
+    paint();
+  }
+
+  toggle.addEventListener('click', () => setMode(!view.classList.contains('selecting')));
+
+  list.addEventListener('click', (event) => {
+    if (!view.classList.contains('selecting')) return;
+    const card = event.target.closest('.task');
+    if (!card) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const id = Number(card.dataset.taskId);
+    if (selected.has(id)) selected.delete(id); else selected.add(id);
+    paint();
+  }, true);
+
+  // The list is rebuilt after loads; keep the highlight in step.
+  new MutationObserver(() => paint()).observe(list, {childList: true});
+
+  bar.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-bulk]');
+    if (!button) return;
+    const action = button.dataset.bulk;
+    if (action === 'cancel') { setMode(false); return; }
+    if (!selected.size) return;
+    const ids = [...selected];
+    bar.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    try {
+      await fetchJson(
+        '/api/tasks/bulk',
+        {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ids, action})},
+        'Unable to update tasks.'
+      );
+      const verb = action === 'complete' ? 'completed' : 'dismissed';
+      if (window.lifeInboxToast) window.lifeInboxToast(`${ids.length} task${ids.length === 1 ? '' : 's'} ${verb}.`);
+      setMode(false);
+      await loadTasks({quiet: true});
+    } catch {
+      setStatus('taskStatus', 'Could not update the selected tasks. Nothing was changed.', true);
+      paint();
+    } finally {
+      bar.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+      paint();
+    }
+  });
+})();
+
+
+/* ---------- Import notes from files ---------- */
+(function importNotes() {
+  const button = document.getElementById('importButton');
+  const input = document.getElementById('importFile');
+  if (!button || !input) return;
+  button.addEventListener('click', () => input.click());
+
+  async function textsFrom(file) {
+    const body = await file.text();
+    if (/\.json$/i.test(file.name)) {
+      const data = JSON.parse(body);
+      const items = Array.isArray(data.items) ? data.items : [];
+      return items
+        .filter((item) => item && item.item_type === 'text' && typeof item.raw_text === 'string')
+        .map((item) => item.raw_text);
+    }
+    const name = file.name.replace(/\.[^.]+$/, '');
+    return [body.trim().startsWith('#') ? body : `${name}\n${body}`];
+  }
+
+  input.addEventListener('change', async () => {
+    const files = [...input.files];
+    input.value = '';
+    if (!files.length) return;
+    const texts = [];
+    try {
+      for (const file of files) {
+        if (file.size > 2_000_000) throw new Error('too big');
+        texts.push(...await textsFrom(file));
+      }
+    } catch {
+      if (window.lifeInboxToast) window.lifeInboxToast('Could not read that file. Use a Life Inbox JSON export, or .md / .txt notes.');
+      return;
+    }
+    if (!texts.length) {
+      if (window.lifeInboxToast) window.lifeInboxToast('Nothing to import in those files.');
+      return;
+    }
+    try {
+      const result = await fetchJson(
+        '/api/import',
+        {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({texts: texts.slice(0, 500)})},
+        'Unable to import.'
+      );
+      const skipped = result.duplicates + result.too_long + result.empty;
+      const note = `Imported ${result.imported} note${result.imported === 1 ? '' : 's'}`
+        + (skipped ? `, skipped ${skipped} (already saved, empty, or over ${NOTE_TEXT_MAX} characters).` : '.');
+      if (window.lifeInboxToast) window.lifeInboxToast(note);
+      if (result.imported) {
+        if (typeof loadNotes === 'function') await loadNotes();
+      }
+    } catch {
+      if (window.lifeInboxToast) window.lifeInboxToast('Import failed. Nothing was added.');
+    }
+  });
+})();

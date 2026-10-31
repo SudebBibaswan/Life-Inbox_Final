@@ -161,3 +161,144 @@ def test_share_page_and_manifest_are_served(env):
     assert manifest.status_code == 200
     assert manifest.headers["content-type"].startswith("application/manifest+json")
     assert manifest.json()["share_target"]["action"] == "/share"
+
+
+def test_note_history_lists_earlier_texts_and_restores_them(env):
+    client, _ = env
+    note = client.post("/api/items", json={"raw_text": "First draft"}).json()
+    client.put(f"/api/items/{note['id']}", json={"raw_text": "Second draft"})
+    client.put(f"/api/items/{note['id']}", json={"raw_text": "Second draft"})  # no change, no version
+    client.put(f"/api/items/{note['id']}", json={"raw_text": "Third draft"})
+
+    history = client.get(f"/api/items/{note['id']}/history").json()
+    assert [v["raw_text"] for v in history] == ["Second draft", "First draft"]
+
+    restored = client.post(f"/api/items/{note['id']}/restore/{history[1]['id']}")
+    assert restored.status_code == 200
+    assert restored.json()["raw_text"] == "First draft"
+    # The text that was replaced by the restore is itself kept, so a restore can be undone.
+    after = client.get(f"/api/items/{note['id']}/history").json()
+    assert after[0]["raw_text"] == "Third draft"
+
+    assert client.post(f"/api/items/{note['id']}/restore/9999").status_code == 404
+    assert client.get("/api/items/9999/history").status_code == 404
+
+
+def test_deleting_a_note_removes_its_history(env):
+    client, database = env
+    note = client.post("/api/items", json={"raw_text": "One"}).json()
+    client.put(f"/api/items/{note['id']}", json={"raw_text": "Two"})
+    assert client.delete(f"/api/items/{note['id']}").status_code == 204
+    with database.SessionLocal() as session:
+        assert session.query(database.ItemVersionRecord).count() == 0
+
+
+def test_bulk_task_actions_change_many_tasks_and_skip_unknown_ids(env):
+    client, _ = env
+    client.post("/api/items", json={"raw_text": "Call the dentist tomorrow. Pay the electricity bill Friday."})
+    client.post("/api/items", json={"raw_text": "Email Priya the budget. Book flights for March."})
+    client.post("/api/analyze")
+    ids = [t["id"] for t in client.get("/api/tasks").json()]
+    assert len(ids) >= 2
+
+    done = client.post("/api/tasks/bulk", json={"ids": ids[:2] + [9999], "action": "complete"})
+    assert done.status_code == 200
+    assert sorted(t["id"] for t in done.json()) == sorted(ids[:2])
+    assert all(t["status"] == "completed" for t in done.json())
+
+    reopened = client.post("/api/tasks/bulk", json={"ids": ids[:2], "action": "reopen"})
+    assert all(t["status"] == "open" for t in reopened.json())
+
+    gone = client.post("/api/tasks/bulk", json={"ids": ids[:1], "action": "dismiss"}).json()
+    assert gone[0]["status"] == "dismissed"
+
+    assert client.post("/api/tasks/bulk", json={"ids": [], "action": "complete"}).status_code == 422
+    assert client.post("/api/tasks/bulk", json={"ids": ids[:1], "action": "explode"}).status_code == 422
+
+
+def test_reminder_and_snooze_reject_text_that_is_not_a_date(env):
+    client, _ = env
+    client.post("/api/items", json={"raw_text": "Call the dentist tomorrow."})
+    client.post("/api/analyze")
+    task_id = client.get("/api/tasks").json()[0]["id"]
+    assert client.post(f"/api/tasks/{task_id}/reminder", json={"reminder_at": "garbage-text"}).status_code == 422
+    assert client.post(f"/api/tasks/{task_id}/snooze", json={"until": "not-a-date!!"}).status_code == 422
+    assert client.post(f"/api/tasks/{task_id}/reminder", json={"reminder_at": "2030-01-02T09:30:00"}).status_code == 200
+    assert client.post(f"/api/tasks/{task_id}/snooze", json={"until": "2030-01-05"}).status_code == 200
+    assert client.get("/api/attention").status_code == 200
+
+
+def test_item_date_filters_reject_impossible_dates(env):
+    client, _ = env
+    assert client.get("/api/items?created_after=2026-13-45").status_code == 422
+    assert client.get("/api/items?created_before=2026-02-30").status_code == 422
+    assert client.get("/api/items?created_after=2026-02-28").status_code == 200
+
+
+def test_time_window_survives_odd_years_and_january_rollover():
+    assert parse_time_window("what did I save in march 0000", today=date(2026, 1, 15)) is None
+    assert parse_time_window("in march 99999", today=date(2026, 1, 15)) is None
+    window = parse_time_window("last month", today=date(2026, 1, 15))
+    assert (window.after, window.before) == ("2025-12-01", "2026-01-01")
+    assert parse_time_window("in december", today=date(2026, 1, 15)).after == "2025-12-01"
+
+
+def test_healthz_reports_ready_when_the_database_answers(env):
+    client, _ = env
+    response = client.get("/healthz")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_expensive_endpoints_are_limited_per_owner_outside_local_mode(env, monkeypatch):
+    client, _ = env
+    import app.auth as auth
+
+    monkeypatch.setattr(auth, "_cost_limits_enabled", lambda: True)
+    monkeypatch.setattr(auth, "cost_limiter", auth.AttemptLimiter(max_attempts=2, window_seconds=600))
+    client.post("/api/items", json={"raw_text": "Call the dentist tomorrow."})
+    assert client.post("/api/analyze").status_code == 200
+    assert client.post("/api/analyze").status_code == 200
+    third = client.post("/api/analyze")
+    assert third.status_code == 429
+    assert "Retry-After" in third.headers
+    # A different expensive bucket has its own allowance.
+    assert client.post("/api/ask", json={"question": "what is planned"}).status_code == 200
+
+
+def test_storage_path_check_rejects_a_sibling_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("LIFE_INBOX_UPLOAD_DIR", str(tmp_path / "uploads"))
+    from app.capture import storage
+
+    (tmp_path / "uploads").mkdir()
+    (tmp_path / "uploads-evil").mkdir()
+    (tmp_path / "uploads-evil" / "x.txt").write_text("secret")
+    with pytest.raises(ValueError):
+        storage.resolve_storage_path("../uploads-evil/x.txt")
+
+
+def test_import_adds_new_notes_and_skips_copies_empties_and_oversize(env):
+    client, _ = env
+    client.post("/api/items", json={"raw_text": "Already here"})
+    body = {"texts": ["Already here", "A fresh note", "  ", "x" * 2001, "A fresh note", "Another one"]}
+    result = client.post("/api/import", json=body)
+    assert result.status_code == 200
+    assert result.json() == {"imported": 2, "duplicates": 2, "too_long": 1, "empty": 1}
+    texts = sorted(i["raw_text"] for i in client.get("/api/items").json())
+    assert texts == ["A fresh note", "Already here", "Another one"]
+    assert client.post("/api/import", json={"texts": []}).status_code == 422
+
+
+def test_static_files_are_always_revalidated_so_releases_never_mix(env):
+    client, _ = env
+    assert client.get("/static/styles.css").headers["cache-control"] == "no-cache"
+    assert client.get("/static/app.js").headers["cache-control"] == "no-cache"
+    assert client.get("/api/health").headers["cache-control"] == "no-store"
+
+
+def test_page_links_to_versioned_assets_so_browsers_never_keep_old_ones(env):
+    client, _ = env
+    html = client.get("/").text
+    assert "/static/styles.css?v=" in html
+    assert "/static/app.js?v=" in html
+    assert client.get("/static/styles.css?v=anything").status_code == 200

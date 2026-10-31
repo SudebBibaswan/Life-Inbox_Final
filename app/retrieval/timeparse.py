@@ -72,6 +72,8 @@ def parse_time_window(question: str, *, today: date) -> Optional[TimeWindow]:
         if month:
             if match.group(2):
                 year = int(match.group(2))
+                if not 1900 <= year <= 2200:
+                    return None
             else:
                 year = today.year if month <= today.month else today.year - 1
             start = _month_start(year, month)

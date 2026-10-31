@@ -121,6 +121,21 @@ class InboxItemRecord(Base):
     updated_at = Column(Text, nullable=True)
 
 
+class ItemVersionRecord(Base):
+    """A previous text of a note. Owned through its parent item (no owner column)."""
+
+    __tablename__ = "item_versions"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    item_id = Column(Integer, ForeignKey("inbox_items.id"), nullable=False, index=True)
+    raw_text = Column(Text, nullable=False)
+    created_at = Column(Text, nullable=False)
+
+
+MAX_ITEM_VERSIONS = 30
+
+
 class AnalysisRunRecord(Base):
     __tablename__ = "analysis_runs"
     __table_args__ = {"sqlite_autoincrement": True}
@@ -728,6 +743,44 @@ def export_markdown(data: dict) -> str:
     return "\n".join(lines)
 
 
+def import_text_items(texts: list[str], max_length: int = 2000) -> dict:
+    """Add notes from a file the person chose. Exact copies of notes they already have are skipped."""
+    owner_id = require_owner_id()
+    now = datetime.now(timezone.utc).isoformat()
+    result = {"imported": 0, "duplicates": 0, "too_long": 0, "empty": 0}
+    with SessionLocal() as session:
+        seen = set(
+            session.scalars(
+                select(InboxItemRecord.raw_text).where(
+                    InboxItemRecord.owner_user_id == owner_id,
+                    InboxItemRecord.item_type == TEXT_ITEM_TYPE,
+                )
+            ).all()
+        )
+        for raw in texts:
+            text = (raw or "").strip()
+            if not text:
+                result["empty"] += 1
+            elif len(text) > max_length:
+                result["too_long"] += 1
+            elif text in seen:
+                result["duplicates"] += 1
+            else:
+                session.add(
+                    InboxItemRecord(
+                        item_type=TEXT_ITEM_TYPE,
+                        raw_text=text,
+                        processing_status=READY_STATUS,
+                        owner_user_id=owner_id,
+                        created_at=now,
+                    )
+                )
+                seen.add(text)
+                result["imported"] += 1
+        session.commit()
+    return result
+
+
 def add_item_to_db(raw_text: str) -> dict:
     now = datetime.now(timezone.utc).isoformat()
     owner_id = require_owner_id()
@@ -863,7 +916,63 @@ def update_item_in_db(item_id: int, raw_text: str) -> Optional[dict]:
         if item is None or item.item_type != TEXT_ITEM_TYPE:
             return None
 
+        _snapshot_item_text(session, item, raw_text)
         item.raw_text = raw_text
+        item.updated_at = datetime.now(timezone.utc).isoformat()
+        session.commit()
+        return _item_to_dict(item)
+
+
+def _snapshot_item_text(session, item: "InboxItemRecord", new_text: str) -> None:
+    """Keep the text being replaced, so an edit can always be undone later."""
+    if (item.raw_text or "") == (new_text or "") or not (item.raw_text or "").strip():
+        return
+    session.add(
+        ItemVersionRecord(
+            item_id=item.id,
+            raw_text=item.raw_text,
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+    )
+    session.flush()
+    old = session.scalars(
+        select(ItemVersionRecord.id)
+        .where(ItemVersionRecord.item_id == item.id)
+        .order_by(ItemVersionRecord.id.desc())
+        .offset(MAX_ITEM_VERSIONS)
+    ).all()
+    for version_id in old:
+        session.delete(session.get(ItemVersionRecord, version_id))
+
+
+def list_item_versions(item_id: int) -> Optional[list[dict]]:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        item = _owned_item(session, item_id, owner_id)
+        if item is None or item.item_type != TEXT_ITEM_TYPE:
+            return None
+        rows = session.scalars(
+            select(ItemVersionRecord)
+            .where(ItemVersionRecord.item_id == item_id)
+            .order_by(ItemVersionRecord.id.desc())
+        ).all()
+        return [
+            {"id": r.id, "raw_text": r.raw_text, "created_at": r.created_at}
+            for r in rows
+        ]
+
+
+def restore_item_version(item_id: int, version_id: int) -> Optional[dict]:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        item = _owned_item(session, item_id, owner_id)
+        if item is None or item.item_type != TEXT_ITEM_TYPE:
+            return None
+        version = session.get(ItemVersionRecord, version_id)
+        if version is None or version.item_id != item_id:
+            return None
+        _snapshot_item_text(session, item, version.raw_text)
+        item.raw_text = version.raw_text
         item.updated_at = datetime.now(timezone.utc).isoformat()
         session.commit()
         return _item_to_dict(item)
@@ -913,6 +1022,10 @@ def delete_item_from_db(item_id: int) -> bool:
         insight = session.get(ItemInsightRecord, item_id)
         if insight is not None:
             session.delete(insight)
+        for version in session.scalars(
+            select(ItemVersionRecord).where(ItemVersionRecord.item_id == item_id)
+        ).all():
+            session.delete(version)
         _remove_orphan_tasks(session, [item_id])
         storage_path = item.storage_path
         session.delete(item)

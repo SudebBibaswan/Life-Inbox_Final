@@ -1,14 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" role="img" aria-label="Life Inbox">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="Life Inbox">
   <defs>
-    <linearGradient id="t" x1="4" y1="0" x2="44" y2="48" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#8E86FF"/>
-      <stop offset="1" stop-color="#3A35A8"/>
+    <linearGradient id="liTile" x1="0" y1="0" x2="0" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1D1A2B"/>
+      <stop offset="1" stop-color="#08070D"/>
+    </linearGradient>
+    <radialGradient id="liGlow" cx="60" cy="62" r="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8B6CFF" stop-opacity="0.42"/>
+      <stop offset="1" stop-color="#8B6CFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="liTray" x1="0" y1="70" x2="0" y2="100" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#D8D1FF"/>
+    </linearGradient>
+    <linearGradient id="liSun" x1="40" y1="54" x2="80" y2="74" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#EDE6FF"/>
+      <stop offset="0.38" stop-color="#9B7BFF"/>
+      <stop offset="0.74" stop-color="#4F8DFF"/>
+      <stop offset="1" stop-color="#FF8DB6"/>
+    </linearGradient>
+    <linearGradient id="liRay" x1="0" y1="14" x2="0" y2="44" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFB3CC"/>
+      <stop offset="1" stop-color="#9B7BFF"/>
     </linearGradient>
   </defs>
-  <rect width="48" height="48" rx="12.5" fill="url(#t)"/>
-  <rect x="14" y="9.5" width="20" height="5" rx="2.5" fill="#FFFFFF" fill-opacity="0.6"/>
-  <rect x="9" y="16.5" width="30" height="24" rx="6" fill="#FFFFFF"/>
-  <circle cx="17.5" cy="25" r="4" fill="#FFB02E"/>
-  <rect x="24" y="22.6" width="10.5" height="4.8" rx="2.4" fill="#5B54E0"/>
-  <rect x="16" y="31.5" width="18.5" height="4.2" rx="2.1" fill="#5B54E0" fill-opacity="0.3"/>
+  <rect width="120" height="120" rx="32" fill="url(#liTile)"/>
+  <rect width="120" height="120" rx="32" fill="url(#liGlow)"/>
+  <rect x="0.75" y="0.75" width="118.5" height="118.5" rx="31.25" fill="none" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
+  <rect x="57.5" y="16" width="5" height="11" rx="2.5" fill="url(#liRay)" transform="rotate(-45 60 66)"/>
+  <rect x="57.5" y="16" width="5" height="11" rx="2.5" fill="url(#liRay)"/>
+  <rect x="57.5" y="16" width="5" height="11" rx="2.5" fill="url(#liRay)" transform="rotate(45 60 66)"/>
+  <path d="M40 74a20 20 0 0 1 40 0z" fill="url(#liSun)"/>
+  <path d="M20 74h17a23 23 0 0 0 46 0h17v12a12 12 0 0 1-12 12H32a12 12 0 0 1-12-12z" fill="url(#liTray)"/>
 </svg>

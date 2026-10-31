@@ -987,8 +987,8 @@ html[data-theme="light"] .note:hover { box-shadow: 0 26px 50px -26px rgba(20, 20
 .toast {
   display: flex; align-items: center; gap: 10px; padding: 10px 18px 10px 12px; border-radius: 999px; pointer-events: auto; cursor: pointer;
   background: var(--glass-strong); border: 1px solid var(--border-strong); color: var(--ink); font-size: 14px; font-weight: 400;
-  backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%);
-  box-shadow: var(--shadow-md); animation: toast-in 0.55s var(--ease) both;
+  backdrop-filter: blur(14px) saturate(150%); -webkit-backdrop-filter: blur(14px) saturate(150%);
+  box-shadow: var(--shadow-md); animation: toast-in 0.55s var(--ease) both; will-change: transform, opacity;
 }
 .toast.out { animation: toast-out 0.38s var(--ease) both; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(16px) scale(0.94); } to { opacity: 1; transform: none; } }
@@ -1046,7 +1046,7 @@ button.ok { animation: ok-pop 0.5s var(--ease); }
 
 /* A finished card folds away */
 .task, .focus-card { transition: height 0.42s var(--ease), opacity 0.3s var(--ease), transform 0.42s var(--ease), padding 0.42s var(--ease), border-width 0.42s var(--ease), box-shadow 0.5s var(--ease), border-color 0.5s var(--ease), background 0.5s var(--ease); }
-.task.leaving, .focus-card.leaving { opacity: 0 !important; transform: translateX(22px) scale(0.97) !important; padding-top: 0; padding-bottom: 0; border-width: 0; margin: 0; }
+.task.leaving, .focus-card.leaving, .parked-row.leaving { opacity: 0 !important; transform: translateY(-4px) scale(0.97) !important; pointer-events: none; will-change: transform, opacity; }
 
 /* Screens cross-fade; the nav pill stays live so its highlight keeps sliding */
 .sidebar { view-transition-name: navpill; }
@@ -1147,7 +1147,7 @@ html[data-theme="light"] .task:hover, html[data-theme="light"] .focus-card:hover
 
 /* Completing: ring, confetti dots, the title gets struck through, the card glows green, then slides away */
 /* The leaving card eases out slowly: fade, slide and fold */
-.task.leaving, .focus-card.leaving { transition: opacity 0.6s var(--glide), transform 0.7s var(--glide), height 0.7s var(--glide) 0.08s, padding 0.7s var(--glide) 0.08s, margin 0.7s var(--glide) 0.08s, border-width 0.7s var(--glide) 0.08s !important; }
+.task.leaving, .focus-card.leaving, .parked-row.leaving { transition: opacity 0.34s var(--ios), transform 0.4s var(--ios) !important; }
 .task.done-anim, .focus-card.done-anim { transition: background-color 0.7s ease, border-color 0.7s ease, box-shadow 0.8s ease, transform 0.7s var(--glide) !important;
   border-color: rgba(16, 185, 129, 0.5); background-image: none;
   background-color: color-mix(in srgb, var(--ok) 8%, var(--surface));
@@ -1218,6 +1218,12 @@ html:not([data-theme="light"]) button:not(.secondary):not(.ghost):not(.danger):n
 button.btn-shiny .btn-ico { width: 15px; height: 15px; margin: -2px 8px 0 -2px; vertical-align: middle; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; transition: transform 0.5s var(--rise); }
 button.btn-shiny:hover .btn-ico { transform: translateX(-2px) scale(1.15) rotate(-8deg); }
 .searchbar button.btn-shiny { padding: 11px 26px; }
+/* Entrance must land on the card's real opacity, otherwise finished cards flash bright and grey out when it ends */
+.task { --task-op: 1; }
+.task[data-status="completed"] { --task-op: 0.62; }
+.task[data-status="dismissed"] { --task-op: 0.55; }
+@keyframes taskIn { from { opacity: 0; transform: translateY(12px); } to { opacity: var(--task-op); transform: none; } }
+#tasks .task:not(.done-anim) { animation-name: taskIn; }
 /* A quiet rebuild (after finishing a task) must not replay the entrance animation */
 #tasks.no-enter .task, #tasks.no-enter .panel { animation: none !important; }
 
@@ -1302,6 +1308,8 @@ button.btn-shiny:hover .btn-ico { transform: translateX(-2px) scale(1.15) rotate
 @property --p { syntax: "<percentage>"; inherits: false; initial-value: 130%; }
 @keyframes heroShow { to { opacity: 1; } }
 html.hero-intro #t-capture:not(.split) { opacity: 0; animation: heroShow 0s 3s forwards; }
+/* The typing mask only paints inside the box; give it room for descenders (y, g, p), plus air before the subtitle */
+#t-capture { padding-bottom: 0.24em; margin-bottom: 0.08em; }
 #t-capture.split:not(.typed) {
   -webkit-mask-image: linear-gradient(90deg, #000 calc(var(--p) - 2.2%), transparent calc(var(--p) + 0.4%));
   mask-image: linear-gradient(90deg, #000 calc(var(--p) - 2.2%), transparent calc(var(--p) + 0.4%));
@@ -2043,6 +2051,249 @@ input:focus-visible, textarea:focus-visible, select:focus-visible, .note-title-i
 .note-title-input:focus, .note-title-input:focus-visible { border: 0 !important; border-bottom: 1px solid color-mix(in srgb, var(--accent-strong) 45%, var(--border)) !important; box-shadow: none !important; outline: none !important; }
 .composer textarea:focus, .composer textarea:focus-visible, .searchbar input:focus, .ask-field input:focus { border-color: transparent !important; box-shadow: none !important; outline: none !important; }
 .note-title-input { transition: border-color 0.35s ease; }
+
+/* ======================================================================
+   Light theme, natural: cool paper white, near-black ink, hairline borders and soft neutral
+   shadows. Colour only; nothing here changes size or position.
+   ====================================================================== */
+html[data-theme="light"] {
+  --bg: #f5f5f7; --ink: #1d1d1f; --muted: #6e6e73;
+  --surface: rgba(255, 255, 255, 0.92); --surface-2: rgba(0, 0, 0, 0.04); --raise: #ffffff;
+  --glass: rgba(255, 255, 255, 0.72); --glass-strong: rgba(255, 255, 255, 0.9);
+  --border: rgba(0, 0, 0, 0.07); --border-strong: rgba(0, 0, 0, 0.12); --hover-border: rgba(0, 0, 0, 0.2);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04), 0 6px 18px -10px rgba(0, 0, 0, 0.1);
+  --shadow-md: 0 22px 44px -24px rgba(0, 0, 0, 0.2), 0 0 0 1px rgba(0, 0, 0, 0.04);
+  --shimmer-a: #1d1d1f; --shimmer-m: #2c2c3c; --shimmer-b: #3b3b57;
+}
+html[data-theme="light"] body { background: radial-gradient(900px 380px at 50% -10%, rgba(120, 110, 210, 0.07), transparent 70%), linear-gradient(180deg, #f6f6f8 0, #f3f3f5 100%); }
+html[data-theme="light"] .orb { opacity: 0.07; }
+html[data-theme="light"] #view-capture::before { background: radial-gradient(closest-side, rgba(140, 130, 220, 0.2), rgba(110, 170, 220, 0.1) 60%, transparent); }
+html[data-theme="light"] #view-capture::after { background: radial-gradient(closest-side, rgba(240, 160, 190, 0.18), rgba(250, 200, 110, 0.08) 65%, transparent); }
+
+html[data-theme="light"] .sidebar { background: rgba(255, 255, 255, 0.74); border-color: rgba(0, 0, 0, 0.07); box-shadow: 0 10px 30px -18px rgba(0, 0, 0, 0.18), 0 1px 2px rgba(0, 0, 0, 0.05); }
+html[data-theme="light"] .sidebar.scrolled { background: rgba(255, 255, 255, 0.86); box-shadow: 0 12px 32px -16px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.06); }
+html[data-theme="light"] .nav { background: rgba(0, 0, 0, 0.04); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.04); }
+html[data-theme="light"] .nav-indicator { box-shadow: 0 4px 12px -6px rgba(0, 0, 0, 0.25), 0 1px 2px rgba(0, 0, 0, 0.08), inset 0 0 0 1px rgba(0, 0, 0, 0.04); }
+html[data-theme="light"] .searchbar, html[data-theme="light"] .ask-field { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 28px -18px rgba(0, 0, 0, 0.2); }
+html[data-theme="light"] .composer { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 26px 56px -32px rgba(60, 60, 110, 0.35); }
+
+/* Cards: white, hairline border, a whisper of their own colour */
+html[data-theme="light"] .note { background: linear-gradient(150deg, color-mix(in srgb, var(--kind) 6%, #fff) 0%, #fff 62%); border-color: color-mix(in srgb, var(--kind) 13%, rgba(0, 0, 0, 0.05)); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 14px 28px -22px rgba(0, 0, 0, 0.22); }
+html[data-theme="light"] .note:hover { background: linear-gradient(150deg, color-mix(in srgb, var(--kind) 9%, #fff) 0%, #fff 62%); border-color: color-mix(in srgb, var(--kind) 24%, rgba(0, 0, 0, 0.06)); box-shadow: 0 28px 48px -28px rgba(0, 0, 0, 0.28); }
+html[data-theme="light"] .focus-card, html[data-theme="light"] .task { background: linear-gradient(100deg, color-mix(in srgb, var(--prio) 6%, #fff) 0%, #fff 44%) !important; border-color: color-mix(in srgb, var(--prio) 9%, rgba(0, 0, 0, 0.06)); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 26px -20px rgba(0, 0, 0, 0.2); }
+html[data-theme="light"] .cluster, html[data-theme="light"] .ins-card, html[data-theme="light"] .insight, html[data-theme="light"] .source, html[data-theme="light"] .feature { background: rgba(255, 255, 255, 0.94); border-color: rgba(0, 0, 0, 0.06); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 12px 26px -20px rgba(0, 0, 0, 0.2); }
+html[data-theme="light"] .cluster:hover, html[data-theme="light"] .feature:hover { background: #fff; box-shadow: 0 24px 44px -26px rgba(0, 0, 0, 0.26); border-color: rgba(0, 0, 0, 0.1); }
+html[data-theme="light"] .weekly-card, html[data-theme="light"] .parked-row, html[data-theme="light"] .pin-card { background: rgba(255, 255, 255, 0.96) !important; border-color: rgba(0, 0, 0, 0.06); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 10px 24px -20px rgba(0, 0, 0, 0.18); }
+html[data-theme="light"] .wk-stat { background: rgba(0, 0, 0, 0.035) !important; }
+html[data-theme="light"] .fchip, html[data-theme="light"] button.secondary { background: rgba(255, 255, 255, 0.9); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.09), 0 1px 2px rgba(0, 0, 0, 0.03); }
+html[data-theme="light"] .fchip.is-active { background: rgba(124, 58, 237, 0.08); box-shadow: inset 0 0 0 1px rgba(124, 58, 237, 0.3); }
+html[data-theme="light"] .ticker { background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.6) 16%, rgba(255, 255, 255, 0.6) 84%, transparent); }
+html[data-theme="light"] .toast, html[data-theme="light"] .account-pop, html[data-theme="light"] .palette-card { box-shadow: 0 24px 50px -22px rgba(0, 0, 0, 0.28), 0 2px 6px rgba(0, 0, 0, 0.06); }
+
+/* ======================================================================
+   Light theme, Apple-grade refinement: warm paper, tonal depth, top-edge highlights, a hint of
+   ambient light. Colour and shadow only, so layout stays identical to dark.
+   ====================================================================== */
+html[data-theme="light"] {
+  --bg: #f5f4f1; --muted: #6b6a70;
+  --shimmer-a: #111114; --shimmer-m: #26262e; --shimmer-b: #4a4670;
+}
+html[data-theme="light"] body {
+  background:
+    radial-gradient(1000px 420px at 50% -12%, rgba(255, 214, 170, 0.28), transparent 70%),
+    radial-gradient(900px 480px at 88% 6%, rgba(150, 150, 235, 0.14), transparent 70%),
+    radial-gradient(800px 500px at 6% 32%, rgba(255, 190, 200, 0.12), transparent 72%),
+    linear-gradient(180deg, #faf9f6 0, #f5f4f1 46%, #efeeea 100%);
+  background-attachment: scroll;
+}
+html[data-theme="light"] .view-head h1, html[data-theme="light"] .org-head h1 { color: #111114; }
+html[data-theme="light"] .view-head p { color: #6b6a70; }
+
+/* Surfaces: a bright top edge and a faint tonal fall-off make cards read as lit paper */
+html[data-theme="light"] .composer { background: linear-gradient(180deg, #fff 0%, #fcfbf9 100%); border-color: rgba(0, 0, 0, 0.06); box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(0, 0, 0, 0.04), 0 30px 60px -34px rgba(70, 60, 120, 0.38); }
+html[data-theme="light"] .note { background: linear-gradient(160deg, color-mix(in srgb, var(--kind) 5%, #fff) 0%, #fdfcfb 70%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 1px 2px rgba(0, 0, 0, 0.04), 0 16px 30px -24px rgba(40, 30, 70, 0.28); }
+html[data-theme="light"] .focus-card, html[data-theme="light"] .task { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 1px 2px rgba(0, 0, 0, 0.04), 0 14px 28px -22px rgba(40, 30, 70, 0.26); }
+html[data-theme="light"] .cluster, html[data-theme="light"] .ins-card, html[data-theme="light"] .insight, html[data-theme="light"] .source, html[data-theme="light"] .feature, html[data-theme="light"] .weekly-card, html[data-theme="light"] .parked-row { background: linear-gradient(180deg, #fff 0%, #fcfbf9 100%) !important; box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(0, 0, 0, 0.04), 0 14px 28px -22px rgba(40, 30, 70, 0.24); }
+html[data-theme="light"] .sidebar { background: rgba(255, 255, 255, 0.7); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 12px 32px -18px rgba(40, 30, 70, 0.22), 0 1px 2px rgba(0, 0, 0, 0.05); }
+html[data-theme="light"] .searchbar, html[data-theme="light"] .ask-field { background: linear-gradient(180deg, #fff, #fcfbf9); box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(0, 0, 0, 0.04), 0 14px 30px -20px rgba(40, 30, 70, 0.26); }
+html[data-theme="light"] .fchip, html[data-theme="light"] button.secondary { background: linear-gradient(180deg, #fff, #faf9f7); }
+html[data-theme="light"] .ticker { background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55) 16%, rgba(255, 255, 255, 0.55) 84%, transparent); }
+
+/* Dark: a little more lift on the card edges, nothing that changes the black identity */
+html:not([data-theme="light"]) .composer, html:not([data-theme="light"]) .note, html:not([data-theme="light"]) .cluster, html:not([data-theme="light"]) .task { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), var(--shadow-sm); }
+
+/* Note history (edit mode) */
+.note-history { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); font-size: 13px; color: var(--muted); display: grid; gap: 6px; }
+.note-history[hidden] { display: none; }
+.history-row { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; }
+.history-when { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.history-preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+
+/* Bulk select (Tasks) */
+.bulk-row { display: flex; justify-content: flex-end; margin: 0 0 8px; }
+button.bulk-toggle { background: none !important; border: 0 !important; box-shadow: inset 0 0 0 1px var(--border-strong) !important; color: var(--muted) !important; transform: none; padding: 5px 14px; font-size: 13px; cursor: pointer; border-radius: 999px; transition: color .2s var(--ios), background-color .2s var(--ios); }
+button.bulk-toggle:hover { color: var(--ink) !important; background: var(--surface-2) !important; box-shadow: inset 0 0 0 1px var(--hover-border) !important; }
+button.bulk-toggle[aria-pressed="true"] { color: var(--accent-strong) !important; }
+#view-tasks.selecting .task { cursor: pointer; }
+#view-tasks.selecting .task.is-selected { box-shadow: 0 0 0 1.5px var(--accent), var(--shadow-sm); }
+.bulk-bar { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 16px; border-radius: 999px; background: var(--glass-strong); border: 1px solid var(--border-strong); box-shadow: var(--shadow-md); -webkit-backdrop-filter: blur(20px) saturate(1.4); backdrop-filter: blur(20px) saturate(1.4); animation: bulkIn .32s var(--ios) both; }
+.bulk-bar[hidden] { display: none; }
+.bulk-bar button { border-radius: 999px; padding: 7px 14px; font-size: 13px; }
+.bulk-bar button[data-bulk="dismiss"] { background: var(--surface-2) !important; color: var(--ink) !important; box-shadow: inset 0 0 0 1px var(--border-strong) !important; }
+.bulk-bar .ghost { background: none; box-shadow: none; border-color: transparent; color: var(--muted); }
+.bulk-count { font-size: 13px; color: var(--muted); margin-right: 4px; white-space: nowrap; }
+@keyframes bulkIn { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }
+@media (prefers-reduced-motion: reduce) { .bulk-bar { animation: none; } }
+
+/* Light-theme page titles, the Apple way: no colour, just graphite. Near-black at the top
+   easing to a softer graphite, a lit hairline beneath. Weight and tracking apply to both themes. */
+.view-head h1, .org-head h1 { font-weight: 650; letter-spacing: -0.045em; }
+html[data-theme="light"] h1 .shimmer {
+  /* Mostly graphite; a band of indigo, blue and rose keeps drifting through. The tile is sized
+     in em and repeats seamlessly, so short titles get the same flow as long ones. */
+  background-image: linear-gradient(100deg, #1d1d1f 0%, #1d1d1f 14%, #3b32a8 30%, #2a6fc4 46%, #b0436f 62%, #1d1d1f 78%, #1d1d1f 100%);
+  background-size: 7em 100%;
+  background-repeat: repeat-x;
+  -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent; color: transparent;
+  animation: titleFlow 9s linear infinite;
+  filter: drop-shadow(0 1px 0 rgba(255, 255, 255, 0.9));
+}
+@keyframes titleFlow { from { background-position: 0 0; } to { background-position: 7em 0; } }
+@media (prefers-reduced-motion: reduce) { html[data-theme="light"] h1 .shimmer { animation: none; background-position: 2em 0; } }
+
+/* ---- Hero aurora: soft light breathing behind the title, like an idea taking shape ---- */
+.hero-aurora { position: absolute; z-index: -1; left: 50%; top: -30px; width: min(980px, 130%); height: 300px; transform: translateX(-50%); pointer-events: none; overflow: visible;
+  -webkit-mask-image: radial-gradient(closest-side, #000 35%, transparent 100%); mask-image: radial-gradient(closest-side, #000 35%, transparent 100%); }
+.hero-aurora i { position: absolute; border-radius: 50%; filter: blur(46px); opacity: 0; animation: auroraIn 2.2s ease 0.4s forwards, auroraDrift var(--ad, 16s) ease-in-out infinite alternate; }
+.hero-aurora i:nth-child(1) { left: 12%; top: 30px; width: 380px; height: 200px; background: #8b6cf5; --ad: 17s; }
+.hero-aurora i:nth-child(2) { left: 38%; top: 60px; width: 360px; height: 190px; background: #4aa3f0; --ad: 21s; animation-delay: 0.7s, -6s; }
+.hero-aurora i:nth-child(3) { right: 8%; top: 20px; width: 340px; height: 190px; background: #f08aa8; --ad: 19s; animation-delay: 1s, -11s; }
+html:not([data-theme="light"]) .hero-aurora i { --o: 0.42; }
+html[data-theme="light"] .hero-aurora i { --o: 0.3; }
+@keyframes auroraIn { to { opacity: var(--o, 0.3); } }
+@keyframes auroraDrift { from { translate: -26px 6px; scale: 0.94; } to { translate: 30px -10px; scale: 1.08; } }
+@media (prefers-reduced-motion: reduce) { .hero-aurora i { animation: auroraIn 0.01s forwards; } }
+
+/* ---- Task tabs, rebuilt: tight label + count pill, a gliding underline, numbers that tick ---- */
+.utabs { position: relative; gap: 28px; }
+.utab { display: inline-flex; align-items: center; gap: 7px; letter-spacing: 0.01em; font-size: 12.5px; border-bottom-color: transparent !important; }
+.utab.is-active { border-bottom-color: transparent !important; }
+.utab .tab-count { margin: 0; display: inline-grid; place-items: center; min-width: 20px; height: 18px; padding: 0 6px; border-radius: 999px; font-family: var(--font); font-size: 11px; font-weight: 500; letter-spacing: 0; line-height: 1;
+  color: var(--muted); background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); transition: color 0.35s var(--ios), background-color 0.35s var(--ios), box-shadow 0.35s var(--ios); }
+.utab:hover .tab-count { color: var(--ink); }
+.utab.is-active .tab-count { color: var(--accent-strong); background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 28%, transparent); }
+.tab-count.bump { animation: tabBump 0.5s var(--spring, var(--ios)); }
+@keyframes tabBump { 0% { transform: scale(1); } 35% { transform: scale(1.22); } 100% { transform: scale(1); } }
+.utab-ink { position: absolute; left: 0; bottom: -1px; height: 2px; width: 0; border-radius: 2px; pointer-events: none;
+  background: linear-gradient(90deg, var(--accent), var(--accent-strong)); box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 55%, transparent);
+  transition: transform 0.5s var(--ios), width 0.5s var(--ios); }
+@media (prefers-reduced-motion: reduce) { .utab-ink { transition: none; } .tab-count.bump { animation: none; } }
+
+/* Cluster rows used to cut a note off after one line ("He recommended A…"); give them two lines at word boundaries */
+.rows .row-text { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: clip; line-height: 1.45; text-wrap: pretty; overflow-wrap: anywhere; }
+.rows li { align-items: flex-start; }
+.rows li .p-dot { margin-top: 0.5em; }
+
+/* ---- Task tabs, refined: a soft hover wash, calmer underline, steadier count pills ---- */
+.utab { z-index: 0; font-size: 13px; gap: 8px; }
+.utab::before { content: ""; position: absolute; z-index: -1; inset: -7px -12px 5px -12px; border-radius: 11px; background: var(--surface-2); opacity: 0; transform: scale(0.96);
+  transition: opacity 0.3s var(--ios), transform 0.3s var(--ios); }
+.utab:hover::before { opacity: 1; transform: none; }
+.utab.is-active::before { opacity: 0; }
+.utab.is-active { color: var(--ink); }
+.utab .tab-count { height: 20px; min-width: 22px; padding: 0 7px; font-size: 11.5px; box-shadow: none; background: color-mix(in srgb, var(--ink) 7%, transparent); }
+.utab.is-active .tab-count { background: var(--accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
+.utab-ink { height: 2px; box-shadow: 0 0 10px color-mix(in srgb, var(--accent) 35%, transparent); }
+.utab:active { transform: scale(0.98); }
+/* Keyboard focus: a soft rounded ring, not a hard rectangle */
+.utab:focus-visible { outline: none; }
+.utab:focus-visible::before { opacity: 1; transform: none; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 55%, transparent); }
+
+/* ---- Account menu, minimal: one line per action, quiet chips, small and airy ---- */
+.account-pop { width: 272px; padding: 14px; border-radius: 20px; }
+.account-pop .pop-id { gap: 10px; padding: 0 2px 10px; margin: 0 0 2px; }
+.account-pop .pop-id .avatar { width: 34px; height: 34px; font-size: 12px; }
+.account-pop .pop-name { font-size: 14px; font-weight: 500; }
+.account-pop .account-email { font-size: 12px; }
+.account-pop .acct-section { gap: 2px; margin: 0 0 8px; padding: 8px 0 0; }
+.account-pop .acct-label { padding: 0 8px 4px; font-size: 11.5px; letter-spacing: 0.02em; }
+.account-pop .acct-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 10px; }
+.account-pop .acct-ic { width: 22px; height: 22px; border-radius: 0; background: none; color: var(--muted); }
+.account-pop .acct-ic svg { width: 16px; height: 16px; }
+.account-pop .acct-text { display: contents; }
+.account-pop .acct-text b { font-size: 13px; font-weight: 450; }
+.account-pop .acct-text small { display: none; }
+.account-pop .acct-chips { margin: 0; gap: 4px; flex-wrap: nowrap; }
+.account-pop .acct-chip { padding: 3px 9px; font-size: 11.5px; line-height: 1.5; font-weight: 450; color: var(--ink) !important; background: var(--surface-2) !important; box-shadow: inset 0 0 0 1px var(--border) !important; transform: none; }
+.account-pop .acct-chip:hover { background: var(--raise) !important; box-shadow: inset 0 0 0 1px var(--hover-border) !important; }
+.account-pop .acct-drag { color: var(--accent-strong) !important; }
+.account-pop .account-actions button { padding: 8px 10px; font-size: 13px; border-radius: 10px; }
+.account-pop .account-actions:not(:empty) { padding-top: 6px; }
+
+/* Select now lives on the tabs line, at the right edge, so it never crowds the first card */
+.utabs .bulk-toggle { margin-left: auto; align-self: flex-start; margin-top: -6px; }
+.bulk-row { display: none; }
+
+/* Gradient text is only painted inside its own box. Tight letter-spacing pushes the last glyph (and descenders)
+   past that box, so they were being sliced off ("Tasks" lost half of its s). Give the box room, take the room back. */
+.shimmer { padding: 0.06em 0.14em 0.2em 0.06em; margin: -0.06em -0.14em -0.2em -0.06em; }
+.brand-name span { padding: 0 0.12em 0.1em 0; margin-right: -0.12em; }
+
+/* ---- Brand: "Day Rise". A sun rises out of the inbox tray and its rays light up: what you capture becomes
+   your today. The same gradient dots the i of "inbox" in the wordmark. ---- */
+.brand { gap: 10px; }
+.brand-mark { filter: drop-shadow(0 2px 6px rgba(20, 12, 60, 0.35)); transition: filter 0.5s var(--ios); }
+.brand:hover .brand-mark { transform: none; filter: drop-shadow(0 4px 12px rgba(110, 80, 255, 0.4)); }
+.brand-mark .lm-sun { transform-box: view-box; }
+.brand-mark .lm-ray { transform-box: fill-box; transform-origin: 50% 100%; }
+.brand-mark .lm-glow { opacity: 0.85; }
+.brand-mark.lm-play .lm-sun { animation: lmSunRise 0.95s cubic-bezier(0.22, 1, 0.36, 1) 0.05s both; }
+.brand-mark.lm-play .lm-ray { animation: lmRayOn 0.55s cubic-bezier(0.34, 1.45, 0.64, 1) both; }
+.brand-mark.lm-play .lm-ray1 { animation-delay: 0.5s; }
+.brand-mark.lm-play .lm-ray2 { animation-delay: 0.62s; }
+.brand-mark.lm-play .lm-ray3 { animation-delay: 0.74s; }
+.brand-mark.lm-play .lm-glow { animation: lmGlow 1.4s ease-out both; }
+@keyframes lmSunRise { from { transform: translateY(21px); } to { transform: none; } }
+@keyframes lmRayOn { from { opacity: 0; transform: scale(0.35); } to { opacity: 1; transform: none; } }
+@keyframes lmGlow { 0% { opacity: 0.35; } 55% { opacity: 1; } 100% { opacity: 0.85; } }
+@media (prefers-reduced-motion: reduce) { .brand-mark.lm-play .lm-sun, .brand-mark.lm-play .lm-ray, .brand-mark.lm-play .lm-glow { animation: none; } }
+.brand-name, html[data-theme="light"] .brand-name { display: inline-block; white-space: nowrap; font-size: 17.5px; font-weight: 640; letter-spacing: -0.035em; line-height: 1; color: var(--ink); }
+.brand-name::after, html[data-theme="light"] .brand-name::after { content: none; }
+.bn-mark { display: inline-block; position: relative; width: 0; height: 0; vertical-align: baseline; }
+.bn-dot { position: absolute; left: 0.1325em; bottom: 0.6em; width: 0.21em; height: 0.21em; margin-left: -0.105em; border-radius: 50%;
+  background: linear-gradient(135deg, #C9B8FF, #8B6CFF 35%, #4F8DFF 70%, #FF7FA8); box-shadow: 0 0 0.3em rgba(139, 108, 255, 0.6);
+  transition: transform 0.6s var(--spring, var(--ios)), box-shadow 0.5s var(--ios); }
+.brand:hover .bn-dot { transform: translateY(-0.08em); box-shadow: 0 0 0.45em rgba(139, 108, 255, 0.85); }
+html[data-theme="light"] .bn-dot { box-shadow: 0 0 0.25em rgba(110, 80, 255, 0.45); }
+@media (prefers-reduced-motion: reduce) { .brand-mark.lm-play .lm-bar, .brand-mark.lm-play .lm-glow { animation: none; } .bn-dot { transition: none; } }
+
+/* ---- Flowy list changes: old cards drift away, new ones glide in one after another ---- */
+#tasks { transition: min-height 0.5s var(--ios); }
+#tasks.swap-out .task, #tasks.swap-out .panel { opacity: 0 !important; transform: translateY(-8px) !important; transition: opacity 0.22s var(--ios), transform 0.26s var(--ios) !important; pointer-events: none; }
+@keyframes taskIn { from { opacity: 0; transform: translateY(18px) scale(0.985); } to { opacity: var(--task-op); transform: none; } }
+#tasks .task:not(.done-anim) { animation-duration: 0.75s; animation-timing-function: var(--ios); animation-fill-mode: backwards; }
+#tasks .panel { animation: cardIn 0.6s var(--ios) backwards; }
+@media (prefers-reduced-motion: reduce) { #tasks.swap-out .task, #tasks.swap-out .panel { transition: none !important; } }
+
+/* ---- Buttery motion: one curve, quick to answer, soft to land ---- */
+/* Repeated cards do not need a live blur behind each one (it only makes scrolling and hovering heavier) */
+.feature, .panel, .note, .task, .topic, .relation, .focus-card, .insight, .cluster, .ins-card, .source { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+/* Hover answers at once and eases out, instead of the old 0.9-1s drift */
+.note, .task, .cluster, .feature, .focus-card, .ins-card, .source, .insight, .topic, .relation {
+  transition: transform 0.45s var(--ios), box-shadow 0.45s var(--ios), border-color 0.3s var(--ios), background-color 0.3s var(--ios), opacity 0.3s var(--ios);
+}
+html:not([data-theme="light"]) .note, html:not([data-theme="light"]) .task, html:not([data-theme="light"]) .cluster, html:not([data-theme="light"]) .feature, html:not([data-theme="light"]) .focus-card {
+  transition: transform 0.45s var(--ios), box-shadow 0.45s var(--ios), border-color 0.3s var(--ios), background-color 0.3s var(--ios), opacity 0.3s var(--ios);
+}
+/* the soft light that follows the pointer fades in and out quickly, too */
+.cluster::before, .note::before, .feature::before, .focus-card::before, .task::before, .ins-card::before, .source::before, .insight::before,
+.cluster::after, .note::after, .feature::after, .focus-card::after, .task::after, .ins-card::after, .source::after, .insight::after,
+html:not([data-theme="light"]) .note::before, html:not([data-theme="light"]) .note::after { transition: opacity 0.35s var(--ios); }
+.composer, .searchbar { transition: box-shadow 0.4s var(--ios), border-color 0.4s var(--ios); }
+button, .fchip, .chip, .mode, .utab, .icon-btn, .acct-chip, .account-chip { transition-timing-function: var(--ios); }
+/* Pressed state: a quick, tactile give */
+button:active:not(:disabled), .fchip:active, .chip:active, .acct-chip:active { transition-duration: 0.12s; }
 
 /* ---------- Mobile: floating bottom bar ---------- */
 @media (max-width: 1000px) { #notes { grid-template-columns: repeat(2, 1fr); } }
