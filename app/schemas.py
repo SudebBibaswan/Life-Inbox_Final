@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import List, Literal, Optional, Set
 
 from pydantic import (
@@ -53,6 +54,22 @@ class InboxItemUpdate(InboxItemText):
     pass
 
 
+class ImportRequest(BaseModel):
+    texts: List[str] = Field(min_length=1, max_length=500)
+
+
+class ImportResult(BaseModel):
+    imported: int
+    duplicates: int
+    too_long: int
+    empty: int
+
+
+class TaskBulkRequest(BaseModel):
+    ids: List[int] = Field(min_length=1, max_length=200)
+    action: Literal["complete", "reopen", "dismiss"]
+
+
 class InboxItem(BaseModel):
     id: int
     item_type: str
@@ -66,6 +83,7 @@ class InboxItem(BaseModel):
     storage_path: Optional[str] = None
     extracted_text: Optional[str] = None
     ai_description: Optional[str] = None
+    pinned: bool = False
     owner_user_id: Optional[int] = None
     created_at: str
     updated_at: Optional[str]
@@ -204,12 +222,26 @@ class TaskTimingConfirm(BaseModel):
     timing_text: Optional[str] = Field(default=None, max_length=200)
 
 
+def _require_iso_moment(value: str) -> str:
+    """Accept an ISO date or date-time; anything else would break the attention board later."""
+    cleaned = value.strip()
+    try:
+        datetime.fromisoformat(cleaned.replace("Z", "+00:00"))
+    except ValueError as exc:
+        raise ValueError("Use an ISO date such as 2030-01-31 or 2030-01-31T09:30:00") from exc
+    return cleaned
+
+
 class TaskSnoozeRequest(BaseModel):
     until: str = Field(min_length=8, max_length=32)
+
+    _check_until = field_validator("until")(_require_iso_moment)
 
 
 class TaskReminderRequest(BaseModel):
     reminder_at: str = Field(min_length=8, max_length=32)
+
+    _check_reminder = field_validator("reminder_at")(_require_iso_moment)
 
 
 class CalendarPreviewRequest(BaseModel):
@@ -300,6 +332,7 @@ class SearchHit(BaseModel):
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=500)
     item_type: Optional[str] = Field(default=None, max_length=100)
+    item_id: Optional[int] = None
 
 
 class AskCitation(BaseModel):
@@ -310,6 +343,7 @@ class AskCitation(BaseModel):
     excerpt: str
     source_kind: str
     preview_url: Optional[str] = None
+    created_at: Optional[str] = None
     score: float
 
 
@@ -320,3 +354,5 @@ class AskResponse(BaseModel):
     citations: List[AskCitation]
     answer_kind: Literal["grounded_summary", "model_generated"]
     mode: Literal["llm_grounded", "extractive_fallback"] = "extractive_fallback"
+    time_window: Optional[dict] = None
+    scoped_item_id: Optional[int] = None

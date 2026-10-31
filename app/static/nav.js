@@ -1,4 +1,17 @@
 (function () {
+  // A reload must open at the top. Browsers restore the old scroll position after scripts run, so take that over
+  // and re-assert the top once the page has loaded, unless the person has already started scrolling.
+  try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch (e) { /* ignore */ }
+  let touchedScroll = false;
+  ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach(function (ev) {
+    window.addEventListener(ev, function () { touchedScroll = true; }, { passive: true, once: true });
+  });
+  function stayAtTop() { if (!touchedScroll && window.scrollY > 0) window.scrollTo({ top: 0, behavior: 'instant' }); }
+  window.addEventListener('load', function () { stayAtTop(); setTimeout(stayAtTop, 250); setTimeout(stayAtTop, 900); });
+  window.addEventListener('pageshow', function (e) { if (e.persisted) stayAtTop(); });
+
+  // The page is drawn at 90% on large screens (CSS zoom); measured pixels have to be mapped back
+  function zf() { const z = parseFloat(getComputedStyle(document.documentElement).zoom); return z > 0 ? z : 1; }
   const VIEWS = ['capture', 'library', 'ask', 'organize', 'today', 'tasks'];
   const views = document.querySelectorAll('.view');
   const links = document.querySelectorAll('#nav a');
@@ -10,10 +23,11 @@
     if (!active || !active.offsetWidth) return;
     const box = navEl.getBoundingClientRect();
     const rect = active.getBoundingClientRect();
-    navIndicator.style.width = rect.width + 'px';
-    navIndicator.style.height = rect.height + 'px';
-    navIndicator.style.top = (rect.top - box.top) + 'px';
-    navIndicator.style.transform = 'translateX(' + (rect.left - box.left) + 'px)';
+    const z = zf();
+    navIndicator.style.width = (rect.width / z) + 'px';
+    navIndicator.style.height = (rect.height / z) + 'px';
+    navIndicator.style.top = ((rect.top - box.top) / z) + 'px';
+    navIndicator.style.transform = 'translateX(' + ((rect.left - box.left) / z) + 'px)';
     navIndicator.style.opacity = '1';
     // The first placement should not slide in from the corner.
     if (!navIndicator.classList.contains('ready')) {
@@ -31,6 +45,7 @@
   let firstView = true;
 
   function applyView(name, animateIn) {
+    document.documentElement.dataset.view = name;
     views.forEach(function (v) {
       const active = v.dataset.view === name;
       v.hidden = !active;
@@ -56,7 +71,13 @@
   function show(name) {
     const canMorph = !firstView && !reducedMotion && typeof document.startViewTransition === 'function';
     firstView = false;
-    if (canMorph) document.startViewTransition(function () { applyView(name, false); });
+    if (canMorph) {
+      try {
+        const t = document.startViewTransition(function () { applyView(name, false); });
+        // The browser can abandon a transition (tab hidden, quick clicks); the screen still switches
+        ['ready', 'finished', 'updateCallbackDone'].forEach(function (k) { if (t && t[k] && t[k].catch) t[k].catch(function () {}); });
+      } catch (e) { applyView(name, false); }
+    }
     else applyView(name, true);
   }
 
@@ -93,13 +114,39 @@
   tasksLink.appendChild(badge);
   const taskFilter = document.getElementById('taskStatusFilter');
   const taskTabs = document.querySelectorAll('#taskTabs .utab');
+  const tabInk = document.querySelector('#taskTabs .utab-ink');
+  function moveTabInk() {
+    const active = document.querySelector('#taskTabs .utab.is-active');
+    if (!tabInk || !active || !active.offsetWidth) return;
+    const first = !tabInk.dataset.placed;
+    if (first) tabInk.style.transition = 'none';
+    tabInk.style.width = active.offsetWidth + 'px';
+    tabInk.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+    if (first) { tabInk.dataset.placed = '1'; void tabInk.offsetWidth; tabInk.style.transition = ''; }
+  }
   function paintTaskTabs() {
     taskTabs.forEach(function (tab) {
       const on = tab.dataset.status === taskFilter.value;
       tab.classList.toggle('is-active', on);
       tab.setAttribute('aria-selected', on ? 'true' : 'false');
+      tab.tabIndex = on ? 0 : -1;
     });
+    moveTabInk();
   }
+  // Arrow keys move between the tabs, like a native tab list
+  document.getElementById('taskTabs').addEventListener('keydown', function (e) {
+    if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'Home' && e.key !== 'End') return;
+    const list = Array.prototype.slice.call(taskTabs);
+    const i = list.indexOf(document.activeElement);
+    if (i < 0) return;
+    e.preventDefault();
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? list.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + list.length) % list.length;
+    list[next].focus();
+    list[next].click();
+  });
+  window.addEventListener('resize', moveTabInk);
+  window.addEventListener('hashchange', function () { setTimeout(moveTabInk, 60); });
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(moveTabInk);
   window.paintTaskTabs = paintTaskTabs;
   taskTabs.forEach(function (tab) {
     tab.addEventListener('click', function () {
@@ -111,8 +158,23 @@
   document.addEventListener('tasks:counts', function (e) {
     const counts = e.detail;
     document.querySelectorAll('#taskTabs .tab-count').forEach(function (el) {
-      el.textContent = counts[el.dataset.countFor];
+      const next = Number(counts[el.dataset.countFor]);
+      const prev = el.textContent === '' ? null : Number(el.textContent);
+      if (prev === next) return;
+      if (prev === null) {
+        // first paint: count up from zero so the numbers feel alive
+        const t0 = performance.now(), dur = 700;
+        (function frame(now) {
+          const k = Math.min(1, (now - t0) / dur);
+          el.textContent = Math.round(next * (1 - Math.pow(1 - k, 3)));
+          if (k < 1) requestAnimationFrame(frame);
+        })(t0);
+      } else {
+        el.textContent = next;
+        el.classList.remove('bump'); void el.offsetWidth; el.classList.add('bump');
+      }
     });
+    setTimeout(moveTabInk, 0);
     badge.textContent = counts.open;
     badge.hidden = counts.open === 0;
   });
@@ -189,6 +251,20 @@
   setTimeout(moveNavIndicator, 0);
   onScroll();
 
+  // Logo: the sun rises out of the tray and its rays light up, once on load and again on hover
+  (function () {
+    const mark = document.querySelector('.sidebar .brand-mark');
+    const brand = mark && mark.closest('.brand');
+    if (!mark || !brand) return;
+    function play() {
+      if (mark.classList.contains('lm-play')) return;
+      mark.classList.add('lm-play');
+      setTimeout(function () { mark.classList.remove('lm-play'); }, 1450);
+    }
+    setTimeout(play, 250);
+    brand.addEventListener('mouseenter', play);
+  })();
+
   // Capture heading: types itself out on every load. A soft wipe reveals it, a caret glides along.
   (function () {
     const h1 = document.getElementById('t-capture');
@@ -222,8 +298,9 @@
       const r = el.getBoundingClientRect();
       const edge = last ? r.right : r.right;
       h1.style.setProperty('--p', ((edge - hr.left) / hr.width * 100).toFixed(2) + '%');
-      caret.style.transform = 'translate(' + (h1.offsetLeft + (edge - hr.left) + 6).toFixed(1) + 'px,' + (h1.offsetTop + (r.top - hr.top) + r.height * 0.14).toFixed(1) + 'px)';
-      caret.style.height = (r.height * 0.72).toFixed(1) + 'px';
+      const z = zf();
+      caret.style.transform = 'translate(' + (h1.offsetLeft + (edge - hr.left) / z + 6).toFixed(1) + 'px,' + (h1.offsetTop + (r.top - hr.top) / z + r.height / z * 0.14).toFixed(1) + 'px)';
+      caret.style.height = (r.height / z * 0.72).toFixed(1) + 'px';
     }
     h1.classList.add('split');
     // start the caret at the first letter
@@ -306,10 +383,23 @@
         tickHtml('Needs review', count(dash.needs_review), 'amber', 'organize'),
         tickHtml('Related pairs', count(dash.related_items), 'cyan', 'organize')
       ].join('');
-      track.innerHTML = once + once;
       ticker.hidden = false;
+      if (track.dataset.sig === once) return;
+      // Same items already on screen: only swap the numbers, so the strip keeps scrolling without a restart
+      const fresh = document.createElement('div');
+      fresh.innerHTML = once + once;
+      const next = fresh.querySelectorAll('.tick-value');
+      const shown = track.querySelectorAll('.tick-value');
+      if (shown.length && shown.length === next.length) {
+        next.forEach(function (n, i) {
+          if (shown[i].textContent !== n.textContent) { shown[i].textContent = n.textContent; shown[i].dataset.n = n.dataset.n; }
+        });
+      } else {
+        track.innerHTML = once + once;
+      }
+      track.dataset.sig = once;
     } catch (e) {
-      ticker.hidden = true;
+      if (!track.children.length) ticker.hidden = true;
     }
   }
   async function refreshStatus() {
@@ -360,6 +450,13 @@
       paintLibraryFilters();
       libForm.requestSubmit();
     });
+  });
+  const pinnedChip = document.getElementById('pinnedChip');
+  if (pinnedChip) pinnedChip.addEventListener('click', function () {
+    const field = document.getElementById('pinnedFilter');
+    field.value = field.value ? '' : 'true';
+    if (window.paintSmartChips) window.paintSmartChips();
+    libForm.requestSubmit();
   });
   moreButton.addEventListener('click', function () { setMore(morePanel.hidden); });
   document.getElementById('clearFiltersButton').addEventListener('click', function () { setTimeout(paintLibraryFilters, 0); });
@@ -469,20 +566,28 @@
     card.style.setProperty('--rx', '0deg');
     card.style.setProperty('--ry', '0deg');
   }
+  let queuedMove = null;
   document.addEventListener('pointermove', function (e) {
+    // One style update per frame, however fast the pointer moves
+    if (queuedMove) { queuedMove = e; return; }
+    queuedMove = e;
+    requestAnimationFrame(function () { const ev = queuedMove; queuedMove = null; handlePointerMove(ev); });
+  }, { passive: true });
+  function handlePointerMove(e) {
     const card = e.target.closest && e.target.closest(CARD_SELECTOR);
     if (activeCard && activeCard !== card) resetTilt(activeCard);
     activeCard = card || null;
     if (!card) return;
     const r = card.getBoundingClientRect();
-    const x = e.clientX - r.left;
-    const y = e.clientY - r.top;
+    const z = zf();
+    const x = (e.clientX - r.left) / z;
+    const y = (e.clientY - r.top) / z;
     card.style.setProperty('--mx', x + 'px');
     card.style.setProperty('--my', y + 'px');
     if (false && canTilt && card.matches(TILT_SELECTOR)) {
       card.style.setProperty('--rx', ((0.5 - y / r.height) * 5).toFixed(2) + 'deg');
       card.style.setProperty('--ry', ((x / r.width - 0.5) * 6).toFixed(2) + 'deg');
     }
-  }, { passive: true });
+  }
   document.addEventListener('pointerleave', function () { resetTilt(activeCard); activeCard = null; });
 })();

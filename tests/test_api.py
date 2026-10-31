@@ -116,6 +116,7 @@ def test_create_and_list_canonical_text_item(client):
         "storage_path": None,
         "extracted_text": None,
         "ai_description": None,
+        "pinned": False,
         "owner_user_id": item["owner_user_id"],
         "created_at": item["created_at"],
         "updated_at": None,
@@ -334,6 +335,37 @@ def test_canonical_item_missing_ids_return_404(client):
     assert update_response.json() == {"detail": "Item not found."}
     assert delete_response.status_code == 404
     assert delete_response.json() == {"detail": "Item not found."}
+
+
+def test_pinned_items_come_first_and_can_be_unpinned(client):
+    first = client.post("/api/items", json={"raw_text": "First note"}).json()
+    second = client.post("/api/items", json={"raw_text": "Second note"}).json()
+    third = client.post("/api/items", json={"raw_text": "Third note"}).json()
+    assert first["pinned"] is False
+
+    pinned = client.post(f"/api/items/{third['id']}/pin")
+    assert pinned.status_code == 200
+    assert pinned.json()["pinned"] is True
+    assert pinned.json()["updated_at"] == third["updated_at"]
+    assert [i["id"] for i in client.get("/api/items").json()] == [
+        third["id"], first["id"], second["id"],
+    ]
+
+    client.post(f"/api/items/{first['id']}/pin")
+    assert [i["id"] for i in client.get("/api/items").json()] == [
+        first["id"], third["id"], second["id"],
+    ]
+
+    unpinned = client.post(f"/api/items/{third['id']}/unpin")
+    assert unpinned.json()["pinned"] is False
+    assert [i["id"] for i in client.get("/api/items").json()] == [
+        first["id"], second["id"], third["id"],
+    ]
+
+
+def test_pin_missing_item_returns_404(client):
+    assert client.post("/api/items/999/pin").status_code == 404
+    assert client.post("/api/items/999/unpin").status_code == 404
 
 
 def test_delete_canonical_item_affects_only_requested_item(client):

@@ -52,7 +52,10 @@ def load_config(*, strict: Optional[bool] = None) -> AppConfig:
     session_secret = os.getenv("LIFE_INBOX_SESSION_SECRET", "").strip()
     auth_mode = os.getenv("LIFE_INBOX_AUTH_MODE", "dev").strip() or "dev"
     timezone = os.getenv("LIFE_INBOX_TIMEZONE", "UTC").strip() or "UTC"
-    max_upload_mb = int(os.getenv("LIFE_INBOX_MAX_UPLOAD_MB", "5") or "5")
+    try:
+        max_upload_mb = int(os.getenv("LIFE_INBOX_MAX_UPLOAD_MB", "5") or "5")
+    except ValueError as exc:
+        raise ConfigError("LIFE_INBOX_MAX_UPLOAD_MB must be a whole number.") from exc
     allow_dev_login = _truthy("LIFE_INBOX_ALLOW_DEV_LOGIN", "1")
 
     if strict is None:

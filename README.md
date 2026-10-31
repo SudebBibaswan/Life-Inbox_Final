@@ -254,11 +254,13 @@ The `export` or `$env:` from step 7 must be in this same terminal. A new termina
 
 In a browser, open <http://127.0.0.1:8000>.
 
-Expected: a page titled Life Inbox, with a large text box and an **Add Note** button.
+Expected: a page titled Life Inbox. The heading types out **What’s on your mind?**, with a note box and a **Save note** button below it.
+
+If the page looks like an older version (different colours or logo), press **Cmd+Shift+R** (Mac) or **Ctrl+Shift+R** (Windows) once to reload without the browser cache.
 
 ### 11. Create a test note and refresh
 
-Type a sentence in the large text box. Click **Add Note**. The sentence appears under **Raw saved notes**. Refresh the browser. The sentence is still there.
+Type a sentence in the note box. Click **Save note** (or press Cmd/Ctrl+Enter). Open **Library** in the top bar: the note is there. Refresh the browser. The note is still there.
 
 ### 12. Run the tests
 
@@ -269,6 +271,20 @@ python -m pytest
 ```
 
 Expected: a summary line that says `passed` and does not say `failed`. The tests use temporary databases and do not call OpenAI. You can leave the server running in the first terminal.
+
+## Getting a teammate’s latest changes
+
+When someone pushes new work, everyone else updates in the same three steps. Stop the server first (Control+C).
+
+```bash
+git pull
+python -m pip install -r requirements.txt
+python -m alembic upgrade head
+```
+
+Then start Uvicorn again (step 9) and reload the page once with **Cmd+Shift+R** / **Ctrl+Shift+R**. `alembic upgrade head` matters: new code can add tables, and without it the page says “Database needs an update”.
+
+If the work is on a branch that is not merged into `main` yet, switch to it first, for example `git fetch` and then `git checkout feature/premium-ui-and-auth`.
 
 ## Setup worked if...
 
@@ -297,7 +313,7 @@ Without a key, these still work:
 - upload or record a voice note, play it, and type a transcript yourself
 - **Analyze Entire Inbox with AI** uses a built-in organizer: rules in the code, not a model
 - topics, saved tasks, search, and filters
-- **Ask My Inbox** quotes matching passages from your inbox and cites them
+- **Ask** quotes matching passages from your inbox and cites them
 - the Attention board, in-app reminders, and a calendar preview you confirm on this computer
 
 A key adds three calls:
@@ -330,7 +346,7 @@ $env:OPENAI_TRANSCRIPTION_MODEL="whisper-1"
 
 ## What you are starting from
 
-You can capture text, URLs, PDFs, images, and voice. **Analyze Entire Inbox with AI** groups items and creates tasks that stay in the database. You can add topics yourself. Search and filters narrow the saved list. Ask My Inbox answers from your items and shows sources. Attention groups open tasks by time. Reminders stay in the app. Calendar preview asks you to confirm; the default confirmation is a mock receipt on this computer, not a Google Calendar write.
+You can capture text, URLs, PDFs, images, and voice. **Analyze Entire Inbox with AI** groups items and creates tasks that stay in the database. You can add topics yourself. Search and filters narrow the saved list. **Ask** answers from your items and shows sources. Attention groups open tasks by time. Reminders stay in the app. Calendar preview asks you to confirm; the default confirmation is a mock receipt on this computer, not a Google Calendar write.
 
 Some of this is rough. The screen is crowded. Analysis looks at the whole inbox. Dates, categories, and duplicates can be wrong. That is the point of the sprint: pick a direction and make a coherent product. Read `BUILD_SPRINT.md`.
 

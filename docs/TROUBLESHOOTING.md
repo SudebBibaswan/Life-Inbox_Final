@@ -127,7 +127,9 @@ python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 ## Alembic / database problems
 
-**What you may see:** `No module named alembic`, `No config file 'alembic.ini'`, `database is locked`, or the app says a table does not exist.
+**What you may see:** `No module named alembic`, `No config file 'alembic.ini'`, `database is locked`, the app says a table or column does not exist, a page that only says `Internal Server Error`, or a page titled “Database needs an update”.
+
+**After every `git pull`:** new code can add columns. If the app shows `Internal Server Error` or “Database needs an update” right after you pulled, stop the server, run the commands below, and start it again.
 
 **What it means:** The tables were not created, Alembic ran in the wrong folder, or it is talking to a different database file than the app.
 

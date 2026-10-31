@@ -291,6 +291,10 @@ def _foreign_id_requests(other_seed: dict, viewer_seed: dict):
         ("DELETE", f"/api/items/{item}", None),
         ("PUT", f"/api/notes/{item}", {"text": "overwritten"}),
         ("DELETE", f"/api/notes/{item}", None),
+        ("POST", f"/api/items/{item}/pin", None),
+        ("POST", f"/api/items/{item}/unpin", None),
+        ("POST", f"/api/items/{item}/keep", None),
+        ("DELETE", f"/api/tasks/{task}/reminder", None),
         ("GET", f"/api/items/{pdf}", None),
         ("GET", f"/api/items/{pdf}/file", None),
         ("GET", f"/api/items/{image}/file", None),
@@ -656,3 +660,53 @@ def test_public_database_helpers_require_an_owner():
         if "require_owner_id" not in names and not has_owner_param:
             offenders.append(node.name)
     assert offenders == []
+
+
+def test_new_collections_never_show_the_other_users_data(two_users):
+    for viewer, other in _directions(two_users):
+        for path in ("/api/export", "/api/export?format=markdown", "/api/weekly",
+                     "/api/revisit?days=0", "/api/topics/suggestions"):
+            response = viewer.client.get(path)
+            assert response.status_code == 200, path
+            _assert_no_leak(response, other.leak, path)
+        foreign_item = other.seed["note_ids"][0]
+        asked = viewer.client.post(
+            "/api/ask", json={"question": "what is the plan", "item_id": foreign_item}
+        )
+        assert asked.status_code == 200
+        assert asked.json()["citations"] == []
+        _assert_no_leak(asked, other.leak, "scoped ask")
+        listed = viewer.client.get("/api/items?pinned=false")
+        _assert_no_leak(listed, other.leak, "filtered items")
+
+
+def test_note_history_is_private_to_its_owner(two_users):
+    for viewer, other in _directions(two_users):
+        foreign_item = other.seed["note_ids"][0]
+        mine = viewer.seed["note_ids"][0]
+        viewer.client.put(f"/api/items/{mine}", json={"raw_text": "changed once"})
+        assert viewer.client.get(f"/api/items/{mine}/history").status_code == 200
+        other.client.put(f"/api/items/{foreign_item}", json={"raw_text": "other edited"})
+        version = other.client.get(f"/api/items/{foreign_item}/history").json()[0]["id"]
+        assert viewer.client.get(f"/api/items/{foreign_item}/history").status_code == 404
+        restore = viewer.client.post(f"/api/items/{foreign_item}/restore/{version}")
+        assert restore.status_code == 404
+        _assert_no_leak(restore, other.leak, "restore")
+
+
+def test_bulk_task_actions_cannot_touch_the_other_users_tasks(two_users):
+    for viewer, other in _directions(two_users):
+        foreign = [t["id"] for t in other.client.get("/api/tasks?status=all").json()]
+        assert foreign
+        response = viewer.client.post("/api/tasks/bulk", json={"ids": foreign, "action": "dismiss"})
+        assert response.status_code == 200
+        assert response.json() == []
+        still = other.client.get("/api/tasks?status=all").json()
+        assert all(t["status"] != "dismissed" for t in still)
+
+
+def test_import_only_dedupes_against_your_own_notes(two_users):
+    for viewer, other in _directions(two_users):
+        theirs = other.client.get("/api/items").json()[0]["raw_text"]
+        result = viewer.client.post("/api/import", json={"texts": [theirs]}).json()
+        assert result["imported"] == 1 and result["duplicates"] == 0

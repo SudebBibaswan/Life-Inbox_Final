@@ -17,6 +17,7 @@ class TextPassage:
     passage: str
     source_kind: str
     preview_url: Optional[str] = None
+    created_at: Optional[str] = None
 
 
 def _tokenize(text: str) -> list[str]:
@@ -43,6 +44,9 @@ def load_passages(
     *,
     item_type: Optional[str] = None,
     processing_status: Optional[str] = None,
+    item_id: Optional[int] = None,
+    created_after: Optional[str] = None,
+    created_before: Optional[str] = None,
 ) -> list[TextPassage]:
     from app.database import list_items_from_db
 
@@ -51,6 +55,9 @@ def load_passages(
         processing_status=processing_status,
         limit=None,
         offset=0,
+        item_id=item_id,
+        created_after=created_after,
+        created_before=created_before,
     )
     passages: list[TextPassage] = []
     for item in items:
@@ -83,6 +90,7 @@ def load_passages(
                         passage=chunk,
                         source_kind=label,
                         preview_url=preview_url,
+                        created_at=item.get("created_at"),
                     )
                 )
     return passages
@@ -96,4 +104,5 @@ def passages_to_dict(passage: TextPassage) -> dict:
         "passage": passage.passage,
         "source_kind": passage.source_kind,
         "preview_url": passage.preview_url,
+        "created_at": passage.created_at,
     }

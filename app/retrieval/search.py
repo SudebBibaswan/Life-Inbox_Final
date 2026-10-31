@@ -66,6 +66,9 @@ def search_passages(
     item_type: Optional[str] = None,
     processing_status: Optional[str] = "ready",
     min_score: float = 0.12,
+    item_id: Optional[int] = None,
+    created_after: Optional[str] = None,
+    created_before: Optional[str] = None,
 ) -> list[RankedPassage]:
     q = query.strip()
     if not q:
@@ -74,6 +77,9 @@ def search_passages(
     passages = load_passages(
         item_type=item_type,
         processing_status=processing_status,
+        item_id=item_id,
+        created_after=created_after,
+        created_before=created_before,
     )
     if not passages:
         return []

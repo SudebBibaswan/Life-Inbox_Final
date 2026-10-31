@@ -3,7 +3,7 @@ import json
 import os
 import re
 from contextvars import ContextVar
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -114,9 +114,26 @@ class InboxItemRecord(Base):
     storage_path = Column(Text, nullable=True)
     extracted_text = Column(Text, nullable=True)
     ai_description = Column(Text, nullable=True)
+    pinned = Column(Integer, nullable=False, default=0, server_default="0")
+    reviewed_at = Column(Text, nullable=True)
     owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(Text, nullable=False)
     updated_at = Column(Text, nullable=True)
+
+
+class ItemVersionRecord(Base):
+    """A previous text of a note. Owned through its parent item (no owner column)."""
+
+    __tablename__ = "item_versions"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    item_id = Column(Integer, ForeignKey("inbox_items.id"), nullable=False, index=True)
+    raw_text = Column(Text, nullable=False)
+    created_at = Column(Text, nullable=False)
+
+
+MAX_ITEM_VERSIONS = 30
 
 
 class AnalysisRunRecord(Base):
@@ -466,6 +483,38 @@ def ensure_default_topics(session, owner_user_id: Optional[int] = None) -> None:
     session.flush()
 
 
+def schema_problem() -> Optional[str]:
+    """Return a plain-language message when the database has not been brought up
+    to the latest Alembic revision, or None when it is fine (or cannot be checked).
+    Skipped when tables are auto-created for isolated tests."""
+    if AUTO_CREATE_TABLES:
+        return None
+    try:
+        from pathlib import Path
+
+        from alembic.config import Config
+        from alembic.script import ScriptDirectory
+        from sqlalchemy import inspect as sa_inspect
+        from sqlalchemy import text as sa_text
+
+        root = Path(__file__).resolve().parent.parent
+        head = ScriptDirectory.from_config(Config(str(root / "alembic.ini"))).get_current_head()
+        with engine.connect() as connection:
+            tables = set(sa_inspect(connection).get_table_names())
+            current = None
+            if "alembic_version" in tables:
+                current = connection.execute(sa_text("SELECT version_num FROM alembic_version")).scalar()
+    except Exception:
+        return None
+    if current == head:
+        return None
+    return (
+        "The database is out of date"
+        f" (it is at {current or 'no revision'}, the app expects {head}). "
+        "Stop the app, run: python -m alembic upgrade head   then start it again."
+    )
+
+
 def init_db():
     """Prepare the DB connection.
 
@@ -498,10 +547,238 @@ def _item_to_dict(item: InboxItemRecord) -> dict:
         "storage_path": item.storage_path,
         "extracted_text": item.extracted_text,
         "ai_description": item.ai_description,
+        "pinned": bool(item.pinned),
         "owner_user_id": item.owner_user_id,
         "created_at": item.created_at,
         "updated_at": item.updated_at,
     }
+
+
+def set_item_pinned(item_id: int, pinned: bool) -> Optional[dict]:
+    """Pin or unpin one of the current owner's items. Pinning is a view choice,
+    so it does not touch updated_at."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        item = _owned_item(session, item_id, owner_id)
+        if item is None:
+            return None
+        item.pinned = 1 if pinned else 0
+        session.commit()
+        return _item_to_dict(item)
+
+
+def _last_touched(item: InboxItemRecord) -> str:
+    return max(
+        value
+        for value in (item.created_at, item.updated_at, item.reviewed_at)
+        if value
+    )
+
+
+def keep_item(item_id: int) -> Optional[dict]:
+    """"Yes, still worth keeping": restart the dormant-note timer."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        item = _owned_item(session, item_id, owner_id)
+        if item is None:
+            return None
+        item.reviewed_at = datetime.now(timezone.utc).isoformat()
+        session.commit()
+        return _item_to_dict(item)
+
+
+def list_dormant_items(days: int = 30, limit: int = 20) -> list[dict]:
+    """Unpinned, ready items nobody has touched for `days` days (oldest first)."""
+    owner_id = require_owner_id()
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    with SessionLocal() as session:
+        items = session.scalars(
+            select(InboxItemRecord)
+            .where(
+                InboxItemRecord.owner_user_id == owner_id,
+                InboxItemRecord.pinned == 0,
+                InboxItemRecord.processing_status == READY_STATUS,
+            )
+            .order_by(InboxItemRecord.id.asc())
+        ).all()
+        dormant = [item for item in items if _last_touched(item) <= cutoff]
+        dormant.sort(key=_last_touched)
+        return [_item_to_dict(item) for item in dormant[:limit]]
+
+
+def clear_task_reminder(task_id: int) -> Optional[dict]:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        task = _owned_task(session, task_id, owner_id)
+        if task is None:
+            return None
+        task.reminder_at = None
+        task.updated_at = datetime.now(timezone.utc).isoformat()
+        session.commit()
+        return _task_to_dict(session, task)
+
+
+_SUGGESTION_STOPWORDS = frozenset(
+    "about above after again also another because before being between could dinner "
+    "does doing down during each from have having here into just like more most much "
+    "need other over really should some such than that their them then there these "
+    "they this those through today tomorrow under until very want were what when where "
+    "which while will with without would your yesterday weekend week month next before "
+    "pay call buy book send take make renew check look ideas idea note notes".split()
+)
+
+
+def suggest_topics(limit: int = 5, min_items: int = 3) -> list[dict]:
+    """Words that keep coming back across different items but are not a topic yet.
+    The person approves each one; nothing is created here."""
+    owner_id = require_owner_id()
+    existing = " ".join(t["name"].lower() for t in list_topics_from_db(include_archived=True))
+    with SessionLocal() as session:
+        items = session.scalars(
+            select(InboxItemRecord).where(
+                InboxItemRecord.owner_user_id == owner_id,
+                InboxItemRecord.processing_status == READY_STATUS,
+            )
+        ).all()
+        seen: dict[str, set[int]] = {}
+        for item in items:
+            blob = " ".join(
+                part for part in (item.title, item.raw_text, item.extracted_text) if part
+            ).lower()
+            for word in set(re.findall(r"[a-z]{5,}", blob)):
+                if word in _SUGGESTION_STOPWORDS or word in existing:
+                    continue
+                seen.setdefault(word, set()).add(item.id)
+        ranked = sorted(
+            ((word, ids) for word, ids in seen.items() if len(ids) >= min_items),
+            key=lambda pair: (-len(pair[1]), pair[0]),
+        )
+        return [
+            {"name": word.capitalize(), "item_count": len(ids), "item_ids": sorted(ids)[:6]}
+            for word, ids in ranked[:limit]
+        ]
+
+
+def weekly_summary(days: int = 7) -> dict:
+    """What happened in the last `days` days, in numbers and one plain sentence."""
+    owner_id = require_owner_id()
+    now = datetime.now(timezone.utc)
+    cutoff = (now - timedelta(days=days)).isoformat()
+    today = now.date().isoformat()
+    with SessionLocal() as session:
+        items = session.scalars(
+            select(InboxItemRecord)
+            .where(
+                InboxItemRecord.owner_user_id == owner_id,
+                InboxItemRecord.created_at >= cutoff,
+            )
+            .order_by(InboxItemRecord.id.desc())
+        ).all()
+        tasks = session.scalars(
+            select(TaskRecord).where(TaskRecord.owner_user_id == owner_id)
+        ).all()
+    by_type: dict[str, int] = {}
+    for item in items:
+        by_type[item.item_type] = by_type.get(item.item_type, 0) + 1
+    finished = [t for t in tasks if t.status == "completed" and (t.updated_at or "") >= cutoff]
+    open_tasks = [t for t in tasks if t.status == "open"]
+    overdue = [t for t in open_tasks if t.due_on and t.due_on[:10] < today]
+    parts = [
+        f"You saved {len(items)} item{'s' if len(items) != 1 else ''}"
+        f" and finished {len(finished)} task{'s' if len(finished) != 1 else ''}."
+    ]
+    if open_tasks:
+        parts.append(
+            f"{len(open_tasks)} {'are' if len(open_tasks) != 1 else 'is'} still open"
+            + (f", {len(overdue)} overdue." if overdue else ".")
+        )
+    return {
+        "days": days,
+        "since": cutoff,
+        "saved": len(items),
+        "saved_by_type": by_type,
+        "finished": len(finished),
+        "open": len(open_tasks),
+        "overdue": len(overdue),
+        "highlights": [
+            {"id": i.id, "title": i.title or ((i.raw_text or i.original_filename or "Item").strip().splitlines() or ["Item"])[0][:60]}
+            for i in items[:3]
+        ],
+        "summary": " ".join(parts),
+    }
+
+
+def export_inbox() -> dict:
+    """Everything the current owner has, as plain data (files are not included)."""
+    return {
+        "app": "Life Inbox",
+        "exported_at": datetime.now(timezone.utc).isoformat(),
+        "items": list_items_from_db(limit=None),
+        "tasks": list_tasks_from_db("all"),
+        "topics": list_topics_from_db(include_archived=True),
+        "note": "Uploaded files (PDFs, images, voice) are not part of this export; their extracted text is.",
+    }
+
+
+def export_markdown(data: dict) -> str:
+    lines = ["# Life Inbox export", "", f"Exported {data['exported_at']}", ""]
+    lines += ["## Items", ""]
+    for item in data["items"]:
+        title = item.get("title") or item.get("original_filename") or f"Item {item['id']}"
+        pin = " (pinned)" if item.get("pinned") else ""
+        lines += [f"### {title}{pin}", "", f"*{item['item_type']} · saved {item['created_at']}*", ""]
+        if item.get("source_url"):
+            lines += [item["source_url"], ""]
+        body = item.get("raw_text") or item.get("extracted_text")
+        if body:
+            lines += [body, ""]
+    lines += ["## Tasks", ""]
+    for task in data["tasks"]:
+        mark = "x" if task["status"] == "completed" else " "
+        due = f" (due {task['due_on'][:10]})" if task.get("due_on") else ""
+        lines.append(f"- [{mark}] {task['text']}{due}")
+    lines += ["", "## Topics", ""]
+    lines += [f"- {t['name']}" for t in data["topics"]]
+    lines += ["", data["note"], ""]
+    return "\n".join(lines)
+
+
+def import_text_items(texts: list[str], max_length: int = 2000) -> dict:
+    """Add notes from a file the person chose. Exact copies of notes they already have are skipped."""
+    owner_id = require_owner_id()
+    now = datetime.now(timezone.utc).isoformat()
+    result = {"imported": 0, "duplicates": 0, "too_long": 0, "empty": 0}
+    with SessionLocal() as session:
+        seen = set(
+            session.scalars(
+                select(InboxItemRecord.raw_text).where(
+                    InboxItemRecord.owner_user_id == owner_id,
+                    InboxItemRecord.item_type == TEXT_ITEM_TYPE,
+                )
+            ).all()
+        )
+        for raw in texts:
+            text = (raw or "").strip()
+            if not text:
+                result["empty"] += 1
+            elif len(text) > max_length:
+                result["too_long"] += 1
+            elif text in seen:
+                result["duplicates"] += 1
+            else:
+                session.add(
+                    InboxItemRecord(
+                        item_type=TEXT_ITEM_TYPE,
+                        raw_text=text,
+                        processing_status=READY_STATUS,
+                        owner_user_id=owner_id,
+                        created_at=now,
+                    )
+                )
+                seen.add(text)
+                result["imported"] += 1
+        session.commit()
+    return result
 
 
 def add_item_to_db(raw_text: str) -> dict:
@@ -528,12 +805,24 @@ def list_items_from_db(
     processing_status: Optional[str] = None,
     limit: Optional[int] = 100,
     offset: int = 0,
+    pinned: Optional[bool] = None,
+    created_after: Optional[str] = None,
+    created_before: Optional[str] = None,
+    item_id: Optional[int] = None,
 ) -> list[dict]:
     owner_id = require_owner_id()
     with SessionLocal() as session:
         statement = select(InboxItemRecord).where(
             InboxItemRecord.owner_user_id == owner_id
         )
+        if pinned is not None:
+            statement = statement.where(InboxItemRecord.pinned == (1 if pinned else 0))
+        if created_after:
+            statement = statement.where(InboxItemRecord.created_at >= created_after)
+        if created_before:
+            statement = statement.where(InboxItemRecord.created_at < created_before)
+        if item_id is not None:
+            statement = statement.where(InboxItemRecord.id == item_id)
 
         if category or priority:
             statement = statement.join(
@@ -580,7 +869,9 @@ def list_items_from_db(
                 InboxItemRecord.processing_status == processing_status
             )
 
-        statement = statement.order_by(InboxItemRecord.id.asc()).offset(offset)
+        statement = statement.order_by(
+            InboxItemRecord.pinned.desc(), InboxItemRecord.id.asc()
+        ).offset(offset)
         if limit is not None:
             statement = statement.limit(limit)
         items = session.scalars(statement).all()
@@ -625,7 +916,63 @@ def update_item_in_db(item_id: int, raw_text: str) -> Optional[dict]:
         if item is None or item.item_type != TEXT_ITEM_TYPE:
             return None
 
+        _snapshot_item_text(session, item, raw_text)
         item.raw_text = raw_text
+        item.updated_at = datetime.now(timezone.utc).isoformat()
+        session.commit()
+        return _item_to_dict(item)
+
+
+def _snapshot_item_text(session, item: "InboxItemRecord", new_text: str) -> None:
+    """Keep the text being replaced, so an edit can always be undone later."""
+    if (item.raw_text or "") == (new_text or "") or not (item.raw_text or "").strip():
+        return
+    session.add(
+        ItemVersionRecord(
+            item_id=item.id,
+            raw_text=item.raw_text,
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+    )
+    session.flush()
+    old = session.scalars(
+        select(ItemVersionRecord.id)
+        .where(ItemVersionRecord.item_id == item.id)
+        .order_by(ItemVersionRecord.id.desc())
+        .offset(MAX_ITEM_VERSIONS)
+    ).all()
+    for version_id in old:
+        session.delete(session.get(ItemVersionRecord, version_id))
+
+
+def list_item_versions(item_id: int) -> Optional[list[dict]]:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        item = _owned_item(session, item_id, owner_id)
+        if item is None or item.item_type != TEXT_ITEM_TYPE:
+            return None
+        rows = session.scalars(
+            select(ItemVersionRecord)
+            .where(ItemVersionRecord.item_id == item_id)
+            .order_by(ItemVersionRecord.id.desc())
+        ).all()
+        return [
+            {"id": r.id, "raw_text": r.raw_text, "created_at": r.created_at}
+            for r in rows
+        ]
+
+
+def restore_item_version(item_id: int, version_id: int) -> Optional[dict]:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        item = _owned_item(session, item_id, owner_id)
+        if item is None or item.item_type != TEXT_ITEM_TYPE:
+            return None
+        version = session.get(ItemVersionRecord, version_id)
+        if version is None or version.item_id != item_id:
+            return None
+        _snapshot_item_text(session, item, version.raw_text)
+        item.raw_text = version.raw_text
         item.updated_at = datetime.now(timezone.utc).isoformat()
         session.commit()
         return _item_to_dict(item)
@@ -675,6 +1022,10 @@ def delete_item_from_db(item_id: int) -> bool:
         insight = session.get(ItemInsightRecord, item_id)
         if insight is not None:
             session.delete(insight)
+        for version in session.scalars(
+            select(ItemVersionRecord).where(ItemVersionRecord.item_id == item_id)
+        ).all():
+            session.delete(version)
         _remove_orphan_tasks(session, [item_id])
         storage_path = item.storage_path
         session.delete(item)

@@ -1,8 +1,10 @@
+import json
 import logging
+from datetime import date
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import FastAPI, File, HTTPException, Query, Request, UploadFile, status
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -26,6 +28,15 @@ from app.capture.storage import (
 from app.capture.url_fetch import fetch_url, validate_public_http_url
 from app.capture.voice_extract import process_voice_bytes, validate_audio_upload
 from app.database import (
+    import_text_items,
+    clear_task_reminder,
+    export_inbox,
+    export_markdown,
+    keep_item,
+    list_dormant_items,
+    set_item_pinned,
+    suggest_topics,
+    weekly_summary,
     add_image_item_to_db,
     add_item_to_db,
     add_note_to_db,
@@ -51,6 +62,7 @@ from app.database import (
     get_latest_successful_analysis,
     get_organization_dashboard,
     init_db,
+    schema_problem,
     OwnerRequiredError,
     require_owner_id,
     list_items_from_db,
@@ -80,6 +92,9 @@ from app.organizer import analyze_inbox_with_openai, validate_analysis_result
 from app.retrieval.ask import build_grounded_answer
 from app.retrieval.search import search_passages
 from app.schemas import (
+    ImportRequest,
+    ImportResult,
+    TaskBulkRequest,
     AskRequest,
     AskResponse,
     CalendarConfirmRequest,
@@ -116,6 +131,9 @@ app = FastAPI(title="Life Inbox")
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
 
 init_db()
+SCHEMA_PROBLEM = schema_problem()
+if SCHEMA_PROBLEM:
+    logger.error("%s", SCHEMA_PROBLEM)
 
 _OPEN_API_PATHS = ("/api/health", "/api/auth/")
 
@@ -202,9 +220,58 @@ async def add_security_headers(request, call_next):
     response.headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=(self)"
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
+    elif request.url.path.startswith("/static/") or request.url.path == "/":
+        # Always ask the server whether the file changed (it answers 304 when it did not), so a
+        # new release never shows up as old styles with new scripts.
+        response.headers["Cache-Control"] = "no-cache"
     if not _is_local_environment():
         response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     return response
+
+
+@app.middleware("http")
+async def explain_outdated_database(request, call_next):
+    """Instead of an opaque 500 on every page, say what to do."""
+    global SCHEMA_PROBLEM
+    if SCHEMA_PROBLEM:
+        # Looked up again while broken, so running the upgrade fixes the app without a restart.
+        SCHEMA_PROBLEM = schema_problem()
+    if SCHEMA_PROBLEM:
+        if request.url.path.startswith("/api/"):
+            return JSONResponse(status_code=503, content={"detail": SCHEMA_PROBLEM})
+        page = (
+            "<!doctype html><meta charset=utf-8><title>Database needs an update</title>"
+            "<body style=\"font:16px/1.6 system-ui;max-width:640px;margin:15vh auto;padding:0 20px;"
+            "background:#101014;color:#eee\"><h1 style=\"font-weight:600\">Database needs an update</h1>"
+            f"<p>{SCHEMA_PROBLEM}</p></body>"
+        )
+        return HTMLResponse(page, status_code=503)
+    return await call_next(request)
+
+
+def cost_limit(bucket: str):
+    def _check() -> None:
+        from app.auth import enforce_cost_limit
+
+        enforce_cost_limit(bucket)
+
+    return _check
+
+
+@app.get("/healthz", include_in_schema=False)
+def healthz():
+    """Readiness for a load balancer: 200 only when the database answers."""
+    from sqlalchemy import text as sa_text
+
+    from app.database import engine
+
+    try:
+        with engine.connect() as connection:
+            connection.execute(sa_text("SELECT 1"))
+    except Exception:
+        logger.exception("Readiness check failed")
+        return JSONResponse(status_code=503, content={"status": "unavailable"})
+    return {"status": "ok"}
 
 
 @app.get("/api/health")
@@ -544,7 +611,7 @@ def create_item(payload: InboxItemCreate):
         ) from exc
 
 
-@app.post("/api/items/url", response_model=InboxItem)
+@app.post("/api/items/url", response_model=InboxItem, dependencies=[Depends(cost_limit("url"))])
 def create_url_item(payload: UrlItemCreate):
     try:
         url = validate_public_http_url(payload.url)
@@ -563,7 +630,7 @@ def create_url_item(payload: UrlItemCreate):
     return _process_url_item(item["id"])
 
 
-@app.post("/api/items/pdf", response_model=InboxItem)
+@app.post("/api/items/pdf", response_model=InboxItem, dependencies=[Depends(cost_limit("upload"))])
 async def create_pdf_item(file: UploadFile = File(...)):
     data = await file.read()
     try:
@@ -599,7 +666,7 @@ async def create_pdf_item(file: UploadFile = File(...)):
     return _process_pdf_item(item["id"])
 
 
-@app.post("/api/items/image", response_model=InboxItem)
+@app.post("/api/items/image", response_model=InboxItem, dependencies=[Depends(cost_limit("upload"))])
 async def create_image_item(file: UploadFile = File(...)):
     data = await file.read()
     try:
@@ -645,7 +712,7 @@ async def create_image_item(file: UploadFile = File(...)):
     return _process_image_item(item["id"])
 
 
-@app.post("/api/items/voice", response_model=InboxItem)
+@app.post("/api/items/voice", response_model=InboxItem, dependencies=[Depends(cost_limit("voice"))])
 async def create_voice_item(file: UploadFile = File(...)):
     data = await file.read()
     try:
@@ -778,7 +845,16 @@ def get_items(
     processing_status: Optional[str] = Query(None, max_length=100),
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
+    pinned: Optional[bool] = Query(None),
+    created_after: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    created_before: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
 ):
+    for label, value in (("created_after", created_after), ("created_before", created_before)):
+        if value is not None:
+            try:
+                date.fromisoformat(value)
+            except ValueError:
+                raise HTTPException(status_code=422, detail=f"{label} is not a real date.")
     try:
         return list_items_from_db(
             search=search,
@@ -788,6 +864,9 @@ def get_items(
             processing_status=processing_status,
             limit=limit,
             offset=offset,
+            pinned=pinned,
+            created_after=created_after,
+            created_before=created_before,
         )
     except Exception as exc:
         logger.exception("Failed to load inbox items")
@@ -805,6 +884,82 @@ def read_item(item_id: int):
     return item
 
 
+def _pin_item(item_id: int, pinned: bool) -> dict:
+    try:
+        item = set_item_pinned(item_id, pinned)
+    except Exception as exc:
+        logger.exception("Failed to change pin")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to update this item. Please try again.",
+        ) from exc
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    return item
+
+
+@app.post("/api/items/{item_id}/keep", response_model=InboxItem)
+def keep_dormant_item(item_id: int):
+    item = keep_item(item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    return item
+
+
+@app.get("/api/revisit", response_model=List[InboxItem])
+def revisit_items(days: int = Query(30, ge=0, le=3650), limit: int = Query(20, ge=1, le=100)):
+    """Notes nobody has touched for a while, so they can be kept or let go."""
+    return list_dormant_items(days=days, limit=limit)
+
+
+@app.get("/api/weekly")
+def weekly(days: int = Query(7, ge=1, le=90)):
+    return weekly_summary(days)
+
+
+@app.get("/api/topics/suggestions")
+def topic_suggestions():
+    return suggest_topics()
+
+
+@app.get("/api/export")
+def export_my_data(fmt: str = Query("json", alias="format", pattern="^(json|markdown)$")):
+    data = export_inbox()
+    stamp = data["exported_at"][:10].replace("-", "")
+    if fmt == "markdown":
+        return Response(
+            export_markdown(data),
+            media_type="text/markdown; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="life-inbox-{stamp}.md"'},
+        )
+    return Response(
+        json.dumps(data, indent=2, ensure_ascii=False),
+        media_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="life-inbox-{stamp}.json"'},
+    )
+
+
+@app.post("/api/import", response_model=ImportResult)
+def import_notes(payload: ImportRequest):
+    try:
+        return import_text_items(payload.texts)
+    except Exception as exc:
+        logger.exception("Failed to import notes")
+        raise HTTPException(
+            status_code=500, detail="Unable to import. Nothing was added."
+        ) from exc
+
+
+@app.post("/api/items/{item_id}/pin", response_model=InboxItem)
+def pin_item(item_id: int):
+    return _pin_item(item_id, True)
+
+
+@app.post("/api/items/{item_id}/unpin", response_model=InboxItem)
+def unpin_item(item_id: int):
+    return _pin_item(item_id, False)
+
+
 @app.put("/api/items/{item_id}", response_model=InboxItem)
 def update_item(item_id: int, payload: InboxItemUpdate):
     try:
@@ -818,6 +973,26 @@ def update_item(item_id: int, payload: InboxItemUpdate):
 
     if item is None:
         raise HTTPException(status_code=404, detail="Item not found.")
+    return item
+
+
+@app.get("/api/items/{item_id}/history")
+def item_history(item_id: int):
+    from app.database import list_item_versions
+
+    versions = list_item_versions(item_id)
+    if versions is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    return versions
+
+
+@app.post("/api/items/{item_id}/restore/{version_id}", response_model=InboxItem)
+def restore_item(item_id: int, version_id: int):
+    from app.database import restore_item_version
+
+    item = restore_item_version(item_id, version_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Version not found.")
     return item
 
 
@@ -931,6 +1106,29 @@ def _transition_task(task_id: int, task_status: str):
     return task
 
 
+@app.post("/api/tasks/bulk", response_model=List[Task])
+def bulk_tasks(payload: TaskBulkRequest):
+    """Apply one status change to several tasks. Ids that are not the caller's are skipped."""
+    target = {"complete": "completed", "reopen": "open", "dismiss": "dismissed"}[payload.action]
+    updated = []
+    for task_id in dict.fromkeys(payload.ids):
+        task = _transition_task_or_none(task_id, target)
+        if task is not None:
+            updated.append(task)
+    return updated
+
+
+def _transition_task_or_none(task_id: int, task_status: str):
+    try:
+        return set_task_status(task_id, task_status)
+    except Exception as exc:
+        logger.exception("Failed to update task status")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to update tasks. Please try again.",
+        ) from exc
+
+
 @app.post("/api/tasks/{task_id}/complete", response_model=Task)
 def complete_task(task_id: int):
     return _transition_task(task_id, "completed")
@@ -971,6 +1169,14 @@ def snooze_task(task_id: int, payload: TaskSnoozeRequest):
             status_code=500,
             detail="Unable to snooze task. Please try again.",
         ) from exc
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    return task
+
+
+@app.delete("/api/tasks/{task_id}/reminder", response_model=Task)
+def remove_task_reminder(task_id: int):
+    task = clear_task_reminder(task_id)
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found.")
     return task
@@ -1296,12 +1502,13 @@ def search_inbox(
     ]
 
 
-@app.post("/api/ask", response_model=AskResponse)
+@app.post("/api/ask", response_model=AskResponse, dependencies=[Depends(cost_limit("ask"))])
 def ask_my_inbox(payload: AskRequest):
     try:
         return build_grounded_answer(
             payload.question.strip(),
             item_type=payload.item_type,
+            item_id=payload.item_id,
         )
     except Exception as exc:
         logger.exception("Ask My Inbox failed")
@@ -1342,7 +1549,7 @@ def get_latest_analysis():
     return result
 
 
-@app.post("/api/analyze", response_model=PersistedAnalysis)
+@app.post("/api/analyze", response_model=PersistedAnalysis, dependencies=[Depends(cost_limit("analyze"))])
 def analyze_inbox():
     run_id = None
     try:
@@ -1364,6 +1571,37 @@ def analyze_inbox():
         ) from exc
 
 
+@app.get("/share", response_class=HTMLResponse)
+def share_target():
+    """Where a browser bookmarklet or the phone's Share sheet lands."""
+    return (APP_DIR / "templates" / "share.html").read_text(encoding="utf-8")
+
+
+@app.get("/manifest.webmanifest")
+def web_manifest():
+    return Response(
+        (APP_DIR / "static" / "manifest.webmanifest").read_text(encoding="utf-8"),
+        media_type="application/manifest+json",
+    )
+
+
+def _asset_version() -> str:
+    """Changes whenever any static file or the page itself changes, so a browser can never keep old assets."""
+    newest = max(
+        [p.stat().st_mtime_ns for p in (APP_DIR / "static").rglob("*") if p.is_file()]
+        + [(APP_DIR / "templates" / "index.html").stat().st_mtime_ns]
+    )
+    return format(newest // 1000, "x")
+
+
 @app.get("/", response_class=HTMLResponse)
 def index():
-    return (APP_DIR / "templates" / "index.html").read_text(encoding="utf-8")
+    import re
+
+    html = (APP_DIR / "templates" / "index.html").read_text(encoding="utf-8")
+    version = _asset_version()
+    return re.sub(
+        r'(?P<attr>(?:href|src)=")(?P<url>/static/[^"?#]+\.(?:css|js))"',
+        lambda m: f'{m.group("attr")}{m.group("url")}?v={version}"',
+        html,
+    )

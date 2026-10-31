@@ -7,7 +7,10 @@ const itemFilterFields = {
   item_type: 'itemTypeFilter',
   category: 'categoryFilter',
   priority: 'priorityFilter',
-  processing_status: 'processingStatusFilter'
+  processing_status: 'processingStatusFilter',
+  pinned: 'pinnedFilter',
+  created_after: 'afterFilter',
+  created_before: 'beforeFilter'
 };
 
 // Finished results (saved, completed, failed) pop up as toasts; "working…" stays inline.
@@ -24,6 +27,52 @@ function setStatus(elementId, message, isError = false) {
   }
   element.textContent = message;
   element.classList.toggle('error', isError);
+}
+
+// A toast with an Undo button. Falls back to a plain message if toasts are not available.
+function offerUndo(message, onUndo, extra) {
+  if (!window.lifeInboxToast) { setStatus('taskStatus', message); if (extra && extra.onClose) extra.onClose(); return; }
+  window.lifeInboxToast(message, 'success', Object.assign({actionLabel: 'Undo', duration: 6500, onAction: onUndo}, extra || {}));
+}
+
+// Move siblings smoothly when one of them appears or disappears (FLIP)
+function flipLayout(container, mutate) {
+  const items = Array.from(container.children).filter(el => el.nodeType === 1);
+  const first = new Map(items.map(el => [el, el.getBoundingClientRect()]));
+  mutate();
+  items.forEach(el => {
+    if (!el.isConnected || getComputedStyle(el).display === 'none') return;
+    const a = first.get(el);
+    const b = el.getBoundingClientRect();
+    const dx = a.left - b.left;
+    const dy = a.top - b.top;
+    if (!dx && !dy) return;
+    el.style.transition = 'none';
+    el.style.transform = `translate(${dx}px, ${dy}px)`;
+    requestAnimationFrame(() => {
+      el.style.transition = 'transform 0.6s cubic-bezier(0.16, 1, 0.3, 1)';
+      el.style.transform = '';
+      setTimeout(() => { el.style.transition = ''; }, 650);
+    });
+  });
+}
+
+const pendingDeletes = new Map();
+window.addEventListener('pagehide', () => {
+  pendingDeletes.forEach((entry, id) => {
+    try { fetch(`/api/items/${id}`, {method: 'DELETE', keepalive: true}); } catch (_) { /* nothing more to do */ }
+  });
+});
+
+async function undoTask(taskId) {
+  try {
+    await fetchJson(`/api/tasks/${taskId}/reopen`, {method: 'POST'}, 'Unable to restore this task.');
+    setStatus('taskStatus', 'Task restored.');
+    loadTasks({quiet: true});
+    loadAttention({quiet: true});
+  } catch {
+    setStatus('taskStatus', 'We could not restore this task.', true);
+  }
 }
 
 // A button briefly says what happened, then goes back to normal.
@@ -44,12 +93,17 @@ function sleep(ms) {
 
 // Fold a card away smoothly before the list refreshes.
 function collapseCard(card) {
-  if (!card || card.classList.contains('leaving')) return;
-  card.style.height = `${card.offsetHeight}px`;
-  card.style.overflow = 'hidden';
-  void card.offsetHeight;
+  // Fade the card out, then take it out of the flow while its neighbours glide into the gap (transforms only).
+  // It stays in the DOM, so an Undo can bring it straight back.
+  if (!card || card.classList.contains('leaving')) return Promise.resolve();
   card.classList.add('leaving');
-  card.style.height = '0px';
+  return new Promise(resolve => {
+    setTimeout(() => {
+      const parent = card.parentElement;
+      if (parent && card.classList.contains('leaving')) flipLayout(parent, () => { card.style.display = 'none'; });
+      resolve();
+    }, 360);
+  });
 }
 
 function setButtonBusy(buttonId, busy, busyLabel, idleLabel) {
@@ -138,8 +192,100 @@ function populateCategoryFilter(data) {
   if (window.paintLibraryFilters) window.paintLibraryFilters();
 }
 
+// ---- Smart search: "pdf from last week", "pinned links", "images past 10 days" ----
+const SMART_TYPES = [
+  [/\b(links?|urls?|websites?|web pages?)\b/, 'url', 'Links'],
+  [/\b(pdfs?|documents?)\b/, 'pdf', 'PDFs'],
+  [/\b(images?|photos?|pictures?|screenshots?)\b/, 'image', 'Images'],
+  [/\b(voice(?: notes?)?|audio|recordings?)\b/, 'voice', 'Voice']
+];
+
+function isoDay(date) {
+  const pad = n => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function parseSmartQuery(raw) {
+  let text = ` ${(raw || '').toLowerCase()} `;
+  const found = {pinned: '', item_type: '', after: '', before: '', labels: {}};
+  const take = (pattern, apply) => {
+    const match = text.match(pattern);
+    if (!match) return false;
+    text = text.replace(pattern, ' ');
+    apply(match);
+    return true;
+  };
+  if (take(/\bpinned\b/, () => { found.pinned = 'true'; })) found.labels.pinned = 'Pinned';
+  for (const [pattern, type, label] of SMART_TYPES) {
+    if (take(pattern, () => { found.item_type = type; })) { found.labels.type = label; break; }
+  }
+  const today = new Date();
+  const day = n => { const d = new Date(today); d.setDate(d.getDate() + n); return d; };
+  const monday = () => day(-((today.getDay() + 6) % 7));
+  const setRange = (after, before, label) => { found.after = isoDay(after); found.before = isoDay(before); found.labels.when = label; };
+  if (take(/\byesterday\b/, () => {})) setRange(day(-1), day(0), 'Yesterday');
+  else if (take(/\btoday\b/, () => {})) setRange(day(0), day(1), 'Today');
+  else if (take(/\blast week\b/, () => {})) setRange(new Date(monday().setDate(monday().getDate() - 7)), monday(), 'Last week');
+  else if (take(/\bthis week\b/, () => {})) setRange(monday(), day(1), 'This week');
+  else if (take(/\blast month\b/, () => {})) setRange(new Date(today.getFullYear(), today.getMonth() - 1, 1), new Date(today.getFullYear(), today.getMonth(), 1), 'Last month');
+  else if (take(/\bthis month\b/, () => {})) setRange(new Date(today.getFullYear(), today.getMonth(), 1), day(1), 'This month');
+  else take(/\b(?:in the |from the )?(?:past|last) (\d{1,3}) (days?|weeks?|months?)\b/, m => {
+    const n = Number(m[1]);
+    const days = n * (m[2].startsWith('month') ? 30 : m[2].startsWith('week') ? 7 : 1);
+    setRange(day(-days), day(1), `Last ${n} ${m[2]}`);
+  });
+  const recognised = Object.keys(found.labels).length > 0;
+  const rest = text.replace(/\b(from|of|the|my|show|me|all|in|with)\b/g, ' ').replace(/\s+/g, ' ').trim();
+  return {recognised, found, rest};
+}
+
+function paintSmartChips() {
+  const box = document.getElementById('smartChips');
+  const pinned = document.getElementById('pinnedFilter').value;
+  const after = document.getElementById('afterFilter');
+  const before = document.getElementById('beforeFilter');
+  box.replaceChildren();
+  const add = (label, onRemove) => {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'smart-chip';
+    chip.innerHTML = `<span>${esc(label)}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>`;
+    chip.setAttribute('aria-label', `Remove filter ${label}`);
+    chip.addEventListener('click', () => { onRemove(); paintSmartChips(); applyItemFilters(new Event('submit')); });
+    box.append(chip);
+  };
+  if (pinned) add('Pinned', () => { document.getElementById('pinnedFilter').value = ''; });
+  if (after.value || before.value) {
+    add(after.dataset.label || `Since ${after.value || 'the start'}`, () => {
+      after.value = ''; before.value = ''; delete after.dataset.label;
+    });
+  }
+  box.hidden = !box.children.length;
+  const chip = document.getElementById('pinnedChip');
+  if (chip) { chip.classList.toggle('is-active', Boolean(pinned)); chip.setAttribute('aria-pressed', pinned ? 'true' : 'false'); }
+}
+window.paintSmartChips = paintSmartChips;
+
 function applyItemFilters(event) {
   event.preventDefault();
+  const search = document.getElementById('itemSearch');
+  const smart = parseSmartQuery(search.value);
+  if (smart.recognised) {
+    // Turn the words into filters you can see and remove, and keep only the real search words
+    if (smart.found.pinned) document.getElementById('pinnedFilter').value = 'true';
+    if (smart.found.item_type) {
+      document.getElementById('itemTypeFilter').value = smart.found.item_type;
+      if (window.paintLibraryFilters) window.paintLibraryFilters();
+    }
+    if (smart.found.after) {
+      const after = document.getElementById('afterFilter');
+      after.value = smart.found.after;
+      after.dataset.label = smart.found.labels.when;
+      document.getElementById('beforeFilter').value = smart.found.before;
+    }
+    search.value = smart.rest;
+  }
+  paintSmartChips();
   const values = {};
   const params = itemFilterParams();
   for (const name of Object.keys(itemFilterFields)) {
@@ -158,13 +304,29 @@ function clearItemFilters() {
       Object.keys(itemFilterFields).map(name => [name, ''])
     )
   );
+  delete document.getElementById('afterFilter').dataset.label;
+  paintSmartChips();
   loadNotes();
 }
 
-function changeTaskStatusFilter() {
+let taskSwapToken = 0;
+async function changeTaskStatusFilter() {
   const status = document.getElementById('taskStatusFilter').value;
   updateUrl({task_status: status});
-  loadTasks();
+  const root = document.getElementById('tasks');
+  const token = ++taskSwapToken;
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (root && !reduced && root.querySelector('.task, .panel')) {
+    // Hold the height so the page does not jump, let the old cards drift away, then flow the new ones in.
+    root.style.minHeight = root.offsetHeight + 'px';
+    root.classList.add('swap-out');
+    await sleep(230);
+    if (token !== taskSwapToken) return;
+  }
+  await loadTasks();
+  if (!root) return;
+  root.classList.remove('swap-out');
+  setTimeout(() => { if (token === taskSwapToken) root.style.minHeight = ''; }, 900);
 }
 
 async function fetchJson(url, options, friendlyError) {
@@ -357,6 +519,22 @@ async function addVoice() {
   input.value = '';
 }
 
+// After a transcribed voice note, look for tasks in it and say how many were found
+async function tasksFromVoice() {
+  try {
+    const before = new Set((await fetchJson('/api/tasks?status=all', undefined, 'tasks')).map(t => t.id));
+    await fetchJson('/api/analyze', {method: 'POST'}, 'analyze');
+    const fresh = (await fetchJson('/api/tasks?status=all', undefined, 'tasks')).filter(t => !before.has(t.id));
+    await loadTasks({quiet: true});
+    loadAttention({quiet: true});
+    if (fresh.length && window.lifeInboxToast) {
+      window.lifeInboxToast(`Found ${fresh.length} task${fresh.length === 1 ? '' : 's'} in your voice note.`, 'success', {
+        actionLabel: 'Review', duration: 9000, onAction: () => { location.hash = '#tasks'; }
+      });
+    }
+  } catch { /* the note itself is saved; tasks can still be made from Organize */ }
+}
+
 async function uploadVoiceFile(file, statusMessage) {
   setButtonBusy('addVoiceButton', true, 'Uploading…', 'Upload audio');
   setStatus('noteStatus', statusMessage);
@@ -381,6 +559,7 @@ async function uploadVoiceFile(file, statusMessage) {
     await loadNotes();
     await loadLatestAnalysis();
     await loadDashboard();
+    if (item.processing_status === 'ready' && item.extracted_text) tasksFromVoice();
   } catch {
     setStatus('noteStatus', 'We could not upload that voice note.', true);
   } finally {
@@ -527,9 +706,268 @@ function timeAgo(iso) {
   return `${Math.floor(value)}${label} ago`;
 }
 
+// ---- Checklists inside notes: "- [ ] milk" becomes a box you can tick ----
+const CHECK_LINE = /^(\s*[-*]\s+)\[( |x|X)\]\s+(.*)$/;
+
+function renderChecklist(note, title) {
+  const lines = (note.raw_text || '').split('\n');
+  const start = title ? 1 : 0;
+  if (!lines.slice(start).some(line => CHECK_LINE.test(line))) return null;
+  const list = document.createElement('div');
+  list.className = 'checklist';
+  lines.slice(start).forEach((line, offset) => {
+    const index = start + offset;
+    const match = line.match(CHECK_LINE);
+    if (!match) {
+      if (line.trim()) {
+        const p = document.createElement('p');
+        p.className = 'note-excerpt';
+        p.textContent = line.trim();
+        list.append(p);
+      }
+      return;
+    }
+    const row = document.createElement('label');
+    row.className = 'cl-item' + (match[2].toLowerCase() === 'x' ? ' is-done' : '');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = match[2].toLowerCase() === 'x';
+    box.setAttribute('aria-label', match[3]);
+    const mark = document.createElement('span');
+    mark.className = 'box';
+    mark.innerHTML = TASK_CHECK_ICON;
+    const label = document.createElement('span');
+    label.className = 'cl-text';
+    label.textContent = match[3];
+    row.append(box, mark, label);
+    box.addEventListener('change', () => toggleChecklistLine(note, index, box, row));
+    list.append(row);
+  });
+  return list;
+}
+
+async function toggleChecklistLine(note, index, box, row) {
+  const lines = (note.raw_text || '').split('\n');
+  const match = (lines[index] || '').match(CHECK_LINE);
+  if (!match) return;
+  const done = box.checked;
+  row.classList.toggle('is-done', done);
+  lines[index] = `${match[1]}[${done ? 'x' : ' '}] ${match[3]}`;
+  const next = lines.join('\n');
+  try {
+    const updated = await fetchJson(`/api/items/${note.id}`, {
+      method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({raw_text: next})
+    }, 'Unable to update this checklist.');
+    note.raw_text = updated.raw_text;
+    note.updated_at = updated.updated_at;
+    if (window.lifeInboxHaptic) window.lifeInboxHaptic('soft');
+  } catch {
+    box.checked = !done;
+    row.classList.toggle('is-done', !done);
+    setStatus('noteStatus', 'We could not update that checklist. Please try again.', true);
+  }
+}
+
+const ASK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>';
+const TUNE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg>';
+
+function iconActionButton(label, svg, onClick) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'secondary ic-btn';
+  button.innerHTML = svg;
+  button.title = label;
+  button.setAttribute('aria-label', label);
+  button.addEventListener('click', event => { event.stopPropagation(); onClick(); });
+  return button;
+}
+
+// ---- Ask about one item ----
+let askScope = null;
+function setAskScope(scope) {
+  askScope = scope;
+  const box = document.getElementById('askScope');
+  const input = document.getElementById('askQuestion');
+  if (scope) {
+    box.querySelector('.ask-scope-text').textContent = `Asking only about “${scope.title}”`;
+    input.placeholder = 'What would you like to know about this?';
+  } else {
+    input.placeholder = 'What did I plan about car insurance?';
+  }
+  box.hidden = !scope;
+}
+
+function openAskAbout(note) {
+  setAskScope({id: note.id, title: pinTitle(note).slice(0, 60)});
+  location.hash = '#ask';
+  setTimeout(() => document.getElementById('askQuestion').focus(), 350);
+}
+document.getElementById('askScopeClear').addEventListener('click', () => setAskScope(null));
+
+// ---- Adjust topic, priority and tags on one item ----
+let openTuneEl = null;
+function closeTuneMenu() {
+  if (!openTuneEl) return;
+  const el = openTuneEl;
+  openTuneEl = null;
+  el.classList.add('out');
+  setTimeout(() => el.remove(), 220);
+}
+document.addEventListener('click', event => {
+  if (openTuneEl && !openTuneEl.contains(event.target) && !event.target.closest('.ic-btn')) closeTuneMenu();
+});
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closeTuneMenu(); });
+
+async function openTuneMenu(note, button) {
+  if (openTuneEl) { closeTuneMenu(); return; }
+  const menu = document.createElement('div');
+  menu.className = 'tune-menu';
+  menu.innerHTML = '<p class="tune-note muted">Loading…</p>';
+  document.body.append(menu);
+  const rect = button.getBoundingClientRect();
+  menu.style.left = `${Math.max(12, Math.min(rect.left - 100, window.innerWidth - 332))}px`;
+  openTuneEl = menu;
+  const place = () => {
+    const below = rect.bottom + 8;
+    menu.style.top = `${below + menu.offsetHeight > window.innerHeight ? Math.max(12, rect.top - menu.offsetHeight - 8) : below}px`;
+  };
+  place();
+  let insight;
+  let topics = [];
+  try {
+    [insight, topics] = await Promise.all([
+      fetchJson(`/api/items/${note.id}/insight`, undefined, 'none'),
+      fetchJson('/api/topics', undefined, 'topics')
+    ]);
+  } catch {
+    menu.innerHTML = '<p class="tune-note">Run <b>Organize</b> first. Once your inbox has been analysed, you can adjust the topic, priority and tags here.</p>';
+    place();
+    return;
+  }
+  menu.innerHTML = `
+    <label><span>Topic</span><select class="t-topic"><option value="">Automatic</option>${topics.map(t => `<option value="${t.id}">${esc(t.name)}</option>`).join('')}</select></label>
+    <label><span>Priority</span><select class="t-prio"><option value="">Automatic</option><option>High</option><option>Medium</option><option>Low</option></select></label>
+    <label><span>Tags</span><input class="t-tags" type="text" maxlength="120" placeholder="insurance, family" /></label>
+    <div class="tune-actions"><button type="button" class="ghost t-reset">Reset to automatic</button><button type="button" class="secondary t-save">Save</button></div>`;
+  const topicSel = menu.querySelector('.t-topic');
+  const prioSel = menu.querySelector('.t-prio');
+  const tagsInput = menu.querySelector('.t-tags');
+  topicSel.value = insight.user_topic_id ? String(insight.user_topic_id) : '';
+  prioSel.value = insight.user_priority || '';
+  tagsInput.value = (insight.user_tags || []).join(', ');
+  place();
+  const send = async body => fetchJson(`/api/items/${note.id}/insight`, {
+    method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  }, 'Unable to save.');
+  menu.querySelector('.t-save').addEventListener('click', async () => {
+    try {
+      const wasSet = {topic: Boolean(insight.user_topic_id), prio: Boolean(insight.user_priority), tags: Boolean(insight.user_tags && insight.user_tags.length)};
+      const clearing = (wasSet.topic && !topicSel.value) || (wasSet.prio && !prioSel.value) || (wasSet.tags && !tagsInput.value.trim());
+      if (clearing) await send({clear_overrides: true});
+      const body = {};
+      if (topicSel.value) body.user_topic_id = Number(topicSel.value);
+      if (prioSel.value) body.user_priority = prioSel.value;
+      const tags = tagsInput.value.split(',').map(t => t.trim()).filter(Boolean).slice(0, 12);
+      if (tags.length) body.user_tags = tags;
+      if (Object.keys(body).length) await send(body);
+      closeTuneMenu();
+      setStatus('noteStatus', 'Saved. Your choices come before the automatic ones.');
+      loadDashboard();
+    } catch { setStatus('noteStatus', 'We could not save those changes.', true); }
+  });
+  menu.querySelector('.t-reset').addEventListener('click', async () => {
+    try { await send({clear_overrides: true}); closeTuneMenu(); setStatus('noteStatus', 'Back to automatic.'); loadDashboard(); }
+    catch { setStatus('noteStatus', 'We could not reset that.', true); }
+  });
+}
+
+const PIN_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6M10 4v6l-3 4h10l-3-4V4M12 14v7"/></svg>';
+
+// Where a card belongs: pinned first, then oldest first (the same order the server uses)
+function noteSlot(grid, root, pinned) {
+  const id = Number(root.dataset.noteId);
+  const others = Array.from(grid.querySelectorAll(':scope > .note')).filter(el => el !== root && el.style.display !== 'none');
+  for (const el of others) {
+    const elPinned = el.classList.contains('is-pinned');
+    const elId = Number(el.dataset.noteId);
+    if (pinned) {
+      if (!elPinned || elId > id) return el;
+    } else if (!elPinned && elId > id) {
+      return el;
+    }
+  }
+  return null;
+}
+
+// Pinned notes on the Capture screen: a quiet row of shortcuts
+function pinTitle(item) {
+  if (item.item_type === 'text') {
+    const {title, body} = splitNoteText(item.raw_text);
+    return title || body.split('\n')[0].replace(CHECK_LINE, '$3') || 'Note';
+  }
+  return item.title || item.original_filename || item.source_url || KIND_LABEL[item.item_type] || 'Item';
+}
+
+async function loadPinnedStrip() {
+  const strip = document.getElementById('pinnedStrip');
+  if (!strip) return;
+  try {
+    const items = await fetchJson('/api/items?pinned=true&limit=4', undefined, 'Unable to load pinned items.');
+    strip.replaceChildren();
+    if (!items.length) { strip.hidden = true; return; }
+    const label = document.createElement('div');
+    label.className = 'pinned-label';
+    label.innerHTML = `${PIN_ICON}<span>Pinned</span>`;
+    const row = document.createElement('div');
+    row.className = 'pinned-row';
+    items.forEach((item, index) => {
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'pin-card';
+      card.dataset.kind = item.item_type;
+      card.style.setProperty('--i', String(index));
+      card.innerHTML = '<i class="dot" aria-hidden="true"></i><span></span>';
+      card.querySelector('span').textContent = pinTitle(item);
+      card.addEventListener('click', () => {
+        document.getElementById('pinnedFilter').value = 'true';
+        updateUrl({pinned: 'true'});
+        paintSmartChips();
+        location.hash = '#library';
+        loadNotes();
+      });
+      row.append(card);
+    });
+    strip.append(label, row);
+    strip.hidden = false;
+  } catch { /* the strip is a convenience; stay quiet */ }
+}
+
+async function togglePin(note, root, paint) {
+  if (root.dataset.pinBusy) return;
+  const wantPinned = !root.classList.contains('is-pinned');
+  root.dataset.pinBusy = '1';
+  const grid = root.parentElement;
+  // Show the change straight away: the icon fills, then the card glides to its new place
+  root.classList.toggle('is-pinned', wantPinned);
+  paint();
+  if (grid) flipLayout(grid, () => grid.insertBefore(root, noteSlot(grid, root, wantPinned)));
+  if (window.lifeInboxHaptic) window.lifeInboxHaptic('soft');
+  try {
+    await fetchJson(`/api/items/${note.id}/${wantPinned ? 'pin' : 'unpin'}`, {method: 'POST'}, 'Unable to change the pin.');
+    loadPinnedStrip();
+  } catch {
+    root.classList.toggle('is-pinned', !wantPinned);
+    paint();
+    if (grid) flipLayout(grid, () => grid.insertBefore(root, noteSlot(grid, root, !wantPinned)));
+    setStatus('noteStatus', 'We could not change the pin. Please try again.', true);
+  } finally {
+    delete root.dataset.pinBusy;
+  }
+}
+
 function renderNote(note) {
   const root = document.createElement('div');
-  root.className = 'note';
+  root.className = note.pinned ? 'note is-pinned' : 'note';
   root.dataset.noteId = String(note.id);
   root.dataset.kind = note.item_type || 'text';
 
@@ -577,13 +1015,32 @@ function renderNote(note) {
     ].join('');
   } else {
     const {title, body} = splitNoteText(note.raw_text);
-    text.innerHTML = `${title ? `<strong class="note-title">${esc(title)}</strong>` : ''}${body ? `<p class="note-excerpt">${esc(body)}</p>` : ''}`;
+    const checklist = renderChecklist(note, title);
+    text.innerHTML = `${title ? `<strong class="note-title">${esc(title)}</strong>` : ''}${checklist ? '' : (body ? `<p class="note-excerpt">${esc(body)}</p>` : '')}`;
+    if (checklist) text.append(checklist);
   }
 
   const head = document.createElement('div');
   head.className = 'note-top';
   const notReady = note.processing_status && note.processing_status !== 'ready';
   head.innerHTML = `<span class="note-kind"><i class="dot" aria-hidden="true"></i>${esc(KIND_LABEL[note.item_type] || 'Item')}</span>${notReady ? `<span class="pill ${note.processing_status === 'failed' ? 'high' : 'medium'}">${esc(note.processing_status)}</span>` : ''}`;
+
+  const pin = document.createElement('button');
+  pin.type = 'button';
+  pin.className = 'pin-btn';
+  pin.innerHTML = PIN_ICON;
+  const paintPin = () => {
+    const on = root.classList.contains('is-pinned');
+    pin.setAttribute('aria-pressed', on ? 'true' : 'false');
+    pin.setAttribute('aria-label', on ? 'Unpin this item' : 'Pin this item to the top');
+    pin.title = on ? 'Unpin' : 'Pin to the top';
+  };
+  paintPin();
+  pin.addEventListener('click', e => {
+    e.stopPropagation();
+    togglePin(note, root, paintPin);
+  });
+  head.append(pin);
 
   const time = document.createElement('div');
   time.className = 'note-time';
@@ -812,52 +1269,117 @@ function showEditNote(note, root) {
     setStatus('noteStatus', 'Edit cancelled.');
   });
 
-  actions.append(saveButton, cancelButton);
-  root.replaceChildren(titleInput, textarea, actions);
+  const historyPanel = document.createElement('div');
+  historyPanel.className = 'note-history';
+  historyPanel.hidden = true;
+  let historyLoaded = false;
+  const historyButton = actionButton('History', 'secondary', async () => {
+    historyPanel.hidden = !historyPanel.hidden;
+    historyButton.setAttribute('aria-expanded', String(!historyPanel.hidden));
+    if (historyPanel.hidden || historyLoaded) return;
+    historyPanel.textContent = 'Loading…';
+    try {
+      const versions = await fetchJson(`/api/items/${note.id}/history`, {}, 'Unable to load history.');
+      historyLoaded = true;
+      renderHistory(versions);
+    } catch {
+      historyPanel.textContent = 'Could not load earlier versions.';
+    }
+  });
+  historyButton.setAttribute('aria-expanded', 'false');
+
+  function renderHistory(versions) {
+    historyPanel.replaceChildren();
+    if (!versions.length) {
+      historyPanel.textContent = 'No earlier versions yet. They appear here after you edit.';
+      return;
+    }
+    versions.forEach((version) => {
+      const row = document.createElement('div');
+      row.className = 'history-row';
+      const when = document.createElement('span');
+      when.className = 'history-when';
+      when.textContent = timeAgo(version.created_at);
+      const preview = document.createElement('span');
+      preview.className = 'history-preview';
+      preview.textContent = version.raw_text.replace(/\s+/g, ' ').slice(0, 90);
+      preview.title = version.raw_text.slice(0, 600);
+      const restore = actionButton('Restore', 'secondary', async () => {
+        if (pendingNoteActions.has(note.id)) return;
+        pendingNoteActions.add(note.id);
+        restore.disabled = true;
+        try {
+          const restored = await fetchJson(
+            `/api/items/${note.id}/restore/${version.id}`,
+            {method: 'POST'},
+            'Unable to restore this version.'
+          );
+          LifeInboxPagination.afterLoadedNoteUpdated(itemPagination, restored);
+          root.replaceWith(renderNote(restored));
+          setStatus('noteStatus', 'Earlier version restored.');
+          await loadLatestAnalysis();
+        } catch {
+          restore.disabled = false;
+          setStatus('noteStatus', 'Could not restore that version.', true);
+        } finally {
+          pendingNoteActions.delete(note.id);
+        }
+      });
+      row.append(when, preview, restore);
+      historyPanel.append(row);
+    });
+  }
+
+  actions.append(saveButton, cancelButton, historyButton);
+  root.replaceChildren(titleInput, textarea, actions, historyPanel);
   textarea.focus();
 }
 
 async function deleteExistingNote(note, root, editButton, deleteButton) {
   if (pendingNoteActions.has(note.id)) return;
-
-  const confirmed = window.confirm(
-    'Delete this item? This action cannot be undone.'
-  );
-  if (!confirmed) return;
-
   pendingNoteActions.add(note.id);
+  const grid = root.parentElement;
   if (editButton) editButton.disabled = true;
-  if (deleteButton) {
-    deleteButton.disabled = true;
-    deleteButton.textContent = 'Deleting…';
-  }
-  setStatus('noteStatus', 'Deleting note…');
+  if (deleteButton) deleteButton.disabled = true;
 
-  try {
-    await fetchJson(
-      `/api/items/${note.id}`,
-      {method: 'DELETE'},
-      'Unable to delete note.'
-    );
-    LifeInboxPagination.afterLoadedNoteDeleted(itemPagination, note.id);
-    root.remove();
-    setStatus('noteStatus', 'Note deleted.');
-    await loadLatestAnalysis();
-    await loadTasks();
-  } catch {
-    setStatus(
-      'noteStatus',
-      'We could not delete this note. It is still here—please try again.',
-      true
-    );
+  // The note leaves the screen right away; the real delete waits a few seconds so it can be undone
+  root.classList.add('note-out');
+  await sleep(280);
+  flipLayout(grid, () => { root.style.display = 'none'; });
+
+  let settled = false;
+  const restore = () => {
+    flipLayout(grid, () => { root.style.display = ''; });
+    requestAnimationFrame(() => root.classList.remove('note-out'));
     if (editButton) editButton.disabled = false;
-    if (deleteButton) {
-      deleteButton.disabled = false;
-      deleteButton.textContent = 'Delete';
+    if (deleteButton) deleteButton.disabled = false;
+  };
+  const commit = async () => {
+    if (settled) return;
+    settled = true;
+    pendingDeletes.delete(note.id);
+    try {
+      await fetchJson(`/api/items/${note.id}`, {method: 'DELETE'}, 'Unable to delete note.');
+      LifeInboxPagination.afterLoadedNoteDeleted(itemPagination, note.id);
+      root.remove();
+      await loadLatestAnalysis();
+      await loadTasks({quiet: true});
+    } catch {
+      restore();
+      setStatus('noteStatus', 'We could not delete this note. It is still here. Please try again.', true);
+    } finally {
+      pendingNoteActions.delete(note.id);
     }
-  } finally {
+  };
+  pendingDeletes.set(note.id, commit);
+  offerUndo('Note deleted.', () => {
+    if (settled) return;
+    settled = true;
+    pendingDeletes.delete(note.id);
     pendingNoteActions.delete(note.id);
-  }
+    restore();
+    setStatus('noteStatus', 'Note restored.');
+  }, {duration: 6500, onClose: commit});
 }
 
 const TASK_CHECK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
@@ -882,6 +1404,234 @@ function taskDueText(task) {
   const state = task.timing_text && !task.timing_confirmed ? ' · needs confirmation' : '';
   return `Due ${phrase}${date}${state}`;
 }
+
+// ---- Reminders: pick a time on a task, get a browser notification while the app is open ----
+const BELL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 1 1 12 0v5l1.5 2h-15L6 16zM10 20a2 2 0 0 0 4 0"/></svg>';
+
+// A date-only value (a snooze) means 9:00 that morning, in your own time zone
+function reminderDate(value) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [y, m, d] = value.split('-').map(Number);
+    return new Date(y, m - 1, d, 9, 0, 0);
+  }
+  return new Date(value);
+}
+
+function reminderWhen(value) {
+  const d = reminderDate(value);
+  const startOfDay = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((startOfDay(d) - startOfDay(new Date())) / 86400000);
+  const time = d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'});
+  if (diff === 0) return `Today, ${time}`;
+  if (diff === 1) return `Tomorrow, ${time}`;
+  return `${d.toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'})}, ${time}`;
+}
+
+function reminderPresets() {
+  const now = new Date();
+  const at = (dayOffset, hour) => { const d = new Date(now); d.setDate(d.getDate() + dayOffset); d.setHours(hour, 0, 0, 0); return d; };
+  const presets = [{label: 'In 1 hour', date: new Date(now.getTime() + 3600000)}];
+  if (now.getHours() < 17) presets.push({label: 'This evening', date: at(0, 18)});
+  presets.push({label: 'Tomorrow morning', date: at(1, 9)});
+  const toMonday = ((8 - now.getDay()) % 7) || 7;
+  presets.push({label: 'Next Monday', date: at(toMonday, 9)});
+  return presets;
+}
+
+let openReminderMenuEl = null;
+function closeReminderMenu() {
+  if (!openReminderMenuEl) return;
+  const el = openReminderMenuEl;
+  openReminderMenuEl = null;
+  el.classList.add('out');
+  setTimeout(() => el.remove(), 220);
+}
+document.addEventListener('click', event => {
+  if (openReminderMenuEl && !openReminderMenuEl.contains(event.target) && !event.target.closest('.remind-btn')) closeReminderMenu();
+});
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closeReminderMenu(); });
+
+async function saveReminder(task, value, button) {
+  try {
+    if (value) {
+      await fetchJson(`/api/tasks/${task.id}/reminder`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({reminder_at: value})
+      }, 'Unable to set the reminder.');
+      task.reminder_at = value;
+      if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+      setStatus('taskStatus', `We will remind you ${reminderWhen(value)}.`);
+    } else {
+      await fetchJson(`/api/tasks/${task.id}/reminder`, {method: 'DELETE'}, 'Unable to remove the reminder.');
+      task.reminder_at = null;
+      setStatus('taskStatus', 'Reminder removed.');
+    }
+    button.querySelector('span').textContent = task.reminder_at ? reminderWhen(task.reminder_at) : 'Remind me';
+    button.classList.toggle('has-reminder', Boolean(task.reminder_at));
+  } catch {
+    setStatus('taskStatus', 'We could not save that reminder. Please try again.', true);
+  }
+}
+
+// A small calendar and time stepper that match the app (the browser's own picker cannot be styled)
+function buildDateTimePicker(onResize) {
+  const now = new Date();
+  const start = new Date(now.getTime() + 3600000);
+  start.setMinutes(0, 0, 0);
+  let picked = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  let view = new Date(picked.getFullYear(), picked.getMonth(), 1);
+  let hour = start.getHours();
+  let minute = 0;
+  const el = document.createElement('div');
+  el.className = 'dtp';
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+  function render() {
+    const monthName = view.toLocaleDateString([], {month: 'long', year: 'numeric'});
+    const first = new Date(view.getFullYear(), view.getMonth(), 1);
+    const lead = (first.getDay() + 6) % 7; // Monday first
+    const days = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
+    const cells = [];
+    for (let i = 0; i < lead; i++) cells.push('<span class="dtp-blank"></span>');
+    for (let d = 1; d <= days; d++) {
+      const date = new Date(view.getFullYear(), view.getMonth(), d);
+      const classes = ['dtp-day'];
+      if (date.getTime() === picked.getTime()) classes.push('is-picked');
+      if (date.getTime() === today.getTime()) classes.push('is-today');
+      cells.push(`<button type="button" class="${classes.join(' ')}" data-day="${d}"${date < today ? ' disabled' : ''}>${d}</button>`);
+    }
+    const pad = n => String(n).padStart(2, '0');
+    el.innerHTML = `
+      <div class="dtp-head">
+        <button type="button" class="dtp-nav" data-nav="-1" aria-label="Previous month"><svg viewBox="0 0 24 24"><path d="M14 7l-5 5 5 5"/></svg></button>
+        <span class="dtp-month">${esc(monthName)}</span>
+        <button type="button" class="dtp-nav" data-nav="1" aria-label="Next month"><svg viewBox="0 0 24 24"><path d="M10 7l5 5-5 5"/></svg></button>
+      </div>
+      <div class="dtp-week">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(d => `<span>${d}</span>`).join('')}</div>
+      <div class="dtp-grid">${cells.join('')}</div>
+      <div class="dtp-time">
+        <div class="dtp-step"><button type="button" data-step="hour:-1" aria-label="Earlier hour">−</button><b>${pad(hour)}</b><button type="button" data-step="hour:1" aria-label="Later hour">+</button></div>
+        <span class="dtp-colon">:</span>
+        <div class="dtp-step"><button type="button" data-step="minute:-5" aria-label="Earlier minute">−</button><b>${pad(minute)}</b><button type="button" data-step="minute:5" aria-label="Later minute">+</button></div>
+      </div>`;
+  }
+  el.addEventListener('click', event => {
+    const target = event.target.closest('button');
+    if (!target) return;
+    event.stopPropagation();
+    if (target.dataset.day) picked = new Date(view.getFullYear(), view.getMonth(), Number(target.dataset.day));
+    else if (target.dataset.nav) view = new Date(view.getFullYear(), view.getMonth() + Number(target.dataset.nav), 1);
+    else if (target.dataset.step) {
+      const [unit, delta] = target.dataset.step.split(':');
+      if (unit === 'hour') hour = (hour + Number(delta) + 24) % 24;
+      else minute = (minute + Number(delta) + 60) % 60;
+    }
+    render();
+    if (onResize) onResize();
+  });
+  render();
+  return {
+    el,
+    value: () => new Date(picked.getFullYear(), picked.getMonth(), picked.getDate(), hour, minute, 0)
+  };
+}
+
+function openReminderMenu(task, button) {
+  if (openReminderMenuEl) { closeReminderMenu(); return; }
+  const menu = document.createElement('div');
+  menu.className = 'remind-menu';
+  menu.setAttribute('role', 'menu');
+  const choose = async value => { closeReminderMenu(); await saveReminder(task, value, button); };
+  const head = document.createElement('div');
+  head.className = 'rm-head';
+  head.textContent = 'Remind me';
+  menu.append(head);
+  reminderPresets().forEach(preset => {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = 'rm-item';
+    item.innerHTML = '<span class="rm-label"></span><small class="rm-when"></small>';
+    item.querySelector('.rm-label').textContent = preset.label;
+    item.querySelector('.rm-when').textContent = reminderWhen(preset.date.toISOString());
+    item.addEventListener('click', () => choose(preset.date.toISOString()));
+    menu.append(item);
+  });
+  let place = () => {};
+  const picker = buildDateTimePicker(() => place());
+  const custom = document.createElement('div');
+  custom.className = 'rm-custom';
+  const toggle = document.createElement('button');
+  toggle.type = 'button';
+  toggle.className = 'rm-toggle';
+  toggle.setAttribute('aria-expanded', 'false');
+  toggle.innerHTML = '<span>Pick a date and time</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
+  const panel = document.createElement('div');
+  panel.className = 'rm-panel';
+  const inner = document.createElement('div');
+  inner.className = 'rm-panel-inner';
+  const set = document.createElement('button');
+  set.type = 'button';
+  set.className = 'rm-set';
+  set.textContent = 'Set reminder';
+  set.addEventListener('click', () => choose(picker.value().toISOString()));
+  inner.append(picker.el, set);
+  panel.append(inner);
+  toggle.addEventListener('click', () => {
+    const open = !panel.classList.contains('open');
+    panel.classList.toggle('open', open);
+    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    place();
+  });
+  custom.append(toggle, panel);
+  menu.append(custom);
+  if (task.reminder_at) {
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'rm-item rm-remove';
+    remove.innerHTML = '<span class="rm-label">Remove reminder</span>';
+    remove.addEventListener('click', () => choose(null));
+    menu.append(remove);
+  }
+  document.body.append(menu);
+  place = () => {
+    const rect = button.getBoundingClientRect();
+    const width = menu.offsetWidth;
+    menu.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - width - 12))}px`;
+    const below = rect.bottom + 8;
+    const height = menu.offsetHeight;
+    const flip = below + height > window.innerHeight && rect.top - height - 8 >= 12;
+    menu.style.top = `${flip ? rect.top - height - 8 : Math.max(12, Math.min(below, window.innerHeight - height - 12))}px`;
+  };
+  place();
+  openReminderMenuEl = menu;
+}
+
+const REMINDER_FIRED_KEY = 'lifeInboxReminderFired';
+async function checkReminders() {
+  let tasks;
+  try { tasks = await fetchJson('/api/tasks?status=open', undefined, 'reminders'); } catch { return; }
+  let fired = {};
+  try { fired = JSON.parse(localStorage.getItem(REMINDER_FIRED_KEY) || '{}'); } catch { /* start fresh */ }
+  const now = Date.now();
+  for (const task of tasks) {
+    if (!task.reminder_at || fired[task.id] === task.reminder_at) continue;
+    const due = reminderDate(task.reminder_at).getTime();
+    if (Number.isNaN(due) || due > now) continue;
+    fired[task.id] = task.reminder_at;
+    if (now - due > 86400000) continue; // long past: do not replay old reminders
+    if (window.lifeInboxToast) {
+      window.lifeInboxToast(`Reminder: ${task.text}`, 'success', {
+        actionLabel: 'View', duration: 12000, onAction: () => { location.hash = '#tasks'; }
+      });
+    }
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try { new Notification('Life Inbox reminder', {body: task.text, tag: `task-${task.id}`}); } catch { /* not allowed here */ }
+    }
+  }
+  try { localStorage.setItem(REMINDER_FIRED_KEY, JSON.stringify(fired)); } catch { /* storage unavailable */ }
+}
+setTimeout(checkReminders, 4000);
+setInterval(checkReminders, 30000);
+window.addEventListener('focus', checkReminders);
 
 function renderTask(task) {
   const root = document.createElement('div');
@@ -922,7 +1672,7 @@ function renderTask(task) {
   title.textContent = task.text;
   const prio = document.createElement('span');
   prio.className = 'task-prio';
-  prio.innerHTML = `<i class="dot" aria-hidden="true"></i><span>${esc(task.priority)}</span>`;
+  prio.textContent = task.priority;
   head.append(title, prio);
   body.append(head);
 
@@ -943,7 +1693,9 @@ function renderTask(task) {
   const statePill = document.createElement('span');
   statePill.className = `state-pill ${info.tone}`;
   statePill.textContent = info.label;
-  foot.append(due, statePill);
+  // "Open" is the normal state and says nothing; only unusual states (snoozed, overdue, done) get a label
+  foot.append(due);
+  if (info.label !== 'Open') foot.append(statePill);
   body.append(foot);
 
   if (task.status === 'open') {
@@ -964,7 +1716,7 @@ function renderTask(task) {
           );
           setStatus('taskStatus', `Snoozed until ${iso}.`);
           await loadTasks();
-          await loadAttention();
+          await loadAttention({quiet: true});
         } catch {
           setStatus('taskStatus', 'Could not snooze task.', true);
         }
@@ -973,6 +1725,12 @@ function renderTask(task) {
         transitionTask(task.id, 'dismiss', actions);
       })
     );
+    const remind = document.createElement('button');
+    remind.type = 'button';
+    remind.className = 'secondary remind-btn' + (task.reminder_at ? ' has-reminder' : '');
+    remind.innerHTML = `${BELL_ICON}<span>${task.reminder_at ? esc(reminderWhen(task.reminder_at)) : 'Remind me'}</span>`;
+    remind.addEventListener('click', event => { event.stopPropagation(); openReminderMenu(task, remind); });
+    actions.append(remind);
     if (task.timing_text && !task.timing_confirmed) {
       actions.append(
         actionButton('Confirm date', 'secondary', async () => {
@@ -989,7 +1747,7 @@ function renderTask(task) {
             setStatus('taskStatus', 'Timing confirmed.');
             await loadTasks();
             await loadDashboard();
-            await loadAttention();
+            await loadAttention({quiet: true});
           } catch {
             setStatus('taskStatus', 'Could not confirm timing.', true);
           }
@@ -1025,7 +1783,7 @@ async function transitionTask(taskId, action, actions) {
     button.disabled = true;
   });
   const startedAt = performance.now();
-  const card = actions.closest ? actions.closest('.task, .focus-card') : null;
+  const card = actions.closest ? actions.closest('.task, .focus-card, .parked-row') : null;
   if (card) card.classList.add('is-updating');
   if (action === 'reopen' && card) card.classList.add('reopen-anim');
   if (action === 'complete' && card) {
@@ -1034,36 +1792,43 @@ async function transitionTask(taskId, action, actions) {
     if (check) check.classList.add('pop');
   }
 
+  // Dismissing has nothing to celebrate: the card starts leaving the instant it is tapped while the request runs alongside.
+  const earlyExit = (action === 'dismiss' && card) ? collapseCard(card) : null;
+
   try {
     await fetchJson(
       `/api/tasks/${taskId}/${action}`,
       {method: 'POST'},
       'Unable to update task.'
     );
-    // Let the finish play (a beat to enjoy it), then fold the card away before the list refreshes.
-    const celebrate = card ? (action === 'complete' ? 1000 : 800) : 0;
+    // Finishing a task gets a short beat to enjoy it; everything else moves straight on.
+    const celebrate = card && action === 'complete' ? 800 : 0;
     await sleep(Math.max(0, celebrate - (performance.now() - startedAt)));
-    collapseCard(card);
-    await sleep(780);
+    await (earlyExit || collapseCard(card));
     const messages = {
       complete: 'Task completed.',
       dismiss: 'Task dismissed.',
       reopen: 'Task reopened.'
     };
-    setStatus('taskStatus', messages[action]);
+    // The toast arrives once the cards have settled, and the heavier refreshes wait until it has finished sliding in.
+    await new Promise(resolve => requestAnimationFrame(resolve));
+    if (action === 'complete' || action === 'dismiss') offerUndo(messages[action], () => undoTask(taskId));
+    else setStatus('taskStatus', messages[action]);
     const root = document.getElementById('tasks');
     const filter = document.getElementById('taskStatusFilter').value;
     if (card && root.contains(card) && filter !== 'all') {
-      // The card is already gone from this view: drop it without rebuilding the whole list.
-      card.remove();
-      if (!root.querySelector('.task')) {
-        root.innerHTML = `<div class="panel muted">${TASK_EMPTY_MESSAGE[filter] || 'No tasks in this view.'}</div>`;
-      }
-      refreshTaskCounts();
+      setTimeout(() => {
+        // The card is already gone from this view: drop it without rebuilding the whole list.
+        card.remove();
+        if (!root.querySelector('.task')) {
+          root.innerHTML = `<div class="panel muted">${TASK_EMPTY_MESSAGE[filter] || 'No tasks in this view.'}</div>`;
+        }
+        refreshTaskCounts();
+      }, 650);
     } else {
-      await loadTasks({quiet: true});
+      setTimeout(() => loadTasks({quiet: true}), 650);
     }
-    loadAttention();
+    setTimeout(() => loadAttention({quiet: true}), 700);
   } catch {
     setStatus(
       'taskStatus',
@@ -1073,7 +1838,7 @@ async function transitionTask(taskId, action, actions) {
     buttons.forEach(button => {
       button.disabled = false;
     });
-    if (card) card.classList.remove('done-anim', 'reopen-anim', 'is-updating');
+    if (card) { card.classList.remove('done-anim', 'reopen-anim', 'is-updating', 'leaving'); card.style.display = ''; }
     await loadTasks();
   } finally {
     pendingTaskActions.delete(taskId);
@@ -1121,9 +1886,11 @@ async function loadTasks(options) {
       return true;
     }
 
-    for (const task of tasks) {
-      root.appendChild(renderTask(task));
-    }
+    tasks.forEach((task, i) => {
+      const card = renderTask(task);
+      if (!quiet) card.style.animationDelay = `${Math.min(i, 9) * 55}ms`;
+      root.appendChild(card);
+    });
     return true;
   } catch {
     setStatus(
@@ -1238,7 +2005,6 @@ function renderAnalysis(data) {
         const look = clusterStyle(bucket.name, i);
         return `
         <section class="cluster" style="--c:${look.color};--i:${i}">
-          <span class="accent-bar" aria-hidden="true"></span>
           <div class="cluster-top">
             <span class="c-icon">${look.icon}</span>
             <div class="c-title">
@@ -1512,9 +2278,46 @@ async function loadTopics() {
       more.addEventListener('click', () => toggleExpand(more, '.topic-list'));
       root.appendChild(more);
     }
+    loadTopicSuggestions();
   } catch {
     setStatus('topicStatus', 'We could not load topics.', true);
   }
+}
+
+async function loadTopicSuggestions() {
+  const box = document.getElementById('topicSuggestions');
+  if (!box) return;
+  try {
+    const list = await fetchJson('/api/topics/suggestions', undefined, 'suggestions');
+    box.replaceChildren();
+    if (!list.length) { box.hidden = true; return; }
+    const label = document.createElement('div');
+    label.className = 'mini-label';
+    label.textContent = 'Suggested topics. You decide.';
+    const row = document.createElement('div');
+    row.className = 'suggest-chips';
+    list.forEach(s => {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'suggest-chip';
+      chip.innerHTML = `<span></span><small>${s.item_count}</small><b aria-hidden="true">+</b>`;
+      chip.firstChild.textContent = s.name;
+      chip.title = `Seen in ${s.item_count} items. Add as a topic.`;
+      chip.addEventListener('click', async () => {
+        chip.disabled = true;
+        try {
+          await fetchJson('/api/topics', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: s.name})}, 'Unable to create topic.');
+          chip.classList.add('leaving');
+          setStatus('topicStatus', `Topic “${s.name}” added.`);
+          await loadTopics();
+          await loadDashboard();
+        } catch { chip.disabled = false; setStatus('topicStatus', 'Could not add that topic.', true); }
+      });
+      row.append(chip);
+    });
+    box.append(label, row);
+    box.hidden = false;
+  } catch { box.hidden = true; }
 }
 
 async function createTopic(event) {
@@ -1605,6 +2408,8 @@ function renderAskResponse(data) {
     <div class="answer-meta">
       <span class="conf ${esc(level)}"><i class="dot" aria-hidden="true"></i>${esc(levelLabel)}</span>
       ${how ? `<span class="answer-how">${esc(how)}</span>` : ''}
+      ${data.time_window ? `<span class="answer-how">Only items saved ${esc(data.time_window.label)}</span>` : ''}
+      ${data.scoped_item_id ? '<span class="answer-how">Only this item</span>' : ''}
     </div>
     <p class="answer-text">${esc(mainText)}</p>
     ${related.length ? `
@@ -1620,7 +2425,7 @@ function renderAskResponse(data) {
             <span class="src-n">${i + 1}</span>
             <div class="src-body">
               <div class="src-title">${esc(cite.title)}</div>
-              <div class="src-meta">${esc(KIND_NAMES[cite.item_type] || 'Item')} #${cite.item_id} · ${esc(String(cite.source_kind).replaceAll('_', ' '))}</div>
+              <div class="src-meta">${esc(KIND_NAMES[cite.item_type] || 'Item')} #${cite.item_id} · ${esc(String(cite.source_kind).replaceAll('_', ' '))}${cite.created_at ? ` · saved ${esc(friendlyDate(cite.created_at))}` : ''}</div>
               <p class="src-excerpt">${esc(cite.excerpt)}</p>
             </div>
             ${cite.preview_url ? `<a class="src-open" href="${esc(cite.preview_url)}" target="_blank" rel="noopener" aria-label="Open source">Open</a>` : ''}
@@ -1641,7 +2446,7 @@ async function askInbox(event) {
       {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({question})
+        body: JSON.stringify(askScope ? {question, item_id: askScope.id} : {question})
       },
       'Unable to answer from your inbox.'
     );
@@ -1689,10 +2494,7 @@ function renderFocusCard(item) {
   card.className = 'focus-card';
   card.dataset.priority = (item.priority || '').toLowerCase();
   card.dataset.bucket = item.attention_bucket || '';
-
-  const bar = document.createElement('span');
-  bar.className = 'priority-bar';
-  bar.setAttribute('aria-hidden', 'true');
+  card.dataset.id = String(item.id);
 
   const check = document.createElement('label');
   check.className = 'check';
@@ -1720,30 +2522,328 @@ function renderFocusCard(item) {
   time.className = 'fc-time';
   time.textContent = dueLabel(item);
 
-  card.append(bar, check, body, time);
+  card.append(check, body, time);
   return card;
 }
 
-function fillFocusList(rootId, metaId, items, emptyMessage, metaLabel) {
-  const root = document.getElementById(rootId);
-  root.replaceChildren();
-  document.getElementById(metaId).textContent =
-    items.length ? `${items.length} ${metaLabel}` : '';
-  if (!items.length) {
-    const empty = document.createElement('div');
-    empty.className = 'empty-card';
-    empty.textContent = emptyMessage;
-    root.append(empty);
-    return;
-  }
-  items.forEach((item, index) => {
-    const card = renderFocusCard(item);
-    card.style.setProperty('--i', String(index));
-    root.append(card);
+// Rebuild a list and let the sections below glide to their new place. Only transforms move, so the page
+// is laid out once instead of on every frame (the old height animation re-flowed the whole Today screen).
+function smoothSwap(root, rebuild) {
+  const view = root.closest('.view') || document;
+  const followers = Array.from(view.querySelectorAll('.t-section, .weekly-card'))
+    .filter(el => !el.contains(root) && (root.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING));
+  const before = followers.map(el => el.getBoundingClientRect().top);
+  rebuild();
+  followers.forEach((el, i) => {
+    const dy = before[i] - el.getBoundingClientRect().top;
+    if (Math.abs(dy) < 1) return;
+    el.style.transition = 'none';
+    el.style.transform = `translateY(${dy}px)`;
+    requestAnimationFrame(() => {
+      el.style.transition = 'transform 0.6s cubic-bezier(0.32, 0.72, 0, 1)';
+      el.style.transform = '';
+      setTimeout(() => { el.style.transition = ''; }, 650);
+    });
   });
 }
 
-async function loadAttention() {
+function fillFocusList(rootId, metaId, items, emptyMessage, metaLabel, quiet) {
+  const root = document.getElementById(rootId);
+  // Quiet refresh: cards that were already on screen do not replay their entrance animation
+  const known = new Set(quiet ? Array.from(root.querySelectorAll('.focus-card')).map(c => c.dataset.id) : []);
+  const sig = items.map(i => `${i.id}:${i.due_on || ''}:${i.priority || ''}:${i.snoozed_until || ''}`).join('|');
+  if (quiet && root.dataset.sig === sig && root.children.length) {
+    document.getElementById(metaId).textContent = items.length ? `${items.length} ${metaLabel}` : '';
+    return;
+  }
+  root.dataset.sig = sig;
+  document.getElementById(metaId).textContent =
+    items.length ? `${items.length} ${metaLabel}` : '';
+  const build = () => {
+    root.replaceChildren();
+    if (!items.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty-card';
+      empty.textContent = emptyMessage;
+      root.append(empty);
+      return;
+    }
+    items.forEach((item, index) => {
+      const card = renderFocusCard(item);
+      card.style.setProperty('--i', String(index));
+      if (known.has(String(item.id))) card.classList.add('no-enter');
+      root.append(card);
+    });
+  };
+  if (quiet) smoothSwap(root, build); else build();
+}
+
+const PARKED_ICONS = {
+  today: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/><circle cx="12" cy="12" r="3.2"/></svg>',
+  tomorrow: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>',
+  dismiss: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>'
+};
+
+async function parkedAction(item, kind, row) {
+  if (pendingTaskActions.has(item.id)) return;
+  const buttons = row.querySelectorAll('button');
+  buttons.forEach(b => { b.disabled = true; });
+  const today = new Date().toISOString().slice(0, 10);
+
+  // Start the exit animation right away; the request runs alongside it
+  collapseCard(row);
+  row.classList.add('is-updating');
+
+  const request = (async () => {
+    if (kind === 'today' || kind === 'tomorrow') {
+      if (item.snoozed_until && item.snoozed_until.slice(0, 10) > today) {
+        await fetchJson(`/api/tasks/${item.id}/snooze`, {
+          method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({until: today})
+        }, 'Unable to wake this task.');
+      }
+      await fetchJson(`/api/tasks/${item.id}/confirm-timing`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({timing_text: kind})
+      }, 'Unable to schedule this task.');
+      return kind === 'today' ? 'Moved to today. It now shows under “Needs you now”.' : 'Scheduled for tomorrow.';
+    }
+    await fetchJson(`/api/tasks/${item.id}/dismiss`, {method: 'POST'}, 'Unable to dismiss this task.');
+    return 'Task dismissed.';
+  })();
+
+  try {
+    const message = await request;
+    await sleep(720);
+    row.remove();
+    if (kind === 'dismiss') offerUndo(message, () => undoTask(item.id));
+    else setStatus('taskStatus', message);
+    loadAttention({quiet: true});
+    loadTasks({quiet: true});
+  } catch {
+    // Put the row back the way it was
+    row.classList.remove('is-updating', 'leaving');
+    row.style.height = '';
+    row.style.overflow = '';
+    row.style.display = '';
+    buttons.forEach(b => { b.disabled = false; });
+    setStatus('taskStatus', 'We could not update this task. Please try again.', true);
+  }
+}
+
+function renderParked(parked, quiet) {
+  document.getElementById('parkedMeta').textContent = parked.length ? `${parked.length} parked` : '';
+  const root = document.getElementById('parkedList');
+  if (quiet && root.querySelector('.parked-row')) {
+    // Reconcile in place: drop rows that left, add rows that arrived, leave the rest untouched
+    const keep = new Set(parked.map(p => String(p.item.id)));
+    root.querySelectorAll('.parked-row').forEach(row => { if (!keep.has(row.dataset.id)) row.remove(); });
+    const present = new Set(Array.from(root.querySelectorAll('.parked-row')).map(r => r.dataset.id));
+    parked.forEach((entry, index) => { if (!present.has(String(entry.item.id))) root.append(buildParkedRow(entry, index)); });
+    if (!parked.length) root.innerHTML = '<div class="empty-card">Nothing parked. Every open task has a date.</div>';
+    return;
+  }
+  root.replaceChildren();
+  if (!parked.length) {
+    root.innerHTML = '<div class="empty-card">Nothing parked. Every open task has a date.</div>';
+    return;
+  }
+  parked.forEach((entry, index) => root.append(buildParkedRow(entry, index)));
+}
+
+function buildParkedRow({item, label, tone}, index) {
+  {
+    const row = document.createElement('div');
+    row.className = 'parked-row';
+    row.dataset.id = String(item.id);
+    row.dataset.priority = (item.priority || '').toLowerCase();
+    row.style.setProperty('--i', String(index));
+
+    const check = document.createElement('label');
+    check.className = 'check';
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.setAttribute('aria-label', `Mark "${item.text}" as done`);
+    const mark = document.createElement('span');
+    mark.className = 'box';
+    mark.innerHTML = TASK_CHECK_ICON;
+    check.append(box, mark);
+
+    const text = document.createElement('span');
+    text.className = 'row-text';
+    text.textContent = item.text;
+
+    const pill = document.createElement('span');
+    pill.className = `state-pill ${tone}`;
+    pill.textContent = label;
+
+    const actions = document.createElement('div');
+    actions.className = 'parked-actions';
+    const make = (kind, title) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `secondary p-act ${kind}`;
+      b.innerHTML = `${PARKED_ICONS[kind]}<span>${title}</span>`;
+      b.addEventListener('click', () => parkedAction(item, kind, row));
+      return b;
+    };
+    actions.append(make('today', 'Do today'), make('tomorrow', 'Tomorrow'), make('dismiss', 'Dismiss'));
+
+    box.addEventListener('change', () => {
+      check.classList.add('pop');
+      transitionTask(item.id, 'complete', row);
+    });
+
+    row.append(check, text, pill, actions);
+    return row;
+  }
+}
+
+// ---- Today: "Worth a second look" (dormant notes) and "This week" ----
+function daysAgo(iso) {
+  const days = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 86400000));
+  return days === 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`;
+}
+
+async function loadRevisit() {
+  const section = document.getElementById('revisitSection');
+  if (!section) return;
+  try {
+    const items = await fetchJson('/api/revisit?days=30&limit=6', undefined, 'revisit');
+    const list = document.getElementById('revisitList');
+    list.replaceChildren();
+    section.hidden = !items.length;
+    document.getElementById('revisitMeta').textContent = items.length ? `${items.length} to review` : '';
+    items.forEach((item, index) => {
+      const row = document.createElement('div');
+      row.className = 'parked-row';
+      row.dataset.id = String(item.id);
+      row.style.setProperty('--i', String(index));
+      const text = document.createElement('span');
+      text.className = 'row-text';
+      text.textContent = pinTitle(item);
+      const when = document.createElement('span');
+      when.className = 'state-pill';
+      when.textContent = `Saved ${daysAgo(item.reviewed_at || item.updated_at || item.created_at)}`;
+      const actions = document.createElement('div');
+      actions.className = 'parked-actions';
+      const keep = document.createElement('button');
+      keep.type = 'button';
+      keep.className = 'secondary p-act today';
+      keep.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg><span>Keep</span>`;
+      keep.addEventListener('click', async () => {
+        keep.disabled = true;
+        collapseCard(row);
+        try {
+          await fetchJson(`/api/items/${item.id}/keep`, {method: 'POST'}, 'Unable to update this note.');
+          setTimeout(() => { row.remove(); loadRevisit(); }, 760);
+        } catch {
+          row.classList.remove('leaving'); row.style.height = ''; row.style.overflow = ''; row.style.display = ''; keep.disabled = false;
+          setStatus('noteStatus', 'We could not update that note.', true);
+        }
+      });
+      const letGo = document.createElement('button');
+      letGo.type = 'button';
+      letGo.className = 'secondary p-act dismiss';
+      letGo.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg><span>Let go</span>`;
+      letGo.addEventListener('click', () => {
+        // Hide it now; the real delete waits a few seconds so it can be undone
+        keep.disabled = letGo.disabled = true;
+        collapseCard(row);
+        let settled = false;
+        const commit = async () => {
+          if (settled) return;
+          settled = true;
+          try { await fetchJson(`/api/items/${item.id}`, {method: 'DELETE'}, 'Unable to delete note.'); row.remove(); loadRevisit(); loadNotes(); }
+          catch { row.classList.remove('leaving'); row.style.height = ''; row.style.overflow = ''; row.style.display = ''; keep.disabled = letGo.disabled = false; setStatus('noteStatus', 'We could not delete that note.', true); }
+        };
+        offerUndo('Note deleted.', () => {
+          if (settled) return;
+          settled = true;
+          row.classList.remove('leaving'); row.style.height = ''; row.style.overflow = ''; row.style.display = ''; keep.disabled = letGo.disabled = false;
+        }, {duration: 6500, onClose: commit});
+      });
+      actions.append(keep, letGo);
+      row.append(text, when, actions);
+      list.append(row);
+    });
+  } catch { section.hidden = true; }
+}
+
+const WK_ICONS = {
+  saved: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l2-7h12l2 7v5H4v-5zM4 13h5l1 2h4l1-2h5"/></svg>',
+  finished: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>',
+  open: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>',
+  overdue: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l9 16H3L12 4zM12 10v4M12 17v.01"/></svg>'
+};
+
+function countUpTo(el, target, duration = 900) {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || target < 2) { el.textContent = target; return; }
+  const started = performance.now();
+  (function tick(now) {
+    const t = Math.min(1, (now - started) / duration);
+    el.textContent = Math.round(target * (1 - Math.pow(1 - t, 3)));
+    if (t < 1) requestAnimationFrame(tick);
+  })(started);
+}
+
+// The "This week" card plays its animation every time it scrolls into view, and resets when it leaves
+function watchWeeklyCard() {
+  const card = document.getElementById('weeklyCard');
+  if (!card || !('IntersectionObserver' in window)) { if (card) card.classList.add('in'); return; }
+  const play = () => {
+    card.classList.add('in');
+    card.querySelectorAll('[data-n]').forEach(el => countUpTo(el, Number(el.dataset.n), el.closest('.wk-pct') ? 1400 : 1000));
+  };
+  const reset = () => {
+    card.classList.remove('in');
+    card.querySelectorAll('[data-n]').forEach(el => { el.textContent = '0'; });
+  };
+  new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.intersectionRatio >= 0.4 && !card.classList.contains('in')) play();
+      else if (entry.intersectionRatio === 0 && card.classList.contains('in')) reset();
+    }
+  }, {threshold: [0, 0.4]}).observe(card);
+}
+watchWeeklyCard();
+
+async function loadWeekly() {
+  const section = document.getElementById('weeklySection');
+  if (!section) return;
+  try {
+    const w = await fetchJson('/api/weekly', undefined, 'weekly');
+    const card = document.getElementById('weeklyCard');
+    document.getElementById('weeklyMeta').textContent = 'last 7 days';
+    const total = w.finished + w.open;
+    const pct = total ? Math.round((w.finished / total) * 100) : 0;
+    const tile = (kind, n, label, color, i) =>
+      `<div class="wk-stat" style="--c:${color}; --i:${i}"><span class="wk-ic">${WK_ICONS[kind]}</span><b data-n="${n}">${n}</b><span class="wk-label">${label}</span></div>`;
+    const plural = (n, one, many) => `<b class="wk-num">${n}</b> ${n === 1 ? one : many}`;
+    const summary = `You saved ${plural(w.saved, 'item', 'items')} and finished ${plural(w.finished, 'task', 'tasks')}.`
+      + (w.open ? ` ${plural(w.open, 'is', 'are')} still open${w.overdue ? `, <b class="wk-num">${w.overdue}</b> overdue` : ''}.` : '');
+    card.innerHTML = `
+      <div class="wk-top">
+        <div class="wk-ring-wrap" role="img" aria-label="${pct} percent of tasks done">
+          <div class="wk-ring" style="--wkp:${pct}"></div>
+          <div class="wk-cap" style="--wkp:${pct}" aria-hidden="true"></div>
+          <span class="wk-pct"><b data-n="${pct}">${pct}</b><small>%</small></span>
+        </div>
+        <div class="wk-lead">
+          <p class="wk-summary">${summary}</p>
+          <p class="wk-sub">${w.finished} of ${total} tasks done${w.overdue ? `, ${w.overdue} overdue` : ''}</p>
+        </div>
+      </div>
+      <div class="wk-stats">
+        ${tile('saved', w.saved, 'saved', '#8b5cf6', 0)}${tile('finished', w.finished, 'finished', '#10b981', 1)}${tile('open', w.open, 'open', '#f59e0b', 2)}${tile('overdue', w.overdue, 'overdue', '#f43f5e', 3)}
+      </div>
+`;
+    // Numbers start at 0 and count up each time the card scrolls into view (see watchWeeklyCard)
+    if (!card.classList.contains('in')) card.querySelectorAll('[data-n]').forEach(el => { el.textContent = '0'; });
+    section.hidden = false;
+  } catch { section.hidden = true; }
+}
+
+async function loadAttention(options) {
+  const quiet = Boolean(options && options.quiet);
   const briefingRoot = document.getElementById('briefing');
   try {
     const [briefing, board] = await Promise.all([
@@ -1753,11 +2853,11 @@ async function loadAttention() {
 
     fillFocusList(
       'focusList', 'focusMeta', briefing.focus || [],
-      'Nothing needs you right now. Enjoy the quiet.', 'pending today'
+      'Nothing needs you right now. Enjoy the quiet.', 'pending today', quiet
     );
     fillFocusList(
       'upcomingList', 'upcomingMeta', board.upcoming || [],
-      'Nothing is scheduled ahead yet.', 'upcoming'
+      'Nothing is scheduled ahead yet.', 'upcoming', quiet
     );
 
     const parked = [
@@ -1768,15 +2868,7 @@ async function loadAttention() {
         tone: 'cyan'
       }))
     ];
-    document.getElementById('parkedMeta').textContent =
-      parked.length ? `${parked.length} parked` : '';
-    document.getElementById('parkedList').innerHTML = parked.length
-      ? parked.map(({item, label, tone}) => `
-          <div class="parked-row">
-            <span class="row-text">${esc(item.text)}</span>
-            <span class="state-pill ${tone}">${esc(label)}</span>
-          </div>`).join('')
-      : '<div class="empty-card">Nothing parked. Every open task has a date.</div>';
+    renderParked(parked, quiet);
 
     briefingRoot.innerHTML = `
       <div class="insight-label"><i class="dot violet" aria-hidden="true"></i>Briefing</div>
@@ -1793,6 +2885,7 @@ async function loadAttention() {
       : '<div class="empty-card">No suggestions right now. Dates that need your confirmation will show up here.</div>';
 
     setStatus('briefingStatus', '');
+    if (!quiet) { loadRevisit(); loadWeekly(); }
   } catch {
     setStatus('briefingStatus', 'Could not load your focus for today.', true);
   }
@@ -1844,6 +2937,17 @@ async function previewCalendarForTask(task) {
     setStatus('calendarStatus', error.message || 'Calendar preview failed.', true);
   }
 }
+
+(function setupBookmarklet() {
+  const link = document.getElementById('bookmarkletLink');
+  if (!link) return;
+  const code = `(function(){window.open('${location.origin}/share?url='+encodeURIComponent(location.href)+'&title='+encodeURIComponent(document.title),'_blank','width=460,height=520')})()`;
+  link.setAttribute('href', 'javascript:' + code);
+  link.addEventListener('click', event => {
+    event.preventDefault();
+    setStatus('noteStatus', 'Drag this link to your bookmarks bar. Click it on any page to save that page here.');
+  });
+})();
 
 async function loadAuthUser() {
   try {
@@ -1906,6 +3010,7 @@ async function logoutSession() {
 }
 
 syncControlsFromUrl();
+paintSmartChips();
 loadAuthUser();
 loadNotes();
 loadLatestAnalysis();
@@ -1913,9 +3018,140 @@ loadTasks();
 loadTopics();
 loadDashboard();
 loadAttention();
+loadPinnedStrip();
 
 window.addEventListener('popstate', () => {
   syncControlsFromUrl();
   loadNotes();
   loadTasks();
 });
+
+
+/* ---------- Bulk select on the Tasks screen ---------- */
+(function bulkTasks() {
+  const view = document.getElementById('view-tasks');
+  const list = document.getElementById('tasks');
+  const toggle = document.getElementById('bulkToggle');
+  const bar = document.getElementById('bulkBar');
+  const count = document.getElementById('bulkCount');
+  if (!view || !list || !toggle || !bar) return;
+  const selected = new Set();
+
+  function paint() {
+    count.textContent = `${selected.size} selected`;
+    list.querySelectorAll('.task').forEach((card) => {
+      card.classList.toggle('is-selected', selected.has(Number(card.dataset.taskId)));
+    });
+    bar.querySelectorAll('[data-bulk="complete"],[data-bulk="dismiss"]').forEach((b) => { b.disabled = !selected.size; });
+  }
+
+  function setMode(on) {
+    view.classList.toggle('selecting', on);
+    toggle.setAttribute('aria-pressed', String(on));
+    toggle.textContent = on ? 'Done' : 'Select';
+    bar.hidden = !on;
+    if (!on) selected.clear();
+    paint();
+  }
+
+  toggle.addEventListener('click', () => setMode(!view.classList.contains('selecting')));
+
+  list.addEventListener('click', (event) => {
+    if (!view.classList.contains('selecting')) return;
+    const card = event.target.closest('.task');
+    if (!card) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const id = Number(card.dataset.taskId);
+    if (selected.has(id)) selected.delete(id); else selected.add(id);
+    paint();
+  }, true);
+
+  // The list is rebuilt after loads; keep the highlight in step.
+  new MutationObserver(() => paint()).observe(list, {childList: true});
+
+  bar.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-bulk]');
+    if (!button) return;
+    const action = button.dataset.bulk;
+    if (action === 'cancel') { setMode(false); return; }
+    if (!selected.size) return;
+    const ids = [...selected];
+    bar.querySelectorAll('button').forEach((b) => { b.disabled = true; });
+    try {
+      await fetchJson(
+        '/api/tasks/bulk',
+        {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({ids, action})},
+        'Unable to update tasks.'
+      );
+      const verb = action === 'complete' ? 'completed' : 'dismissed';
+      if (window.lifeInboxToast) window.lifeInboxToast(`${ids.length} task${ids.length === 1 ? '' : 's'} ${verb}.`);
+      setMode(false);
+      await loadTasks({quiet: true});
+    } catch {
+      setStatus('taskStatus', 'Could not update the selected tasks. Nothing was changed.', true);
+      paint();
+    } finally {
+      bar.querySelectorAll('button').forEach((b) => { b.disabled = false; });
+      paint();
+    }
+  });
+})();
+
+
+/* ---------- Import notes from files ---------- */
+(function importNotes() {
+  const button = document.getElementById('importButton');
+  const input = document.getElementById('importFile');
+  if (!button || !input) return;
+  button.addEventListener('click', () => input.click());
+
+  async function textsFrom(file) {
+    const body = await file.text();
+    if (/\.json$/i.test(file.name)) {
+      const data = JSON.parse(body);
+      const items = Array.isArray(data.items) ? data.items : [];
+      return items
+        .filter((item) => item && item.item_type === 'text' && typeof item.raw_text === 'string')
+        .map((item) => item.raw_text);
+    }
+    const name = file.name.replace(/\.[^.]+$/, '');
+    return [body.trim().startsWith('#') ? body : `${name}\n${body}`];
+  }
+
+  input.addEventListener('change', async () => {
+    const files = [...input.files];
+    input.value = '';
+    if (!files.length) return;
+    const texts = [];
+    try {
+      for (const file of files) {
+        if (file.size > 2_000_000) throw new Error('too big');
+        texts.push(...await textsFrom(file));
+      }
+    } catch {
+      if (window.lifeInboxToast) window.lifeInboxToast('Could not read that file. Use a Life Inbox JSON export, or .md / .txt notes.');
+      return;
+    }
+    if (!texts.length) {
+      if (window.lifeInboxToast) window.lifeInboxToast('Nothing to import in those files.');
+      return;
+    }
+    try {
+      const result = await fetchJson(
+        '/api/import',
+        {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({texts: texts.slice(0, 500)})},
+        'Unable to import.'
+      );
+      const skipped = result.duplicates + result.too_long + result.empty;
+      const note = `Imported ${result.imported} note${result.imported === 1 ? '' : 's'}`
+        + (skipped ? `, skipped ${skipped} (already saved, empty, or over ${NOTE_TEXT_MAX} characters).` : '.');
+      if (window.lifeInboxToast) window.lifeInboxToast(note);
+      if (result.imported) {
+        if (typeof loadNotes === 'function') await loadNotes();
+      }
+    } catch {
+      if (window.lifeInboxToast) window.lifeInboxToast('Import failed. Nothing was added.');
+    }
+  });
+})();

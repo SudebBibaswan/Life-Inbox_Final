@@ -38,32 +38,71 @@
     }
   };
 
-  // ---------- Toasts ----------
+  // ---------- Toasts (an optional Undo button with a countdown line) ----------
   const toasts = document.getElementById('toasts');
   const ICONS = {
     success: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>',
     error: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5M12 16.5v.01"/><circle cx="12" cy="12" r="9"/></svg>'
   };
-  function toast(message, kind) {
+  const undoable = [];   // newest last: what Ctrl/Cmd+Z will undo
+  function toast(message, kind, opts) {
     if (!toasts || !message) return;
     kind = kind === 'error' ? 'error' : 'success';
+    opts = opts || {};
+    const hasAction = Boolean(opts.actionLabel && opts.onAction);
     haptic(kind);
-    while (toasts.children.length >= 3) toasts.firstElementChild.remove();
+    while (toasts.children.length >= 3) { const old = toasts.firstElementChild; if (old._close) old._close(); else old.remove(); if (toasts.firstElementChild === old) old.remove(); }
     const el = document.createElement('div');
-    el.className = 'toast ' + kind;
+    el.className = 'toast ' + kind + (hasAction ? ' has-action' : '');
     el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
-    el.innerHTML = '<span class="toast-icon">' + ICONS[kind] + '</span><span class="toast-text"></span>';
+    el.innerHTML = '<span class="toast-icon">' + ICONS[kind] + '</span><span class="toast-text"></span>' +
+      (hasAction ? '<button type="button" class="toast-action"></button><span class="toast-timer"></span>' : '');
     el.querySelector('.toast-text').textContent = message;
-    toasts.appendChild(el);
-    const life = kind === 'error' ? 5200 : 3000;
-    const timer = setTimeout(close, life);
-    el.addEventListener('click', close);
+    const life = hasAction ? (opts.duration || 6000) : (kind === 'error' ? 5200 : 3000);
+    let closed = false;
+    let acted = false;
+    let timer = setTimeout(close, life);
+    el._close = close;
     function close() {
+      if (closed) return;
+      closed = true;
       clearTimeout(timer);
+      if (hasAction && !acted && opts.onClose) opts.onClose();
+      const at = undoable.indexOf(fire);
+      if (at >= 0) undoable.splice(at, 1);
       el.classList.add('out');
       setTimeout(function () { el.remove(); }, 380);
     }
+    function fire() {
+      if (closed) return;
+      acted = true;
+      haptic('soft');
+      close();
+      opts.onAction();
+    }
+    if (hasAction) {
+      const btn = el.querySelector('.toast-action');
+      btn.textContent = opts.actionLabel;
+      btn.addEventListener('click', function (e) { e.stopPropagation(); fire(); });
+      el.querySelector('.toast-timer').style.animationDuration = life + 'ms';
+      undoable.push(fire);
+      // Hovering keeps the toast open so there is time to reach the button
+      el.addEventListener('mouseenter', function () { clearTimeout(timer); el.classList.add('paused'); });
+      el.addEventListener('mouseleave', function () { el.classList.remove('paused'); timer = setTimeout(close, 1800); });
+    } else {
+      el.addEventListener('click', close);
+    }
+    toasts.appendChild(el);
+    return { close: close };
   }
+  // Ctrl/Cmd+Z undoes the most recent offer, unless you are typing somewhere
+  document.addEventListener('keydown', function (e) {
+    if (!(e.metaKey || e.ctrlKey) || e.shiftKey || e.key.toLowerCase() !== 'z' || !undoable.length) return;
+    const t = e.target;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    e.preventDefault();
+    undoable[undoable.length - 1]();
+  });
   window.lifeInboxToast = toast;
 
   // ---------- Count-up for the numbers in the ticker ----------
