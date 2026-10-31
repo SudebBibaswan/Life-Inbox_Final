@@ -302,3 +302,72 @@ def test_page_links_to_versioned_assets_so_browsers_never_keep_old_ones(env):
     assert "/static/styles.css?v=" in html
     assert "/static/app.js?v=" in html
     assert client.get("/static/styles.css?v=anything").status_code == 200
+
+
+def test_a_topic_you_add_is_used_when_the_inbox_is_organized(env):
+    client, _ = env
+    client.post("/api/items", json={"raw_text": "Renew car insurance by Nov 15"})
+    client.post("/api/items", json={"raw_text": "Compare two insurance quotes before paying"})
+    client.post("/api/items", json={"raw_text": "Buy groceries for the weekend"})
+    assert client.post("/api/topics", json={"name": "Insurance"}).status_code in (200, 201)
+
+    result = client.post("/api/analyze").json()
+    buckets = {b["name"]: b for b in result["buckets"]}
+    assert "Insurance" in buckets
+    texts = " ".join(n["title"].lower() for n in buckets["Insurance"]["notes"])
+    assert "car insurance" in texts and "insurance quotes" in texts
+    assert "groceries" not in texts
+
+
+def test_custom_topic_matching_is_whole_word_and_handles_phrases_and_plurals():
+    from app.organizer import bucket_for_text, custom_topic_for_text
+
+    assert custom_topic_for_text("Pay the home loan EMI", ("Home loan",)) == "Home loan"
+    assert custom_topic_for_text("Two insurance quotes", ("Quote",)) == "Quote"
+    assert custom_topic_for_text("Travelling to Goa", ("Goa trip",)) is None
+    assert custom_topic_for_text("artistic hobby", ("Art",)) is None
+    # without a matching topic, the built-in buckets still decide
+    assert bucket_for_text("Book a hotel in Jaipur", ("Insurance",)) == "Travel"
+
+
+def test_library_items_can_be_sorted_by_date(env):
+    client, database = env
+    first = client.post("/api/items", json={"raw_text": "First"}).json()
+    second = client.post("/api/items", json={"raw_text": "Second"}).json()
+    third = client.post("/api/items", json={"raw_text": "Third"}).json()
+    _age(database, first["id"], 3)
+    _age(database, second["id"], 2)
+    client.put(f"/api/items/{first['id']}", json={"raw_text": "First, edited just now"})
+
+    ids = lambda sort: [i["id"] for i in client.get(f"/api/items?sort={sort}").json()]
+    assert ids("oldest") == [first["id"], second["id"], third["id"]]
+    assert ids("newest") == [third["id"], second["id"], first["id"]]
+    assert ids("edited")[0] == first["id"]
+    assert client.get("/api/items").json()[0]["id"] == first["id"]  # default unchanged
+    assert client.get("/api/items?sort=random").status_code == 422
+
+    client.post(f"/api/items/{second['id']}/pin")
+    assert ids("newest")[0] == second["id"]  # pinned still lead
+
+
+def test_items_can_be_filtered_to_one_local_day_and_counted_per_day(env):
+    client, database = env
+    a = client.post("/api/items", json={"raw_text": "Late on the 29th in India"}).json()
+    b = client.post("/api/items", json={"raw_text": "Morning of the 30th in India"}).json()
+    c = client.post("/api/items", json={"raw_text": "Another day"}).json()
+    stamps = {a["id"]: "2026-10-29T17:00:00+00:00",   # 22:30 IST on the 29th
+              b["id"]: "2026-10-29T20:00:00+00:00",   # 01:30 IST on the 30th
+              c["id"]: "2026-10-12T08:00:00+00:00"}
+    with database.SessionLocal() as session:
+        for item_id, stamp in stamps.items():
+            session.get(database.InboxItemRecord, item_id).created_at = stamp
+        session.commit()
+
+    # The 30th in India (UTC+5:30) runs from 18:30 UTC on the 29th to 18:30 UTC on the 30th
+    day = client.get("/api/items?created_after=2026-10-29T18:30:00.000Z&created_before=2026-10-30T18:30:00.000Z").json()
+    assert [i["id"] for i in day] == [b["id"]]
+    assert client.get("/api/items?created_after=2026-10-29T25:00:00Z").status_code == 422
+
+    counts = client.get("/api/items/calendar?month=2026-10&tz_offset=-330").json()["days"]
+    assert counts == {"2026-10-29": 1, "2026-10-30": 1, "2026-10-12": 1}
+    assert client.get("/api/items/calendar?month=2026-13").status_code == 422

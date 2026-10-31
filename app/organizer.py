@@ -40,7 +40,23 @@ def priority_for_text(text: str) -> str:
     return "Low"
 
 
-def bucket_for_text(text: str) -> str:
+def custom_topic_for_text(text: str, custom_topics=()) -> str | None:
+    """A topic the person created wins when its name appears in the note as a whole word or phrase."""
+    lowered = text.lower()
+    for name in custom_topics:
+        words = [w for w in re.split(r"[^\w]+", name.lower()) if w]
+        if not words:
+            continue
+        phrase = r"\b" + r"\W+".join(re.escape(w) for w in words) + r"s?\b"
+        if re.search(phrase, lowered):
+            return name
+    return None
+
+
+def bucket_for_text(text: str, custom_topics=()) -> str:
+    chosen = custom_topic_for_text(text, custom_topics)
+    if chosen:
+        return chosen
     lowered = text.lower()
 
     rules = [
@@ -127,7 +143,7 @@ def _split_action_tasks(text: str, note_id: int, priority: str) -> list[dict]:
     return todos
 
 
-def fallback_analyze(notes: list[dict]) -> dict:
+def fallback_analyze(notes: list[dict], custom_topics=()) -> dict:
     """Deterministic fallback so the demo still works if the API is unavailable."""
     buckets = {}
     todos = []
@@ -135,7 +151,7 @@ def fallback_analyze(notes: list[dict]) -> dict:
 
     for note in notes:
         text = note["text"]
-        bucket = bucket_for_text(text)
+        bucket = bucket_for_text(text, custom_topics)
         priority = priority_for_text(text)
         title = text[:72] + ("..." if len(text) > 72 else "")
         tags = _tags_for_text(text)
@@ -146,7 +162,9 @@ def fallback_analyze(notes: list[dict]) -> dict:
             "priority": priority,
             "tags": tags,
             "rationale": (
-                f"Matched topic “{bucket}” from keywords in the note."
+                f"Mentions your topic “{bucket}”."
+                if bucket in custom_topics
+                else f"Matched topic “{bucket}” from keywords in the note."
             ),
         }
 
@@ -171,7 +189,7 @@ def validate_analysis_result(result: dict, notes: list[dict]) -> dict:
     return validated.model_dump()
 
 
-def analyze_inbox_with_openai(notes: list[dict]) -> dict:
+def analyze_inbox_with_openai(notes: list[dict], custom_topics=()) -> dict:
     if not notes:
         return validate_analysis_result(
             {
@@ -184,13 +202,20 @@ def analyze_inbox_with_openai(notes: list[dict]) -> dict:
         )
 
     if not os.getenv("OPENAI_API_KEY"):
-        return validate_analysis_result(fallback_analyze(notes), notes)
+        return validate_analysis_result(fallback_analyze(notes, custom_topics), notes)
 
     try:
         from openai import OpenAI
         client = OpenAI()
 
         compact_notes = [{"id": n["id"], "text": n["text"]} for n in notes]
+        user_topics_rule = (
+            "\n   The person created these topics themselves; use them, exactly as written, for every note that clearly belongs: "
+            + ", ".join(json.dumps(t) for t in custom_topics)
+            + "."
+            if custom_topics
+            else ""
+        )
 
         prompt = f"""
 You are the organization engine for a personal Life Inbox.
@@ -236,7 +261,7 @@ Rules:
 2. Every saved note must appear in exactly one bucket.
 3. Prefer existing topic/bucket names when they fit: Work, Money & Admin,
    Learning, Shopping & Errands, Health, Travel, Ideas, People,
-   Personal / Reference. Invent a new bucket only when genuinely clearer.
+   Personal / Reference. Invent a new bucket only when genuinely clearer.{user_topics_rule}
 4. Priority must be one of High, Medium, Low.
 5. High priority means explicit urgency, a near deadline, or a clearly time-sensitive obligation.
 6. Medium means actionable but not immediately urgent.
@@ -260,6 +285,6 @@ Saved notes:
 
     except Exception:
         logger.exception("OpenAI analysis failed; using deterministic fallback")
-        fallback = fallback_analyze(notes)
+        fallback = fallback_analyze(notes, custom_topics)
         fallback["mode"] = "fallback_after_api_error"
         return validate_analysis_result(fallback, notes)

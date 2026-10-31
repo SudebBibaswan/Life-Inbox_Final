@@ -710,3 +710,14 @@ def test_import_only_dedupes_against_your_own_notes(two_users):
         theirs = other.client.get("/api/items").json()[0]["raw_text"]
         result = viewer.client.post("/api/import", json={"texts": [theirs]}).json()
         assert result["imported"] == 1 and result["duplicates"] == 0
+
+
+def test_calendar_counts_only_the_viewers_items(two_users):
+    from datetime import date
+    month = date.today().strftime("%Y-%m")
+    for viewer, other in _directions(two_users):
+        mine = viewer.client.get(f"/api/items/calendar?month={month}").json()["days"]
+        theirs = other.client.get(f"/api/items/calendar?month={month}").json()["days"]
+        mine_total = sum(mine.values())
+        assert mine_total == len(viewer.client.get("/api/items?limit=500").json())
+        assert mine_total != 0 or sum(theirs.values()) != 0

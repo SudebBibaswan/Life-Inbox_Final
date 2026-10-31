@@ -109,7 +109,9 @@ function collapseCard(card) {
 function setButtonBusy(buttonId, busy, busyLabel, idleLabel) {
   const button = document.getElementById(buttonId);
   button.disabled = busy;
+  const icon = button.querySelector('.btn-ico');
   button.textContent = busy ? busyLabel : idleLabel;
+  if (icon) button.prepend(icon);
   button.setAttribute('aria-busy', String(busy));
 }
 
@@ -239,7 +241,22 @@ function parseSmartQuery(raw) {
   return {recognised, found, rest};
 }
 
+// A filter that covers exactly one local day (from the calendar, or restored from the address bar) gets a day label
+function recogniseDayFilter() {
+  const after = document.getElementById('afterFilter');
+  const before = document.getElementById('beforeFilter');
+  if (!after || !before || after.dataset.day || !after.value.includes('T') || !before.value.includes('T')) return;
+  const from = new Date(after.value);
+  const to = new Date(before.value);
+  const next = new Date(from.getFullYear(), from.getMonth(), from.getDate() + 1);
+  if (from.getHours() !== 0 || from.getMinutes() !== 0 || to.getTime() !== next.getTime()) return;
+  const day = `${from.getFullYear()}-${String(from.getMonth() + 1).padStart(2, '0')}-${String(from.getDate()).padStart(2, '0')}`;
+  after.dataset.day = day;
+  after.dataset.label = `On ${exactDay(day)}`;
+}
+
 function paintSmartChips() {
+  recogniseDayFilter();
   const box = document.getElementById('smartChips');
   const pinned = document.getElementById('pinnedFilter').value;
   const after = document.getElementById('afterFilter');
@@ -256,11 +273,12 @@ function paintSmartChips() {
   };
   if (pinned) add('Pinned', () => { document.getElementById('pinnedFilter').value = ''; });
   if (after.value || before.value) {
-    add(after.dataset.label || `Since ${after.value || 'the start'}`, () => {
+    add(after.dataset.label || (after.value ? `Since ${exactDay(after.value)}` : `Until ${exactDay(before.value)}`), () => {
       after.value = ''; before.value = ''; delete after.dataset.label;
     });
   }
   box.hidden = !box.children.length;
+  if (window.syncDateChip) window.syncDateChip();
   const chip = document.getElementById('pinnedChip');
   if (chip) { chip.classList.toggle('is-active', Boolean(pinned)); chip.setAttribute('aria-pressed', pinned ? 'true' : 'false'); }
 }
@@ -450,6 +468,7 @@ async function addPdf() {
       'Unable to upload PDF.'
     );
     input.value = '';
+    input.dispatchEvent(new Event('change'));
     setStatus(
       'noteStatus',
       item.processing_status === 'ready'
@@ -486,6 +505,7 @@ async function addImage() {
       'Unable to upload image.'
     );
     input.value = '';
+    input.dispatchEvent(new Event('change'));
     setStatus(
       'noteStatus',
       item.processing_status === 'ready'
@@ -517,6 +537,7 @@ async function addVoice() {
   }
   await uploadVoiceFile(file, 'Uploading voice note…');
   input.value = '';
+  input.dispatchEvent(new Event('change'));
 }
 
 // After a transcribed voice note, look for tasks in it and say how many were found
@@ -567,9 +588,82 @@ async function uploadVoiceFile(file, statusMessage) {
   }
 }
 
+// ---- Live audio levels for voice: real loudness from the mic or the playing note drives the bars ----
+let sharedAudioContext = null;
+function audioContext() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  if (!sharedAudioContext) sharedAudioContext = new Ctx();
+  if (sharedAudioContext.state === 'suspended') sharedAudioContext.resume().catch(() => {});
+  return sharedAudioContext;
+}
+
+// Feeds N bar elements from an analyser; returns a stop function. Bars rest flat when motion is reduced.
+function runLevelMeter(analyser, bars, onLevel) {
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const data = new Uint8Array(analyser.frequencyBinCount);
+  const smooth = new Float32Array(bars.length);
+  let frame = 0;
+  let running = true;
+  // Voice lives below ~5 kHz; spreading bars over the whole spectrum would leave the right half still
+  const usable = Math.max(bars.length, Math.floor(data.length * 0.22));
+  (function tick() {
+    if (!running) return;
+    analyser.getByteFrequencyData(data);
+    let total = 0;
+    for (let i = 0; i < bars.length; i++) {
+      // Spread bars across the speech range, a little denser at the low end
+      const from = Math.floor(Math.pow(i / bars.length, 1.4) * usable);
+      const to = Math.max(from + 1, Math.floor(Math.pow((i + 1) / bars.length, 1.4) * usable));
+      let peak = 0;
+      for (let j = from; j < to; j++) peak = Math.max(peak, data[j]);
+      const target = peak / 255;
+      smooth[i] += (target - smooth[i]) * (target > smooth[i] ? 0.55 : 0.18);
+      total += smooth[i];
+      if (!reduced) bars[i].style.transform = `scaleY(${(0.12 + smooth[i] * 0.88).toFixed(3)})`;
+    }
+    if (onLevel) onLevel(total / bars.length);
+    frame = requestAnimationFrame(tick);
+  })();
+  return () => {
+    running = false;
+    cancelAnimationFrame(frame);
+    bars.forEach(bar => { bar.style.transform = ''; });
+    if (onLevel) onLevel(0);
+  };
+}
+
+let stopRecordingMeter = null;
+let recordingTimer = 0;
+function showRecordingUi(on, stream) {
+  const panel = document.querySelector('.voice-capture');
+  const live = document.getElementById('recLive');
+  const button = document.getElementById('recordVoiceButton');
+  if (!panel || !live) return;
+  panel.classList.toggle('is-recording', on);
+  button.classList.toggle('is-recording', on);
+  live.hidden = !on;
+  clearInterval(recordingTimer);
+  if (stopRecordingMeter) { stopRecordingMeter(); stopRecordingMeter = null; }
+  if (!on) return;
+  const started = Date.now();
+  const clock = document.getElementById('recTime');
+  clock.textContent = '0:00';
+  recordingTimer = setInterval(() => { clock.textContent = clockTime((Date.now() - started) / 1000); }, 250);
+  const ctx = audioContext();
+  if (ctx && stream) {
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 512;
+    analyser.smoothingTimeConstant = 0.6;
+    ctx.createMediaStreamSource(stream).connect(analyser);
+    stopRecordingMeter = runLevelMeter(analyser, [...document.querySelectorAll('#recBars i')]);
+  }
+}
+
 async function toggleVoiceRecording() {
   if (voiceRecorder && voiceRecorder.state === 'recording') {
     voiceRecorder.stop();
+    showRecordingUi(false);
     setButtonBusy('recordVoiceButton', false, 'Recording…', 'Record');
     document.getElementById('recordVoiceButton').dataset.icon = 'mic';
     setStatus('voiceStatus', 'Processing recording…');
@@ -609,7 +703,8 @@ async function toggleVoiceRecording() {
     document.getElementById('recordVoiceButton').textContent = 'Stop';
     document.getElementById('recordVoiceButton').dataset.icon = 'stop';
     document.getElementById('recordVoiceButton').disabled = false;
-    setStatus('voiceStatus', 'Recording… click Stop when finished.');
+    setStatus('voiceStatus', '');
+    showRecordingUi(true, voiceStream);
   } catch {
     setStatus(
       'voiceStatus',
@@ -627,7 +722,7 @@ async function addUrl() {
     input.focus();
     return;
   }
-  setButtonBusy('addUrlButton', true, 'Saving…', 'Save URL');
+  setButtonBusy('addUrlButton', true, 'Saving…', 'Save link');
   setStatus('noteStatus', 'Saving URL and fetching article text…');
   try {
     const item = await fetchJson(
@@ -653,7 +748,7 @@ async function addUrl() {
   } catch {
     setStatus('noteStatus', 'We could not save that URL.', true);
   } finally {
-    setButtonBusy('addUrlButton', false, 'Saving…', 'Save URL');
+    setButtonBusy('addUrlButton', false, 'Saving…', 'Save link');
   }
 }
 
@@ -690,6 +785,34 @@ function captureTypeLabel(itemType) {
 }
 
 const KIND_LABEL = {text: 'Note', url: 'Link', pdf: 'PDF', image: 'Image', voice: 'Voice'};
+
+// Exact dates: "Fri, 30 Oct 2026" for a day, "30 Oct 2026, 4:05 pm" for a moment
+function exactDay(iso) {
+  if (!iso) return '';
+  const day = new Date(`${String(iso).slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(day.getTime())) return String(iso);
+  return day.toLocaleDateString(undefined, {weekday: 'short', day: 'numeric', month: 'short', year: 'numeric'});
+}
+
+function exactMoment(iso) {
+  const when = new Date(iso);
+  if (Number.isNaN(when.getTime())) return '';
+  return when.toLocaleString(undefined, {day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit'});
+}
+
+function savedSort(key, fallback, allowed) {
+  try { const v = localStorage.getItem(key); return allowed.includes(v) ? v : fallback; } catch { return fallback; }
+}
+
+// Read a sort picker, restoring the remembered choice the first time (lists can load before the pickers are wired)
+function sortValue(id, key, fallback, allowed) {
+  const el = document.getElementById(id);
+  if (!el) return fallback;
+  if (!el.dataset.ready) { el.value = savedSort(key, fallback, allowed); el.dataset.ready = '1'; }
+  return el.value;
+}
+const ITEM_SORTS = ['newest', 'oldest', 'edited'];
+const TASK_SORTS = ['due', 'newest', 'oldest'];
 
 function timeAgo(iso) {
   const then = new Date(iso);
@@ -905,6 +1028,7 @@ function pinTitle(item) {
     const {title, body} = splitNoteText(item.raw_text);
     return title || body.split('\n')[0].replace(CHECK_LINE, '$3') || 'Note';
   }
+  if (item.item_type === 'voice' && isPlaceholderTitle(item.title, item.original_filename)) return 'Voice note';
   return item.title || item.original_filename || item.source_url || KIND_LABEL[item.item_type] || 'Item';
 }
 
@@ -965,6 +1089,147 @@ async function togglePin(note, root, paint) {
   }
 }
 
+// ---- Voice notes: a small custom player (play, a scrubbable line, the time) instead of the browser's grey control ----
+const VP_PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>';
+const VP_PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 5h3v14h-3zM13.5 5h3v14h-3z"/></svg>';
+
+function voicePlayerHtml(note) {
+  return `<div class="vplayer">
+    <button type="button" class="vp-play" aria-label="Play voice note">${VP_PLAY}</button>
+    <div class="vp-track" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i class="vp-fill"></i></div>
+    <span class="vp-eq" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+    <span class="vp-time">0:00</span>
+    <audio preload="metadata" src="/api/items/${note.id}/file"></audio>
+  </div>`;
+}
+
+function clockTime(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
+  const s = Math.floor(seconds);
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+
+function wireVoicePlayer(scope) {
+  const box = scope.querySelector('.vplayer');
+  if (!box) return;
+  const audio = box.querySelector('audio');
+  const play = box.querySelector('.vp-play');
+  const track = box.querySelector('.vp-track');
+  const fill = box.querySelector('.vp-fill');
+  const time = box.querySelector('.vp-time');
+  const known = () => Number.isFinite(audio.duration) && audio.duration > 0;
+  const paint = () => {
+    const ratio = known() ? audio.currentTime / audio.duration : 0;
+    fill.style.transform = `scaleX(${Math.min(1, ratio)})`;
+    track.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
+    time.textContent = audio.paused && audio.currentTime === 0 && known() ? clockTime(audio.duration) : clockTime(audio.currentTime);
+  };
+  audio.addEventListener('loadedmetadata', () => {
+    // Recordings from the browser often report no length until read once; ask for it by seeking far ahead
+    if (!known()) {
+      const restore = () => { audio.removeEventListener('timeupdate', restore); audio.currentTime = 0; paint(); };
+      audio.addEventListener('timeupdate', restore);
+      audio.currentTime = 1e7;
+    }
+    paint();
+  });
+  audio.addEventListener('durationchange', () => {
+    paint();
+  });
+  // timeupdate only fires about four times a second, which made the line jump; while playing, follow every frame
+  let raf = 0;
+  const follow = () => { paint(); if (!audio.paused) raf = requestAnimationFrame(follow); };
+  audio.addEventListener('playing', () => { cancelAnimationFrame(raf); raf = requestAnimationFrame(follow); });
+  audio.addEventListener('pause', () => { cancelAnimationFrame(raf); paint(); });
+  audio.addEventListener('seeked', paint);
+  audio.addEventListener('timeupdate', () => { if (audio.paused) paint(); });
+  let analyser = null;
+  let stopMeter = null;
+  audio.addEventListener('play', () => {
+    box.classList.add('is-playing'); play.innerHTML = VP_PAUSE; play.setAttribute('aria-label', 'Pause voice note');
+    const ctx = audioContext();
+    if (ctx && !analyser) {
+      try {
+        analyser = ctx.createAnalyser();
+        analyser.fftSize = 256;
+        analyser.smoothingTimeConstant = 0.55;
+        const source = ctx.createMediaElementSource(audio);
+        source.connect(analyser);
+        analyser.connect(ctx.destination);
+      } catch { analyser = null; }
+    }
+    if (analyser) {
+      stopMeter = runLevelMeter(analyser, [...box.querySelectorAll('.vp-eq i')], (level) => {
+        box.style.setProperty('--vp-level', Math.min(1, level * 1.8).toFixed(3));
+      });
+    }
+  });
+  audio.addEventListener('pause', () => {
+    box.classList.remove('is-playing'); play.innerHTML = VP_PLAY; play.setAttribute('aria-label', 'Play voice note');
+    if (stopMeter) { stopMeter(); stopMeter = null; }
+  });
+  audio.addEventListener('ended', () => { audio.currentTime = 0; paint(); });
+  play.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (audio.paused) {
+      document.querySelectorAll('.vplayer audio').forEach(other => { if (other !== audio) other.pause(); });
+      audio.play().catch(() => setStatus('noteStatus', 'This recording could not be played.', true));
+    } else {
+      audio.pause();
+    }
+  });
+  const seek = (clientX) => {
+    if (!known()) return;
+    const r = track.getBoundingClientRect();
+    audio.currentTime = Math.max(0, Math.min(1, (clientX - r.left) / r.width)) * audio.duration;
+    paint();
+  };
+  track.addEventListener('click', (e) => { e.stopPropagation(); seek(e.clientX); });
+  track.addEventListener('keydown', (e) => {
+    if (!known()) return;
+    if (e.key === 'ArrowRight') { audio.currentTime = Math.min(audio.duration, audio.currentTime + 5); e.preventDefault(); }
+    if (e.key === 'ArrowLeft') { audio.currentTime = Math.max(0, audio.currentTime - 5); e.preventDefault(); }
+    if (e.key === ' ' || e.key === 'Enter') { play.click(); e.preventDefault(); }
+  });
+}
+
+// ---- Card helpers: a readable title, and one quiet line for where the item came from ----
+// Titles the app made up while it had nothing better ("[Voice note — transcript pending] Filename: …", "recording-123")
+function isPlaceholderTitle(title, filename) {
+  const t = String(title || '').trim();
+  if (!t) return true;
+  if (t.startsWith('[') || /transcript pending|^filename:/i.test(t) || /^recording[-_ ]?\d+/i.test(t)) return true;
+  const base = String(filename || '').replace(/\.[a-z0-9]{2,5}$/i, '');
+  return Boolean(base) && t.includes(base);
+}
+
+function clusterRowTitle(n) {
+  return /^\[voice note/i.test(String(n.title || '').trim()) ? 'Voice note' : n.title;
+}
+
+function hostOf(url) {
+  try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
+}
+
+function prettyFileName(name) {
+  const base = String(name || '').replace(/\.[a-z0-9]{2,5}$/i, '').replace(/[-_]+/g, ' ').trim();
+  return base ? base.charAt(0).toUpperCase() + base.slice(1) : '';
+}
+
+// The stored title is often just the first words of the text cut off ("…lower bu..."); prefer the file's name then
+function cardTitle(note, body, fallback) {
+  const stored = (note.title || '').trim();
+  const core = stored.replace(/(\.\.\.|…)$/, '');
+  const truncatedCopy = stored && core !== stored && body && body.startsWith(core);
+  if (stored && !truncatedCopy) return stored;
+  return prettyFileName(note.original_filename) || stored || fallback;
+}
+
+function sourceLine(label, href, action) {
+  const open = href ? `<a class="ns-open" href="${esc(href)}" target="_blank" rel="noopener">${esc(action)}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16L16 8M9 8h7v7"/></svg></a>` : '';
+  return `<div class="note-source"><span class="ns-name">${esc(label)}</span>${open}</div>`;
+}
+
 function renderNote(note) {
   const root = document.createElement('div');
   root.className = note.pinned ? 'note is-pinned' : 'note';
@@ -974,45 +1239,45 @@ function renderNote(note) {
   const text = document.createElement('div');
   text.className = 'note-text';
   if (note.item_type === 'url') {
-    const title = note.title || note.source_url || 'Saved URL';
-    const body = note.extracted_text || note.raw_text || '';
-    text.innerHTML = `<strong>${esc(title)}</strong><div class="muted">${esc(note.source_url || '')}</div>${body ? `<div>${esc(body.slice(0, 280))}${body.length > 280 ? '…' : ''}</div>` : ''}`;
+    const host = hostOf(note.source_url);
+    const title = note.title || host || 'Saved link';
+    const body = (note.extracted_text || note.raw_text || '').trim();
+    text.innerHTML = [
+      `<strong>${esc(title)}</strong>`,
+      sourceLine(host || note.source_url || '', note.source_url, 'Open'),
+      body ? `<p class="note-excerpt">${esc(body.slice(0, 400))}</p>` : ''
+    ].join('');
   } else if (note.item_type === 'pdf') {
-    const title = note.title || note.original_filename || 'PDF document';
-    const body = note.extracted_text || note.raw_text || '';
-    const preview = note.storage_path
-      ? `<a href="/api/items/${note.id}/file" target="_blank" rel="noopener">Open PDF</a>`
-      : '';
-    text.innerHTML = `<strong>${esc(title)}</strong><div class="muted">${esc(note.original_filename || '')}${preview ? ` · ${preview}` : ''}</div>${body ? `<div>${esc(body.slice(0, 280))}${body.length > 280 ? '…' : ''}</div>` : ''}`;
+    const body = (note.extracted_text || note.raw_text || '').trim();
+    const title = cardTitle(note, body, 'PDF document');
+    text.innerHTML = [
+      `<strong>${esc(title)}</strong>`,
+      sourceLine(note.original_filename || 'PDF', note.storage_path ? `/api/items/${note.id}/file` : '', 'Open'),
+      body ? `<p class="note-excerpt">${esc(body.slice(0, 400))}</p>` : ''
+    ].join('');
   } else if (note.item_type === 'image') {
-    const title = note.title || note.original_filename || 'Image';
-    const ocr = note.extracted_text || '';
-    const ai = note.ai_description || '';
+    const ocr = (note.extracted_text || '').trim();
+    const ai = (note.ai_description || '').trim();
+    const title = cardTitle(note, ocr, 'Image');
     const thumb = note.storage_path
-      ? `<img class="capture-thumb" src="/api/items/${note.id}/file?variant=thumb" alt="Thumbnail for ${esc(title)}" />`
-      : '';
-    const open = note.storage_path
-      ? `<a href="/api/items/${note.id}/file" target="_blank" rel="noopener">Open image</a>`
+      ? `<a class="thumb-link" href="/api/items/${note.id}/file" target="_blank" rel="noopener"><img class="capture-thumb" src="/api/items/${note.id}/file?variant=thumb" alt="${esc(title)}" /></a>`
       : '';
     text.innerHTML = [
       `<strong>${esc(title)}</strong>`,
-      `<div class="muted">${esc(note.original_filename || '')}${open ? ` · ${open}` : ''}</div>`,
       thumb,
-      `<div class="provenance"><span class="label">OCR (extracted)</span>: ${ocr ? esc(ocr.slice(0, 280)) + (ocr.length > 280 ? '…' : '') : '<em class="muted">none</em>'}</div>`,
-      ai ? `<div class="provenance"><span class="label">AI description (inferred)</span>: ${esc(ai.slice(0, 320))}${ai.length > 320 ? '…' : ''}</div>` : ''
+      ocr ? `<p class="note-excerpt">${esc(ocr.slice(0, 400))}</p>` : '',
+      ai ? `<p class="note-ai"><span class="label">AI</span> ${esc(ai.slice(0, 240))}${ai.length > 240 ? '…' : ''}</p>` : ''
     ].join('');
   } else if (note.item_type === 'voice') {
-    const title = note.title || note.original_filename || 'Voice note';
-    const transcript = note.extracted_text || '';
-    const player = note.storage_path
-      ? `<audio controls preload="none" src="/api/items/${note.id}/file"></audio>`
-      : '';
+    // People do not need the file name or "extracted" jargon: a clear title, a player, and the words (the date sits in the footer)
+    const title = isPlaceholderTitle(note.title, note.original_filename) ? 'Voice note' : note.title;
+    const transcript = (note.extracted_text || '').trim();
     text.innerHTML = [
       `<strong>${esc(title)}</strong>`,
-      `<div class="muted">${esc(note.original_filename || '')}</div>`,
-      player,
-      `<div class="provenance"><span class="label">Transcript (extracted)</span>: ${transcript ? esc(transcript.slice(0, 320)) + (transcript.length > 320 ? '…' : '') : '<em class="muted">none yet — edit to add</em>'}</div>`
+      note.storage_path ? voicePlayerHtml(note) : '',
+      transcript ? `<p class="voice-transcript">${esc(transcript.slice(0, 320))}${transcript.length > 320 ? '…' : ''}</p>` : ''
     ].join('');
+    wireVoicePlayer(text);
   } else {
     const {title, body} = splitNoteText(note.raw_text);
     const checklist = renderChecklist(note, title);
@@ -1045,8 +1310,9 @@ function renderNote(note) {
   const time = document.createElement('div');
   time.className = 'note-time';
   const edited = note.updated_at && note.updated_at !== note.created_at;
-  time.title = note.created_at || '';
-  time.textContent = `${edited ? 'Updated' : 'Saved'} ${timeAgo(edited ? note.updated_at : note.created_at)} · #${note.id}`;
+  const stamp = edited ? note.updated_at : note.created_at;
+  time.title = `${edited ? 'Updated' : 'Saved'} ${timeAgo(stamp)}${edited ? ` · first saved ${exactMoment(note.created_at)}` : ''}`;
+  time.textContent = `${edited ? 'Updated' : 'Saved'} ${exactMoment(stamp)} · #${note.id}`;
 
   const actions = document.createElement('div');
   actions.className = 'note-actions';
@@ -1097,7 +1363,7 @@ function renderNote(note) {
   ) {
     actions.append(
       actionButton(
-        note.item_type === 'voice' ? 'Edit transcript' : 'Edit OCR text',
+        note.item_type === 'voice' ? (note.extracted_text ? 'Edit transcript' : 'Add transcript') : 'Edit OCR text',
         'secondary',
         () => {
           showEditExtractedText(note, root);
@@ -1149,7 +1415,7 @@ function showEditExtractedText(note, root) {
   hint.className = 'provenance';
   const isVoice = note.item_type === 'voice';
   hint.innerHTML = isVoice
-    ? '<span class="label">Editing transcript</span> (extracted text from the original audio).'
+    ? '<span class="label">Transcript</span>: write what was said, so you can search and ask about it later.'
     : '<span class="label">Editing extracted / OCR text</span> (facts). AI description stays separate.';
 
   const actions = document.createElement('div');
@@ -1399,10 +1665,27 @@ function taskStatusInfo(task) {
 
 function taskDueText(task) {
   if (!task.timing_text && !task.due_on) return 'No date';
-  const phrase = task.timing_text || task.due_on;
-  const date = task.due_on && task.timing_text ? ` · ${friendlyDate(task.due_on)}` : '';
-  const state = task.timing_text && !task.timing_confirmed ? ' · needs confirmation' : '';
-  return `Due ${phrase}${date}${state}`;
+  const parts = [];
+  if (task.due_on) {
+    parts.push(`Due ${exactDay(task.due_on)}`);
+    const near = friendlyDate(task.due_on);
+    if (['Today', 'Tomorrow', 'Yesterday'].includes(near)) parts.push(near);
+  } else {
+    parts.push(`Due ${task.timing_text}`);
+  }
+  if (task.timing_text && !task.timing_confirmed) parts.push('needs confirmation');
+  return parts.join(' · ');
+}
+
+// Tasks can be ordered by due date (soonest first, undated last) or by when they were created
+function sortTasks(tasks) {
+  const mode = sortValue('taskSort', 'lifeInboxTaskSort', 'due', TASK_SORTS);
+  const created = t => new Date(t.created_at || 0).getTime() || 0;
+  const list = [...tasks];
+  if (mode === 'newest') return list.sort((a, b) => created(b) - created(a) || b.id - a.id);
+  if (mode === 'oldest') return list.sort((a, b) => created(a) - created(b) || a.id - b.id);
+  const due = t => (t.due_on ? String(t.due_on).slice(0, 10) : '9999-12-31');
+  return list.sort((a, b) => due(a).localeCompare(due(b)) || a.id - b.id);
 }
 
 // ---- Reminders: pick a time on a task, get a browser notification while the app is open ----
@@ -1876,7 +2159,7 @@ async function loadTasks(options) {
     document.dispatchEvent(new CustomEvent('tasks:counts', {detail: counts}));
     if (window.paintTaskTabs) window.paintTaskTabs();
 
-    const tasks = filter === 'all' ? all : all.filter(task => task.status === filter);
+    const tasks = sortTasks(filter === 'all' ? all : all.filter(task => task.status === filter));
     const root = document.getElementById('tasks');
     root.classList.toggle('no-enter', quiet);
     root.innerHTML = '';
@@ -1950,7 +2233,9 @@ const ICON_SPARK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1
 const ICON_TICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
 
 function setOrgPill(kind, text) {
+  // The header badge was removed (the Analysis card says the same thing); kept as a no-op for older callers
   const pill = document.getElementById('orgPill');
+  if (!pill) return;
   pill.className = `phase-pill ${kind}`;
   document.getElementById('orgPillText').textContent = text;
 }
@@ -1990,9 +2275,9 @@ function renderAnalysis(data) {
 
   document.getElementById('aiOutput').innerHTML = `
     <div class="ins-head ok">${ICON_SPARK}<h3>Analysis</h3></div>
-    ${data.is_stale ? '<div class="banner warn" role="status">Your inbox changed since this run. Re-analyze to refresh.</div>' : ''}
+    ${data.is_stale ? '<div class="banner warn stale-banner" role="status"><span>New or edited notes since this run.</span><button type="button" class="stale-btn" onclick="analyzeInbox()">Organize again</button></div>' : ''}
     <dl class="kv">
-      <div><dt>Status</dt><dd>${data.is_stale ? 'Stale' : 'Up to date'}</dd></div>
+      <div><dt>Status</dt><dd>${data.is_stale ? 'Out of date' : 'Up to date'}</dd></div>
       ${generatedAt ? `<div><dt>Generated</dt><dd>${esc(generatedAt)}</dd></div>` : ''}
       <div><dt>Mode</dt><dd>${esc(mode)}</dd></div>
     </dl>`;
@@ -2013,7 +2298,7 @@ function renderAnalysis(data) {
             </div>
           </div>
           <ul class="rows">
-            ${notes.map((n, idx) => `<li${idx >= CLUSTER_ROWS ? ' class="extra"' : ''}><span class="row-text" title="${esc(n.title)}">${esc(n.title)}</span>${priorityDot(n.priority)}</li>`).join('')}
+            ${notes.map((n, idx) => `<li${idx >= CLUSTER_ROWS ? ' class="extra"' : ''}><span class="row-text" title="${esc(clusterRowTitle(n))}">${esc(clusterRowTitle(n))}</span>${priorityDot(n.priority)}</li>`).join('')}
           </ul>
           ${hidden > 0 ? `<button type="button" class="more-btn" data-label="+${hidden} more" aria-expanded="false" onclick="toggleExpand(this, '.cluster')">+${hidden} more</button>` : ''}
         </section>`;
@@ -2040,15 +2325,24 @@ function renderAnalysis(data) {
   const total = counts.High + counts.Medium + counts.Low;
   document.getElementById('orgPriority').innerHTML = `
     <div class="ins-head"><h3>Priority mix</h3><span class="ins-meta">${total} ${total === 1 ? 'item' : 'items'}</span></div>
-    <div class="mixbar" role="img" aria-label="High ${counts.High}, Medium ${counts.Medium}, Low ${counts.Low}">
-      ${total ? ['High', 'Medium', 'Low'].map(level =>
-        counts[level] ? `<i class="seg ${PRIORITY_CLASS[level]}" style="flex:${counts[level]}"></i>` : ''
-      ).join('') : ''}
-    </div>
-    <ul class="legend">
-      ${['High', 'Medium', 'Low'].map(level => `
-        <li><i class="dot ${PRIORITY_CLASS[level]}" aria-hidden="true"></i><span>${level}</span><b>${counts[level]}</b></li>`).join('')}
+    <ul class="prio-rows">
+      ${['High', 'Medium', 'Low'].map((level, i) => `
+        <li>
+          <button type="button" class="prio-row ${PRIORITY_CLASS[level]}" data-priority="${level}" style="--w:${total ? counts[level] / total : 0};--i:${i}"
+            aria-label="${level} priority: ${counts[level]} of ${total}. Show them in Library">
+            <span class="pr-top"><span class="pr-name">${level}</span><span class="pr-num"><b>${counts[level]}</b></span></span>
+            <span class="pr-track" aria-hidden="true"><i></i></span>
+          </button>
+        </li>`).join('')}
     </ul>`;
+  document.querySelectorAll('#orgPriority .prio-row').forEach(row => row.addEventListener('click', () => {
+    // Open the Library showing just this priority
+    document.getElementById('priorityFilter').value = row.dataset.priority;
+    if (window.paintLibraryFilters) window.paintLibraryFilters(); // shows the filter in "More filters"
+    // Put the filter in the address first: changing the hash fires popstate, which re-reads filters from it
+    applyItemFilters(new Event('submit'));
+    location.hash = '#library';
+  }));
 }
 
 async function loadLatestAnalysis() {
@@ -2164,6 +2458,7 @@ async function loadNotes(
   const filtered = [...params.keys()].some(
     key => key !== 'limit' && key !== 'offset' && params.get(key)
   );
+  params.set('sort', sortValue('itemSort', 'lifeInboxItemSort', 'newest', ITEM_SORTS));
   const query = params.toString();
 
   if (append) {
@@ -2308,7 +2603,8 @@ async function loadTopicSuggestions() {
         try {
           await fetchJson('/api/topics', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: s.name})}, 'Unable to create topic.');
           chip.classList.add('leaving');
-          setStatus('topicStatus', `Topic “${s.name}” added.`);
+          setStatus('topicStatus', '');
+          offerOrganizeFor(s.name);
           await loadTopics();
           await loadDashboard();
         } catch { chip.disabled = false; setStatus('topicStatus', 'Could not add that topic.', true); }
@@ -2318,6 +2614,13 @@ async function loadTopicSuggestions() {
     box.append(label, row);
     box.hidden = false;
   } catch { box.hidden = true; }
+}
+
+// A new topic only fills up when the inbox is organized again, so offer to do that straight away
+function offerOrganizeFor(name) {
+  const message = `Topic “${name}” added. Organize to sort matching notes into it.`;
+  if (!window.lifeInboxToast) { setStatus('topicStatus', message); return; }
+  window.lifeInboxToast(message, 'success', {actionLabel: 'Organize now', duration: 8000, undoable: false, onAction: () => analyzeInbox()});
 }
 
 async function createTopic(event) {
@@ -2336,7 +2639,8 @@ async function createTopic(event) {
       'Unable to create topic.'
     );
     input.value = '';
-    setStatus('topicStatus', 'Topic added.');
+    setStatus('topicStatus', '');
+    offerOrganizeFor(name);
     await loadTopics();
     await loadDashboard();
   } catch {
@@ -2949,21 +3253,28 @@ async function previewCalendarForTask(task) {
   });
 })();
 
+// The account button shows a person glyph rather than initials
+const ACCOUNT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8.6" r="3.6"/><path d="M5 19.4c1.2-3.3 4-5 7-5s5.8 1.7 7 5"/></svg>';
+function paintAvatars() {
+  ['avatarInitials', 'avatarBig'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el && !el.querySelector('svg')) el.innerHTML = ACCOUNT_ICON;
+  });
+}
+
 async function loadAuthUser() {
   try {
     const user = await fetchJson('/api/auth/me', {}, 'Unable to load session.');
     document.getElementById('authUser').textContent = user.display_name;
     document.getElementById('authEmail').textContent = user.email;
-    const initials = (user.display_name || user.email || '?')
-      .split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]).join('').toUpperCase();
-    document.getElementById('avatarInitials').textContent = initials;
-    document.getElementById('avatarBig').textContent = initials;
+    paintAvatars();
+    document.getElementById('accountToggle').title = `${user.display_name} · ${user.email}`;
     document.dispatchEvent(new CustomEvent('auth:user', {detail: user}));
   } catch {
     document.getElementById('authUser').textContent = 'Not signed in';
     document.getElementById('authEmail').textContent = '';
-    document.getElementById('avatarInitials').textContent = '?';
-    document.getElementById('avatarBig').textContent = '?';
+    paintAvatars();
+    document.getElementById('accountToggle').title = 'Account';
     document.dispatchEvent(new CustomEvent('auth:anonymous'));
   }
 }
@@ -3154,4 +3465,195 @@ window.addEventListener('popstate', () => {
       if (window.lifeInboxToast) window.lifeInboxToast('Import failed. Nothing was added.');
     }
   });
+})();
+
+
+/* ---------- Capture drop areas: show the chosen file, accept drag and drop ---------- */
+(function dropZones() {
+  document.querySelectorAll('.composer .drop-zone input[type="file"]').forEach((input) => {
+    const zone = input.closest('.drop-zone');
+    const sub = zone.querySelector('.dz-sub');
+    input.addEventListener('change', () => {
+      const file = input.files && input.files[0];
+      zone.classList.toggle('has-file', Boolean(file));
+      sub.textContent = file ? file.name : sub.dataset.empty;
+    });
+    ['dragenter', 'dragover'].forEach((ev) => input.addEventListener(ev, () => zone.classList.add('is-over')));
+    ['dragleave', 'drop'].forEach((ev) => input.addEventListener(ev, () => zone.classList.remove('is-over')));
+  });
+
+  // Dragging a link from another tab fills the URL field
+  const urlZone = document.getElementById('urlDrop');
+  const urlInput = document.getElementById('urlText');
+  if (urlZone && urlInput) {
+    urlZone.addEventListener('dragover', (e) => { e.preventDefault(); urlZone.classList.add('is-over'); });
+    urlZone.addEventListener('dragleave', () => urlZone.classList.remove('is-over'));
+    urlZone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      urlZone.classList.remove('is-over');
+      const dropped = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '').split('\n')[0].trim();
+      if (dropped) { urlInput.value = dropped; urlInput.focus(); }
+    });
+  }
+})();
+
+
+/* ---------- Date sorting controls (Library and Tasks), remembered per browser ---------- */
+(function dateSortControls() {
+  const itemSort = document.getElementById('itemSort');
+  if (itemSort) {
+    sortValue('itemSort', 'lifeInboxItemSort', 'newest', ITEM_SORTS);
+    itemSort.addEventListener('change', () => {
+      try { localStorage.setItem('lifeInboxItemSort', itemSort.value); } catch { /* not saved */ }
+      loadNotes();
+    });
+  }
+  const taskSort = document.getElementById('taskSort');
+  if (taskSort) {
+    sortValue('taskSort', 'lifeInboxTaskSort', 'due', TASK_SORTS);
+    taskSort.addEventListener('change', () => {
+      try { localStorage.setItem('lifeInboxTaskSort', taskSort.value); } catch { /* not saved */ }
+      changeTaskStatusFilter();
+    });
+  }
+})();
+
+
+/* ---------- Library masonry: every card keeps its own height, cards stack into columns in reading order ---------- */
+(function notesMasonry() {
+  const grid = document.getElementById('notes');
+  if (!grid || !('ResizeObserver' in window)) return;
+  const ROW = 2;   // px per grid row; matches grid-auto-rows in CSS
+  const GAP = 24;  // space under each card; matches margin-bottom in CSS
+  let queued = false;
+  function layout() {
+    queued = false;
+    const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length;
+    const on = columns > 1;
+    grid.classList.toggle('masonry', on);
+    for (const el of grid.children) {
+      if (!on) { el.style.gridRowEnd = ''; continue; }
+      if (getComputedStyle(el).display === 'none') continue;
+      // offsetHeight ignores transforms, so a hover lift never changes the layout
+      el.style.gridRowEnd = `span ${Math.max(1, Math.ceil((el.offsetHeight + GAP) / ROW))}`;
+    }
+  }
+  const queue = () => { if (!queued) { queued = true; requestAnimationFrame(layout); } };
+  const sizes = new ResizeObserver(queue);
+  const watch = () => { for (const el of grid.children) sizes.observe(el); queue(); };
+  new MutationObserver(watch).observe(grid, {childList: true});
+  sizes.observe(grid);
+  watch();
+})();
+
+
+/* ---------- Library: show notes from one day. A small calendar marks the days you saved something ---------- */
+(function dayFilter() {
+  const chip = document.getElementById('dateChip');
+  const pop = document.getElementById('dayPop');
+  const label = document.getElementById('dateChipText');
+  const after = document.getElementById('afterFilter');
+  const before = document.getElementById('beforeFilter');
+  if (!chip || !pop || !after || !before) return;
+  const counts = new Map(); // "2026-10" -> {"2026-10-30": 3}
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  let view = new Date(today.getFullYear(), today.getMonth(), 1);
+  const key = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const dayKey = d => `${key(d)}-${String(d.getDate()).padStart(2, '0')}`;
+  const pickedDay = () => (after.dataset.day ? new Date(`${after.dataset.day}T00:00:00`) : null);
+
+  async function loadCounts(month) {
+    if (counts.has(month)) return counts.get(month);
+    try {
+      const data = await fetchJson(`/api/items/calendar?month=${month}&tz_offset=${new Date().getTimezoneOffset()}`, undefined, 'Unable to load the calendar.');
+      counts.set(month, data.days || {});
+    } catch { counts.set(month, {}); }
+    return counts.get(month);
+  }
+
+  async function render() {
+    const month = key(view);
+    const days = await loadCounts(month);
+    if (month !== key(view)) return; // the person moved on while this loaded
+    const picked = pickedDay();
+    const lead = (new Date(view.getFullYear(), view.getMonth(), 1).getDay() + 6) % 7;
+    const total = new Date(view.getFullYear(), view.getMonth() + 1, 0).getDate();
+    const cells = [];
+    for (let i = 0; i < lead; i++) cells.push('<span class="dtp-blank"></span>');
+    for (let d = 1; d <= total; d++) {
+      const date = new Date(view.getFullYear(), view.getMonth(), d);
+      const n = days[dayKey(date)] || 0;
+      const cls = ['dtp-day'];
+      if (n) cls.push('has-items');
+      if (date.getTime() === today.getTime()) cls.push('is-today');
+      if (picked && date.getTime() === picked.getTime()) cls.push('is-picked');
+      const title = n ? `${n} ${n === 1 ? 'item' : 'items'}` : 'Nothing saved';
+      cells.push(`<button type="button" class="${cls.join(' ')}" data-day="${d}" title="${title}"${date > today ? ' disabled' : ''}>${d}</button>`);
+    }
+    const nextDisabled = view.getFullYear() === today.getFullYear() && view.getMonth() === today.getMonth();
+    pop.innerHTML = `
+      <div class="dtp">
+        <div class="dtp-head">
+          <button type="button" class="dtp-nav" data-nav="-1" aria-label="Previous month"><svg viewBox="0 0 24 24"><path d="M14 7l-5 5 5 5"/></svg></button>
+          <span class="dtp-month">${esc(view.toLocaleDateString([], {month: 'long', year: 'numeric'}))}</span>
+          <button type="button" class="dtp-nav" data-nav="1" aria-label="Next month"${nextDisabled ? ' disabled' : ''}><svg viewBox="0 0 24 24"><path d="M10 7l5 5-5 5"/></svg></button>
+        </div>
+        <div class="dtp-week">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(d => `<span>${d}</span>`).join('')}</div>
+        <div class="dtp-grid">${cells.join('')}</div>
+        ${after.value || before.value ? '<div class="day-pop-foot"><button type="button" class="day-clear">Show all dates</button></div>' : ''}
+      </div>`;
+  }
+
+  function choose(date) {
+    const next = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
+    after.value = date.toISOString();
+    before.value = next.toISOString();
+    after.dataset.day = dayKey(date);
+    after.dataset.label = `On ${exactDay(dayKey(date))}`;
+    close();
+    applyItemFilters(new Event('submit'));
+  }
+
+  function clearDay() {
+    after.value = ''; before.value = '';
+    delete after.dataset.day; delete after.dataset.label;
+    close();
+    applyItemFilters(new Event('submit'));
+  }
+
+  function open() {
+    const picked = pickedDay();
+    view = picked ? new Date(picked.getFullYear(), picked.getMonth(), 1) : new Date(today.getFullYear(), today.getMonth(), 1);
+    pop.hidden = false;
+    chip.setAttribute('aria-expanded', 'true');
+    // Open towards whichever side has room, so it never runs off the screen
+    pop.classList.remove('align-right');
+    if (chip.getBoundingClientRect().left + pop.offsetWidth > window.innerWidth - 12) pop.classList.add('align-right');
+    render();
+  }
+  function close() { pop.hidden = true; chip.setAttribute('aria-expanded', 'false'); }
+
+  chip.addEventListener('click', (e) => { e.stopPropagation(); if (pop.hidden) open(); else close(); });
+  pop.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const nav = e.target.closest('[data-nav]');
+    if (nav) { view = new Date(view.getFullYear(), view.getMonth() + Number(nav.dataset.nav), 1); render(); return; }
+    const day = e.target.closest('.dtp-day');
+    if (day && !day.disabled) { choose(new Date(view.getFullYear(), view.getMonth(), Number(day.dataset.day))); return; }
+    if (e.target.closest('.day-clear')) clearDay();
+  });
+  document.addEventListener('click', () => { if (!pop.hidden) close(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !pop.hidden) { close(); chip.focus(); } });
+
+  // The chip says what is filtered: a day, some other range (from typed words like "last week"), or nothing
+  window.syncDateChip = function () {
+    const on = Boolean(after.value || before.value);
+    if (!on) delete after.dataset.day;
+    recogniseDayFilter();
+    const day = after.dataset.day;
+    label.textContent = day ? new Date(`${day}T00:00:00`).toLocaleDateString([], {day: 'numeric', month: 'short'}) : (on ? 'Date range' : 'Any date');
+    chip.classList.toggle('is-active', on);
+    counts.clear(); // new or deleted notes change the dots
+  };
+  window.syncDateChip();
 })();

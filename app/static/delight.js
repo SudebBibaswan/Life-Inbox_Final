@@ -85,7 +85,7 @@
       btn.textContent = opts.actionLabel;
       btn.addEventListener('click', function (e) { e.stopPropagation(); fire(); });
       el.querySelector('.toast-timer').style.animationDuration = life + 'ms';
-      undoable.push(fire);
+      if (opts.undoable !== false) undoable.push(fire); // only real Undo offers answer Cmd/Ctrl+Z
       // Hovering keeps the toast open so there is time to reach the button
       el.addEventListener('mouseenter', function () { clearTimeout(timer); el.classList.add('paused'); });
       el.addEventListener('mouseleave', function () { el.classList.remove('paused'); timer = setTimeout(close, 1800); });

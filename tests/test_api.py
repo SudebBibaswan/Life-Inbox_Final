@@ -680,7 +680,7 @@ def test_reanalysis_updates_task_by_source_without_changing_status(
         ]
     )
 
-    def analyze(_notes):
+    def analyze(_notes, *_topics):
         task_text, priority = next(analyses)
         return {
             "buckets": [
@@ -748,7 +748,7 @@ def test_generated_task_preserves_multiple_source_links(client, monkeypatch):
     monkeypatch.setattr(
         main,
         "analyze_inbox_with_openai",
-        lambda _notes: {
+        lambda _notes, *_topics: {
             "buckets": [
                 {
                     "name": "Work",
@@ -821,7 +821,7 @@ def test_failed_analysis_keeps_previous_success(client, monkeypatch):
     previous = client.post("/api/analyze").json()
     main = sys.modules["app.main"]
 
-    def fail_analysis(_notes):
+    def fail_analysis(_notes, *_topics):
         raise RuntimeError("simulated provider failure")
 
     monkeypatch.setattr(main, "analyze_inbox_with_openai", fail_analysis)
@@ -853,7 +853,7 @@ def test_invalid_analysis_result_is_not_saved(client, monkeypatch):
     monkeypatch.setattr(
         main,
         "analyze_inbox_with_openai",
-        lambda _notes: {
+        lambda _notes, *_topics: {
             "buckets": [],
             "todos": [],
             "priority_view": {"High": [], "Medium": [], "Low": []},
@@ -948,7 +948,7 @@ def test_delete_note_returns_friendly_error(client, monkeypatch):
 def test_analyze_returns_friendly_error(client, monkeypatch):
     main = sys.modules["app.main"]
 
-    def fail_to_analyze(_notes):
+    def fail_to_analyze(_notes, *_topics):
         raise RuntimeError("OPENAI_API_KEY=super-secret")
 
     monkeypatch.setattr(main, "analyze_inbox_with_openai", fail_to_analyze)
@@ -1213,7 +1213,7 @@ def test_confirm_task_timing_is_preserved_on_reanalysis(client, monkeypatch):
     ).json()
     main = sys.modules["app.main"]
 
-    def analyze(_notes):
+    def analyze(_notes, *_topics):
         return {
             "buckets": [
                 {
@@ -2159,7 +2159,7 @@ def test_second_owner_seeds_own_default_topics_on_migrated_database(
             ).json()
             assert item["owner_user_id"] == dev["id"]
 
-            def analyze(notes):
+            def analyze(notes, *_topics):
                 note_id = notes[0]["id"]
                 return {
                     "buckets": [

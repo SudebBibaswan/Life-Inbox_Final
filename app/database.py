@@ -20,6 +20,7 @@ from sqlalchemy import (
     UniqueConstraint,
     create_engine,
     event,
+    func,
     or_,
     select,
 )
@@ -781,6 +782,35 @@ def import_text_items(texts: list[str], max_length: int = 2000) -> dict:
     return result
 
 
+def item_day_counts(year: int, month: int, tz_offset_minutes: int = 0) -> dict:
+    """Items saved per local day of one month. tz_offset_minutes follows JavaScript: UTC minus local time."""
+    owner_id = require_owner_id()
+    shift = timedelta(minutes=tz_offset_minutes)
+    start_local = datetime(year, month, 1)
+    end_local = datetime(year + (month == 12), month % 12 + 1, 1)
+    start = (start_local + shift).replace(tzinfo=timezone.utc).isoformat()
+    end = (end_local + shift).replace(tzinfo=timezone.utc).isoformat()
+    with SessionLocal() as session:
+        stamps = session.scalars(
+            select(InboxItemRecord.created_at).where(
+                InboxItemRecord.owner_user_id == owner_id,
+                InboxItemRecord.created_at >= start,
+                InboxItemRecord.created_at < end,
+            )
+        ).all()
+    counts: dict[str, int] = {}
+    for stamp in stamps:
+        try:
+            moment = datetime.fromisoformat(stamp)
+        except (TypeError, ValueError):
+            continue
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        day = (moment.astimezone(timezone.utc).replace(tzinfo=None) - shift).date().isoformat()
+        counts[day] = counts.get(day, 0) + 1
+    return counts
+
+
 def add_item_to_db(raw_text: str) -> dict:
     now = datetime.now(timezone.utc).isoformat()
     owner_id = require_owner_id()
@@ -809,6 +839,7 @@ def list_items_from_db(
     created_after: Optional[str] = None,
     created_before: Optional[str] = None,
     item_id: Optional[int] = None,
+    sort: str = "oldest",
 ) -> list[dict]:
     owner_id = require_owner_id()
     with SessionLocal() as session:
@@ -869,9 +900,15 @@ def list_items_from_db(
                 InboxItemRecord.processing_status == processing_status
             )
 
-        statement = statement.order_by(
-            InboxItemRecord.pinned.desc(), InboxItemRecord.id.asc()
-        ).offset(offset)
+        # Pinned items always lead; within each group the chosen date order applies.
+        if sort == "newest":
+            order = (InboxItemRecord.created_at.desc(), InboxItemRecord.id.desc())
+        elif sort == "edited":
+            touched = func.coalesce(InboxItemRecord.updated_at, InboxItemRecord.created_at)
+            order = (touched.desc(), InboxItemRecord.id.desc())
+        else:
+            order = (InboxItemRecord.id.asc(),)
+        statement = statement.order_by(InboxItemRecord.pinned.desc(), *order).offset(offset)
         if limit is not None:
             statement = statement.limit(limit)
         items = session.scalars(statement).all()

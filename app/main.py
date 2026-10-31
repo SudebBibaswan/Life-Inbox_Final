@@ -1,8 +1,8 @@
 import json
 import logging
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import (
@@ -28,6 +28,7 @@ from app.capture.storage import (
 from app.capture.url_fetch import fetch_url, validate_public_http_url
 from app.capture.voice_extract import process_voice_bytes, validate_audio_upload
 from app.database import (
+    item_day_counts,
     import_text_items,
     clear_task_reminder,
     export_inbox,
@@ -836,6 +837,22 @@ def retry_item_processing(item_id: int):
     return _process_voice_item(item_id)
 
 
+def _bound_or_422(label: str, value: Optional[str]) -> Optional[str]:
+    """A date (YYYY-MM-DD, compared as a UTC day) or a moment with a time zone, normalised to UTC."""
+    if value is None:
+        return None
+    try:
+        if "T" not in value:
+            date.fromisoformat(value)
+            return value
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if moment.tzinfo is None:
+            moment = moment.replace(tzinfo=timezone.utc)
+        return moment.astimezone(timezone.utc).isoformat()
+    except ValueError:
+        raise HTTPException(status_code=422, detail=f"{label} is not a real date.")
+
+
 @app.get("/api/items", response_model=List[InboxItem])
 def get_items(
     search: Optional[str] = Query(None, alias="q", max_length=200),
@@ -846,15 +863,12 @@ def get_items(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     pinned: Optional[bool] = Query(None),
-    created_after: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
-    created_before: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    created_after: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$"),
+    created_before: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$"),
+    sort: Literal["newest", "oldest", "edited"] = Query("oldest"),
 ):
-    for label, value in (("created_after", created_after), ("created_before", created_before)):
-        if value is not None:
-            try:
-                date.fromisoformat(value)
-            except ValueError:
-                raise HTTPException(status_code=422, detail=f"{label} is not a real date.")
+    created_after = _bound_or_422("created_after", created_after)
+    created_before = _bound_or_422("created_before", created_before)
     try:
         return list_items_from_db(
             search=search,
@@ -867,6 +881,7 @@ def get_items(
             pinned=pinned,
             created_after=created_after,
             created_before=created_before,
+            sort=sort,
         )
     except Exception as exc:
         logger.exception("Failed to load inbox items")
@@ -874,6 +889,20 @@ def get_items(
             status_code=500,
             detail="Unable to load items. Please try again.",
         ) from exc
+
+
+@app.get("/api/items/calendar")
+def item_calendar(
+    month: str = Query(..., pattern=r"^\d{4}-\d{2}$"),
+    tz_offset: int = Query(0, ge=-840, le=840),
+):
+    """How many items were saved on each day of a month, in the viewer's own time zone (minutes, as JS reports)."""
+    try:
+        year, mon = (int(part) for part in month.split("-"))
+        date(year, mon, 1)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="month is not a real month.")
+    return {"month": month, "days": item_day_counts(year, mon, tz_offset)}
 
 
 @app.get("/api/items/{item_id}", response_model=InboxItem)
@@ -1555,7 +1584,12 @@ def analyze_inbox():
     try:
         run_id = start_analysis_run()
         notes = list_notes_from_db()
-        raw_result = analyze_inbox_with_openai(notes)
+        from app.database import DEFAULT_TOPIC_NAMES
+
+        custom_topics = tuple(
+            t["name"] for t in list_topics_from_db() if t["name"] not in DEFAULT_TOPIC_NAMES
+        )
+        raw_result = analyze_inbox_with_openai(notes, custom_topics)
         result = validate_analysis_result(raw_result, notes)
         return complete_analysis_run(run_id, result)
     except Exception as exc:
