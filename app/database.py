@@ -24,6 +24,7 @@ from sqlalchemy import (
     select,
 )
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import declarative_base, sessionmaker
 
 from app.capture.pipeline import (
@@ -94,6 +95,7 @@ class UserRecord(Base):
     display_name = Column(Text, nullable=False)
     auth_provider = Column(Text, nullable=False)
     created_at = Column(Text, nullable=False)
+    password_hash = Column(Text, nullable=True)
 
 
 class InboxItemRecord(Base):
@@ -309,6 +311,44 @@ def get_user_by_email(email: str) -> Optional[dict]:
             select(UserRecord).where(UserRecord.email == email.strip().lower())
         )
         return _user_to_dict(user) if user else None
+
+
+def get_password_hash_by_email(email: str) -> Optional[tuple[dict, str]]:
+    """Return (user, password_hash) for a password account, else None."""
+    with SessionLocal() as session:
+        user = session.scalar(
+            select(UserRecord).where(UserRecord.email == email.strip().lower())
+        )
+        if user is None or not user.password_hash:
+            return None
+        return _user_to_dict(user), user.password_hash
+
+
+def create_password_user(
+    *,
+    email: str,
+    display_name: str,
+    password_hash: str,
+) -> Optional[dict]:
+    """Create a password account. Returns None if the email is already taken."""
+    cleaned = email.strip().lower()
+    with SessionLocal() as session:
+        if session.scalar(select(UserRecord).where(UserRecord.email == cleaned)):
+            return None
+        user = UserRecord(
+            email=cleaned,
+            display_name=display_name.strip() or cleaned.split("@", 1)[0],
+            auth_provider="password",
+            created_at=datetime.now(timezone.utc).isoformat(),
+            password_hash=password_hash,
+        )
+        session.add(user)
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            return None
+        return _user_to_dict(user)
 
 
 def ensure_user(

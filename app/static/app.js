@@ -10,10 +10,46 @@ const itemFilterFields = {
   processing_status: 'processingStatusFilter'
 };
 
+// Finished results (saved, completed, failed) pop up as toasts; "working…" stays inline.
+const TOAST_STATUS_IDS = new Set(['noteStatus', 'taskStatus', 'topicStatus', 'analysisStatus', 'calendarStatus']);
+
 function setStatus(elementId, message, isError = false) {
   const element = document.getElementById(elementId);
+  const inProgress = /(…|\.\.\.)$/.test(message || '');
+  if (TOAST_STATUS_IDS.has(elementId) && message && !inProgress && window.lifeInboxToast) {
+    element.textContent = '';
+    element.classList.remove('error');
+    window.lifeInboxToast(message, isError ? 'error' : 'success');
+    return;
+  }
   element.textContent = message;
   element.classList.toggle('error', isError);
+}
+
+// A button briefly says what happened, then goes back to normal.
+function flashButton(buttonId, label, idleLabel) {
+  const button = document.getElementById(buttonId);
+  if (!button) return;
+  button.textContent = label;
+  button.classList.add('ok');
+  setTimeout(() => {
+    button.textContent = idleLabel;
+    button.classList.remove('ok');
+  }, 1300);
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+// Fold a card away smoothly before the list refreshes.
+function collapseCard(card) {
+  if (!card || card.classList.contains('leaving')) return;
+  card.style.height = `${card.offsetHeight}px`;
+  card.style.overflow = 'hidden';
+  void card.offsetHeight;
+  card.classList.add('leaving');
+  card.style.height = '0px';
 }
 
 function setButtonBusy(buttonId, busy, busyLabel, idleLabel) {
@@ -68,7 +104,7 @@ function syncControlsFromUrl() {
 
   const taskStatus = params.get('task_status');
   document.getElementById('taskStatusFilter').value =
-    ['open', 'completed', 'dismissed'].includes(taskStatus)
+    ['open', 'completed', 'dismissed', 'all'].includes(taskStatus)
       ? taskStatus
       : 'open';
 }
@@ -99,6 +135,7 @@ function populateCategoryFilter(data) {
     select.appendChild(option);
   }
   select.value = selected;
+  if (window.paintLibraryFilters) window.paintLibraryFilters();
 }
 
 function applyItemFilters(event) {
@@ -153,19 +190,47 @@ async function fetchJson(url, options, friendlyError) {
   }
 }
 
+const NOTE_TITLE_MAX = 60;
+const NOTE_TEXT_MAX = 2000;
+
+// A note keeps one raw_text. A short first line followed by more text is its
+// head; everything else is content. These two helpers keep that one rule in
+// the capture form, the edit form and the card.
+function splitNoteText(raw) {
+  const text = (raw || '').trim();
+  const [firstLine, ...restLines] = text.split('\n');
+  const first = firstLine.trim();
+  const rest = restLines.join('\n').trim();
+  if (rest && first.length <= NOTE_TITLE_MAX) return {title: first, body: rest};
+  return {title: '', body: text};
+}
+
+function composeNoteText(title, body) {
+  const head = (title || '').trim();
+  const content = (body || '').trim();
+  if (head && content) return `${head}\n${content}`;
+  return content || head;
+}
+
 async function addNote() {
   if (isSavingNote) return;
 
+  const titleInput = document.getElementById('noteTitle');
   const textarea = document.getElementById('noteText');
-  const text = textarea.value.trim();
+  const text = composeNoteText(titleInput.value, textarea.value);
   if (!text) {
     setStatus('noteStatus', 'Write a note before saving.', true);
     textarea.focus();
     return;
   }
+  if (text.length > NOTE_TEXT_MAX) {
+    setStatus('noteStatus', `This note is too long (${text.length}/${NOTE_TEXT_MAX} characters).`, true);
+    textarea.focus();
+    return;
+  }
 
   isSavingNote = true;
-  setButtonBusy('addNoteButton', true, 'Saving…', 'Add Note');
+  setButtonBusy('addNoteButton', true, 'Saving…', 'Save note');
   setStatus('noteStatus', 'Saving your note…');
 
   try {
@@ -179,10 +244,12 @@ async function addNote() {
       'Unable to save note.'
     );
 
-    if (textarea.value.trim() === text) {
+    if (composeNoteText(titleInput.value, textarea.value) === text) {
+      titleInput.value = '';
       textarea.value = '';
     }
     setStatus('noteStatus', 'Note saved.');
+    flashButton('addNoteButton', 'Saved ✓', 'Save note');
     await loadNotes(
       'Your note was saved, but the list could not refresh. Reload to try again.'
     );
@@ -195,7 +262,10 @@ async function addNote() {
     );
   } finally {
     isSavingNote = false;
-    setButtonBusy('addNoteButton', false, 'Saving…', 'Add Note');
+    const saveButton = document.getElementById('addNoteButton');
+    saveButton.disabled = false;
+    saveButton.setAttribute('aria-busy', 'false');
+    if (!saveButton.classList.contains('ok')) saveButton.textContent = 'Save note';
   }
 }
 
@@ -322,6 +392,7 @@ async function toggleVoiceRecording() {
   if (voiceRecorder && voiceRecorder.state === 'recording') {
     voiceRecorder.stop();
     setButtonBusy('recordVoiceButton', false, 'Recording…', 'Record');
+    document.getElementById('recordVoiceButton').dataset.icon = 'mic';
     setStatus('voiceStatus', 'Processing recording…');
     return;
   }
@@ -357,6 +428,7 @@ async function toggleVoiceRecording() {
     voiceRecorder.start();
     setButtonBusy('recordVoiceButton', true, 'Stop', 'Record');
     document.getElementById('recordVoiceButton').textContent = 'Stop';
+    document.getElementById('recordVoiceButton').dataset.icon = 'stop';
     document.getElementById('recordVoiceButton').disabled = false;
     setStatus('voiceStatus', 'Recording… click Stop when finished.');
   } catch {
@@ -412,10 +484,19 @@ function esc(str) {
   }[tag]));
 }
 
+// Buttons made in JS get an icon from their label (see the [data-icon] styles).
+const ACTION_ICONS = {
+  'Edit': 'pencil', 'Edit transcript': 'pencil', 'Edit OCR text': 'pencil',
+  'Delete': 'trash', 'Retry': 'refresh', 'Save': 'check', 'Save transcript': 'check', 'Save OCR text': 'check',
+  'Cancel': 'x', 'Dismiss': 'x', 'Reopen': 'undo', 'Snooze 1 day': 'clock',
+  'Confirm date': 'calendar-check', 'Preview calendar': 'calendar', 'Confirm (mock only)': 'check'
+};
+
 function actionButton(label, className, onClick) {
   const button = document.createElement('button');
   button.type = 'button';
   button.textContent = label;
+  if (ACTION_ICONS[label]) button.dataset.icon = ACTION_ICONS[label];
   button.className = className;
   button.addEventListener('click', onClick);
   return button;
@@ -429,10 +510,28 @@ function captureTypeLabel(itemType) {
   return 'Item';
 }
 
+const KIND_LABEL = {text: 'Note', url: 'Link', pdf: 'PDF', image: 'Image', voice: 'Voice'};
+
+function timeAgo(iso) {
+  const then = new Date(iso);
+  if (Number.isNaN(then.getTime())) return '';
+  const seconds = Math.max(0, (Date.now() - then.getTime()) / 1000);
+  if (seconds < 60) return 'just now';
+  const units = [[60, 'm'], [3600, 'h'], [86400, 'd'], [604800, 'w']];
+  let label = 'm';
+  let value = seconds / 60;
+  for (const [size, unit] of units) {
+    if (seconds >= size) { label = unit; value = seconds / size; }
+  }
+  if (seconds >= 2629800) return then.toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: 'numeric'});
+  return `${Math.floor(value)}${label} ago`;
+}
+
 function renderNote(note) {
   const root = document.createElement('div');
   root.className = 'note';
   root.dataset.noteId = String(note.id);
+  root.dataset.kind = note.item_type || 'text';
 
   const text = document.createElement('div');
   text.className = 'note-text';
@@ -477,14 +576,20 @@ function renderNote(note) {
       `<div class="provenance"><span class="label">Transcript (extracted)</span>: ${transcript ? esc(transcript.slice(0, 320)) + (transcript.length > 320 ? '…' : '') : '<em class="muted">none yet — edit to add</em>'}</div>`
     ].join('');
   } else {
-    text.textContent = note.raw_text;
+    const {title, body} = splitNoteText(note.raw_text);
+    text.innerHTML = `${title ? `<strong class="note-title">${esc(title)}</strong>` : ''}${body ? `<p class="note-excerpt">${esc(body)}</p>` : ''}`;
   }
 
+  const head = document.createElement('div');
+  head.className = 'note-top';
+  const notReady = note.processing_status && note.processing_status !== 'ready';
+  head.innerHTML = `<span class="note-kind"><i class="dot" aria-hidden="true"></i>${esc(KIND_LABEL[note.item_type] || 'Item')}</span>${notReady ? `<span class="pill ${note.processing_status === 'failed' ? 'high' : 'medium'}">${esc(note.processing_status)}</span>` : ''}`;
+
   const time = document.createElement('div');
-  time.className = 'time';
-  const status = note.processing_status ? ` · ${note.processing_status}` : '';
-  const error = note.error_message ? ` · ${note.error_message}` : '';
-  time.textContent = `#${note.id} · ${note.item_type}${status}${error} · ${note.created_at}`;
+  time.className = 'note-time';
+  const edited = note.updated_at && note.updated_at !== note.created_at;
+  time.title = note.created_at || '';
+  time.textContent = `${edited ? 'Updated' : 'Saved'} ${timeAgo(edited ? note.updated_at : note.created_at)} · #${note.id}`;
 
   const actions = document.createElement('div');
   actions.className = 'note-actions';
@@ -561,7 +666,17 @@ function renderNote(note) {
     );
   }
 
-  root.append(text, time, actions);
+  const foot = document.createElement('div');
+  foot.className = 'note-foot';
+  foot.append(time, actions);
+  root.append(head, text);
+  if (note.error_message) {
+    const failure = document.createElement('div');
+    failure.className = 'note-error';
+    failure.textContent = note.error_message;
+    root.append(failure);
+  }
+  root.append(foot);
   return root;
 }
 
@@ -625,19 +740,34 @@ function showEditExtractedText(note, root) {
 function showEditNote(note, root) {
   if (pendingNoteActions.has(note.id)) return;
 
+  const parts = splitNoteText(note.raw_text);
+  const titleInput = document.createElement('input');
+  titleInput.type = 'text';
+  titleInput.className = 'note-title-input';
+  titleInput.maxLength = NOTE_TITLE_MAX;
+  titleInput.placeholder = 'Title (optional)';
+  titleInput.setAttribute('aria-label', 'Title');
+  titleInput.value = parts.title;
+
   const textarea = document.createElement('textarea');
   textarea.className = 'note-edit-input';
-  textarea.maxLength = 2000;
-  textarea.value = note.raw_text;
+  textarea.maxLength = NOTE_TEXT_MAX;
+  textarea.setAttribute('aria-label', 'Content');
+  textarea.placeholder = 'Write your note…';
+  textarea.value = parts.body;
 
   const actions = document.createElement('div');
   actions.className = 'note-actions';
 
   const saveButton = actionButton('Save', '', async () => {
-    const text = textarea.value.trim();
+    const text = composeNoteText(titleInput.value, textarea.value);
     if (!text) {
       setStatus('noteStatus', 'Edited note text cannot be empty.', true);
       textarea.focus();
+      return;
+    }
+    if (text.length > NOTE_TEXT_MAX) {
+      setStatus('noteStatus', `This note is too long (${text.length}/${NOTE_TEXT_MAX} characters).`, true);
       return;
     }
     if (pendingNoteActions.has(note.id)) return;
@@ -683,7 +813,7 @@ function showEditNote(note, root) {
   });
 
   actions.append(saveButton, cancelButton);
-  root.replaceChildren(textarea, actions);
+  root.replaceChildren(titleInput, textarea, actions);
   textarea.focus();
 }
 
@@ -730,42 +860,94 @@ async function deleteExistingNote(note, root, editButton, deleteButton) {
   }
 }
 
+const TASK_CHECK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
+
+function taskStatusInfo(task) {
+  if (task.status === 'completed') return {label: 'Completed', tone: 'ok'};
+  if (task.status === 'dismissed') return {label: 'Dismissed', tone: 'muted'};
+  const today = new Date().toISOString().slice(0, 10);
+  if (task.snoozed_until && task.snoozed_until.slice(0, 10) > today) {
+    return {label: 'Snoozed', tone: 'cyan'};
+  }
+  if (task.due_on && task.due_on.slice(0, 10) < today) {
+    return {label: 'Overdue', tone: 'danger'};
+  }
+  return {label: 'Open', tone: 'violet'};
+}
+
+function taskDueText(task) {
+  if (!task.timing_text && !task.due_on) return 'No date';
+  const phrase = task.timing_text || task.due_on;
+  const date = task.due_on && task.timing_text ? ` · ${friendlyDate(task.due_on)}` : '';
+  const state = task.timing_text && !task.timing_confirmed ? ' · needs confirmation' : '';
+  return `Due ${phrase}${date}${state}`;
+}
+
 function renderTask(task) {
   const root = document.createElement('div');
   root.className = 'task';
   root.dataset.taskId = String(task.id);
-
-  const text = document.createElement('strong');
-  text.textContent = task.text;
-
-  const priority = document.createElement('span');
-  priority.className = 'pill';
-  priority.textContent = task.priority;
-
-  const content = document.createElement('div');
-  content.append(text, priority);
-
-  const meta = document.createElement('div');
-  meta.className = 'task-meta';
-  const timingLabel = task.timing_text
-    ? ` · ${task.timing_text}${task.timing_confirmed ? ' (confirmed)' : ' (AI suggested)'}`
-    : '';
-  const sources = task.source_item_ids
-    .map(itemId => `#${itemId}`)
-    .join(', ');
-  meta.textContent = `${task.status}${timingLabel} · Sources: ${sources}`;
+  root.dataset.status = task.status;
+  root.dataset.priority = (task.priority || '').toLowerCase();
 
   const actions = document.createElement('div');
   actions.className = 'task-actions';
 
+  const check = document.createElement('label');
+  check.className = 'check';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.checked = task.status === 'completed';
+  box.disabled = task.status === 'dismissed';
+  box.setAttribute(
+    'aria-label',
+    task.status === 'completed' ? `Mark "${task.text}" as not done` : `Mark "${task.text}" as done`
+  );
+  box.addEventListener('change', () => {
+    check.classList.add('pop');
+    transitionTask(task.id, task.status === 'completed' ? 'reopen' : 'complete', actions);
+  });
+  const mark = document.createElement('span');
+  mark.className = 'box';
+  mark.innerHTML = TASK_CHECK_ICON;
+  check.append(box, mark);
+
+  const body = document.createElement('div');
+  body.className = 'task-body';
+
+  const head = document.createElement('div');
+  head.className = 'task-head';
+  const title = document.createElement('h3');
+  title.className = 'task-title';
+  title.textContent = task.text;
+  const prio = document.createElement('span');
+  prio.className = 'task-prio';
+  prio.innerHTML = `<i class="dot" aria-hidden="true"></i><span>${esc(task.priority)}</span>`;
+  head.append(title, prio);
+  body.append(head);
+
+  if (task.source_item_ids && task.source_item_ids.length) {
+    const sources = document.createElement('p');
+    sources.className = 'task-desc';
+    const ids = task.source_item_ids.map(itemId => `#${itemId}`).join(', ');
+    sources.textContent = `From ${task.source_item_ids.length === 1 ? 'note' : 'notes'} ${ids}`;
+    body.append(sources);
+  }
+
+  const foot = document.createElement('div');
+  foot.className = 'task-foot';
+  const due = document.createElement('span');
+  due.className = 'task-due';
+  due.textContent = taskDueText(task);
+  const info = taskStatusInfo(task);
+  const statePill = document.createElement('span');
+  statePill.className = `state-pill ${info.tone}`;
+  statePill.textContent = info.label;
+  foot.append(due, statePill);
+  body.append(foot);
+
   if (task.status === 'open') {
     actions.append(
-      actionButton('Complete', '', () => {
-        transitionTask(task.id, 'complete', actions);
-      }),
-      actionButton('Dismiss', 'secondary', () => {
-        transitionTask(task.id, 'dismiss', actions);
-      }),
       actionButton('Snooze 1 day', 'secondary', async () => {
         const until = new Date();
         until.setUTCDate(until.getUTCDate() + 1);
@@ -786,6 +968,9 @@ function renderTask(task) {
         } catch {
           setStatus('taskStatus', 'Could not snooze task.', true);
         }
+      }),
+      actionButton('Dismiss', 'secondary', () => {
+        transitionTask(task.id, 'dismiss', actions);
       })
     );
     if (task.timing_text && !task.timing_confirmed) {
@@ -818,15 +1003,16 @@ function renderTask(task) {
         })
       );
     }
-  } else {
+  } else if (task.status === 'dismissed') {
     actions.append(
-      actionButton('Reopen', '', () => {
+      actionButton('Reopen', 'secondary', () => {
         transitionTask(task.id, 'reopen', actions);
       })
     );
   }
+  if (actions.children.length) body.append(actions);
 
-  root.append(content, meta, actions);
+  root.append(check, body);
   return root;
 }
 
@@ -838,7 +1024,15 @@ async function transitionTask(taskId, action, actions) {
   buttons.forEach(button => {
     button.disabled = true;
   });
-  setStatus('taskStatus', 'Updating task…');
+  const startedAt = performance.now();
+  const card = actions.closest ? actions.closest('.task, .focus-card') : null;
+  if (card) card.classList.add('is-updating');
+  if (action === 'reopen' && card) card.classList.add('reopen-anim');
+  if (action === 'complete' && card) {
+    card.classList.add('done-anim');
+    const check = card.querySelector('.check');
+    if (check) check.classList.add('pop');
+  }
 
   try {
     await fetchJson(
@@ -846,14 +1040,30 @@ async function transitionTask(taskId, action, actions) {
       {method: 'POST'},
       'Unable to update task.'
     );
+    // Let the finish play (a beat to enjoy it), then fold the card away before the list refreshes.
+    const celebrate = card ? (action === 'complete' ? 1000 : 800) : 0;
+    await sleep(Math.max(0, celebrate - (performance.now() - startedAt)));
+    collapseCard(card);
+    await sleep(780);
     const messages = {
       complete: 'Task completed.',
       dismiss: 'Task dismissed.',
       reopen: 'Task reopened.'
     };
     setStatus('taskStatus', messages[action]);
-    await loadTasks();
-    await loadAttention();
+    const root = document.getElementById('tasks');
+    const filter = document.getElementById('taskStatusFilter').value;
+    if (card && root.contains(card) && filter !== 'all') {
+      // The card is already gone from this view: drop it without rebuilding the whole list.
+      card.remove();
+      if (!root.querySelector('.task')) {
+        root.innerHTML = `<div class="panel muted">${TASK_EMPTY_MESSAGE[filter] || 'No tasks in this view.'}</div>`;
+      }
+      refreshTaskCounts();
+    } else {
+      await loadTasks({quiet: true});
+    }
+    loadAttention();
   } catch {
     setStatus(
       'taskStatus',
@@ -863,24 +1073,51 @@ async function transitionTask(taskId, action, actions) {
     buttons.forEach(button => {
       button.disabled = false;
     });
+    if (card) card.classList.remove('done-anim', 'reopen-anim', 'is-updating');
+    await loadTasks();
   } finally {
     pendingTaskActions.delete(taskId);
   }
 }
 
-async function loadTasks() {
+const TASK_EMPTY_MESSAGE = {
+  open: 'Nothing open. Run Organize to create tasks from your notes.',
+  completed: 'No completed tasks yet.',
+  dismissed: 'No dismissed tasks.',
+  all: 'No tasks yet. Run Organize to create some from your notes.'
+};
+
+async function refreshTaskCounts() {
+  try {
+    const all = await fetchJson('/api/tasks?status=all', undefined, 'Unable to load tasks.');
+    const counts = {open: 0, completed: 0, dismissed: 0, all: all.length};
+    for (const task of all) counts[task.status] += 1;
+    document.dispatchEvent(new CustomEvent('tasks:counts', {detail: counts}));
+    if (window.paintTaskTabs) window.paintTaskTabs();
+  } catch { /* the next full load will correct the counts */ }
+}
+
+async function loadTasks(options) {
+  const quiet = Boolean(options && options.quiet);
   const filter = document.getElementById('taskStatusFilter').value;
   try {
-    const tasks = await fetchJson(
-      `/api/tasks?status=${encodeURIComponent(filter)}`,
+    const all = await fetchJson(
+      '/api/tasks?status=all',
       undefined,
       'Unable to load tasks.'
     );
+    const counts = {open: 0, completed: 0, dismissed: 0, all: all.length};
+    for (const task of all) counts[task.status] += 1;
+    document.dispatchEvent(new CustomEvent('tasks:counts', {detail: counts}));
+    if (window.paintTaskTabs) window.paintTaskTabs();
+
+    const tasks = filter === 'all' ? all : all.filter(task => task.status === filter);
     const root = document.getElementById('tasks');
+    root.classList.toggle('no-enter', quiet);
     root.innerHTML = '';
 
     if (!tasks.length) {
-      root.innerHTML = '<div class="panel muted">No tasks in this view.</div>';
+      root.innerHTML = `<div class="panel muted">${TASK_EMPTY_MESSAGE[filter] || 'No tasks in this view.'}</div>`;
       return true;
     }
 
@@ -898,55 +1135,154 @@ async function loadTasks() {
   }
 }
 
+const PRIORITY_CLASS = {High: 'high', Medium: 'medium', Low: 'low'};
+
+function priorityDot(priority) {
+  return `<i class="p-dot ${PRIORITY_CLASS[priority] || ''}" title="${esc(priority)} priority" role="img" aria-label="${esc(priority)} priority"></i>`;
+}
+
+function priorityPill(priority) {
+  return `<span class="pill ${PRIORITY_CLASS[priority] || ''}">${esc(priority)}</span>`;
+}
+
+const CLUSTER_ROWS = 3;
+const TODO_ROWS = 4;
+const TOPIC_ROWS = 5;
+
+function toggleExpand(button, selector) {
+  const box = button.closest(selector);
+  const open = box.classList.toggle('open');
+  button.textContent = open ? 'Show less' : button.dataset.label;
+  button.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+const svg = inner => `<svg viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
+const CLUSTER_STYLES = [
+  {match: ['money', 'admin', 'finance', 'bill'], color: '#f59e0b', icon: svg('<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10.5h18M7 15h3"/>')},
+  {match: ['learn', 'read', 'study'], color: '#06b6d4', icon: svg('<path d="M12 7c-1.6-1.5-4-2-7-2v13c3 0 5.4.5 7 2 1.6-1.5 4-2 7-2V5c-3 0-5.4.5-7 2z"/><path d="M12 7v13"/>')},
+  {match: ['work', 'career', 'job'], color: '#ec4899', icon: svg('<rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7M3 13h18"/>')},
+  {match: ['health', 'fitness'], color: '#10b981', icon: svg('<path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.2a4.3 4.3 0 0 1 7.5 2.6C19.500 15.400 12 20 12 20z"/>')},
+  {match: ['idea', 'startup', 'product'], color: '#8b5cf6', icon: svg('<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.600 10.800c.600.500 1.100 1.200 1.100 2.200h5c0-1 .5-1.700 1.100-2.200A6 6 0 0 0 12 3z"/>')},
+  {match: ['travel', 'trip'], color: '#38bdf8', icon: svg('<path d="M21 3L10 14"/><path d="M21 3l-6.500 18-3.500-7.500L3.500 10 21 3z"/>')},
+  {match: ['shop', 'errand'], color: '#fb923c', icon: svg('<path d="M5.500 8h13l1 12h-15l1-12z"/><path d="M9 8V7a3 3 0 0 1 6 0v1"/>')},
+  {match: ['people', 'friend', 'family'], color: '#a78bfa', icon: svg('<circle cx="9" cy="8.500" r="3.200"/><path d="M3 20c0-3.300 2.700-6 6-6s6 2.700 6 6"/><path d="M16 5.600a3 3 0 0 1 0 5.800M18 14.500c1.900.900 3 2.700 3 5.500"/>')},
+  {match: ['personal', 'reference', 'misc'], color: '#64748b', icon: svg('<path d="M6.500 3h11v18L12 17.500 6.500 21V3z"/>')}
+];
+const CLUSTER_FALLBACKS = ['#8b5cf6', '#06b6d4', '#10b981', '#f472b6', '#fbbf24'];
+const ICON_FOLDER = svg('<path d="M3 7.500A2.500 2.500 0 0 1 5.500 5H9l2 2.500h7.500A2.500 2.500 0 0 1 21 10v7.500A2.500 2.500 0 0 1 18.500 20h-13A2.500 2.500 0 0 1 3 17.500v-10z"/>');
+
+function clusterStyle(name, index) {
+  const lowered = String(name || '').toLowerCase();
+  const found = CLUSTER_STYLES.find(style => style.match.some(word => lowered.includes(word)));
+  return found || {color: CLUSTER_FALLBACKS[index % CLUSTER_FALLBACKS.length], icon: ICON_FOLDER};
+}
+
+const CLUSTER_COLORS = ['#8b5cf6', '#06b6d4', '#10b981', '#f472b6', '#fbbf24'];
+const ICON_LAYERS = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5 9-5zM3 13l9 5 9-5"/></svg>';
+const ICON_SPARK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>';
+const ICON_TICK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
+
+function setOrgPill(kind, text) {
+  const pill = document.getElementById('orgPill');
+  pill.className = `phase-pill ${kind}`;
+  document.getElementById('orgPillText').textContent = text;
+}
+
+function renderAnalysisEmpty() {
+  setOrgPill('idle', 'Not analyzed yet');
+  document.getElementById('orgLead').textContent =
+    'Group everything into clusters, priorities and to-dos.';
+  document.getElementById('clusterMeta').textContent = '';
+  document.getElementById('aiOutput').innerHTML = `
+    <div class="ins-head ok">${ICON_SPARK}<h3>Analysis</h3></div>
+    <p class="ins-text">No saved analysis yet. Save a few notes, then run Analyze.</p>`;
+  document.getElementById('orgGroups').innerHTML =
+    '<div class="empty-card">Your clusters will appear here after the first analysis.</div>';
+  document.getElementById('orgTodos').innerHTML =
+    '<div class="empty-card">To-dos found in your notes will appear here.</div>';
+  document.getElementById('orgPriority').innerHTML = `
+    <div class="ins-head"><h3>Priority mix</h3></div>
+    <p class="ins-text">Appears after analysis.</p>`;
+}
+
 function renderAnalysis(data) {
-  const root = document.getElementById('aiOutput');
   const generatedAt = data.generated_at
     ? new Date(data.generated_at).toLocaleString()
     : null;
-  const staleBanner = data.is_stale
-    ? `<div class="banner warn" role="status">Analysis is stale — inbox items changed since this run. Re-analyze to refresh.</div>`
-    : '';
-
-  const bucketHtml = (data.buckets || []).map(bucket => `
-    <div class="panel">
-      <h3>${esc(bucket.name)}</h3>
-      <ul>
-        ${(bucket.notes || []).map(n =>
-          `<li>${esc(n.title)} <span class="pill">${esc(n.priority)}</span></li>`
-        ).join('')}
-      </ul>
-    </div>
-  `).join('');
-
-  const todoHtml = (data.todos || []).map(t =>
-    `<li><strong>${esc(t.task)}</strong> <span class="pill">${esc(t.priority)}</span>${t.when ? ` · ${esc(t.when)}` : ''}</li>`
-  ).join('');
-
+  const buckets = data.buckets || [];
+  const todos = data.todos || [];
   const pv = data.priority_view || {High: [], Medium: [], Low: []};
-  const priorityHtml = ['High', 'Medium', 'Low'].map(level => `
-    <div class="panel">
-      <h3>${level} priority (${(pv[level] || []).length})</h3>
-      <ul>
-        ${(pv[level] || []).map(n => `<li>${esc(n.title)}</li>`).join('') || '<li class="muted">None</li>'}
-      </ul>
+  const noteCount = buckets.reduce((n, b) => n + (b.notes || []).length, 0);
+  const mode = data.mode ? String(data.mode).replaceAll('_', ' ') : 'unknown';
+
+  setOrgPill(data.is_stale ? 'warn' : 'ok', data.is_stale ? 'Stale' : 'Up to date');
+  document.getElementById('orgLead').textContent =
+    `Analyzed ${noteCount} ${noteCount === 1 ? 'item' : 'items'} into ${buckets.length} ${buckets.length === 1 ? 'cluster' : 'clusters'}, with ${todos.length} ${todos.length === 1 ? 'to-do' : 'to-dos'} extracted.`;
+  document.getElementById('clusterMeta').textContent =
+    `${buckets.length} ${buckets.length === 1 ? 'cluster' : 'clusters'} · ${noteCount} ${noteCount === 1 ? 'item' : 'items'}`;
+
+  document.getElementById('aiOutput').innerHTML = `
+    <div class="ins-head ok">${ICON_SPARK}<h3>Analysis</h3></div>
+    ${data.is_stale ? '<div class="banner warn" role="status">Your inbox changed since this run. Re-analyze to refresh.</div>' : ''}
+    <dl class="kv">
+      <div><dt>Status</dt><dd>${data.is_stale ? 'Stale' : 'Up to date'}</dd></div>
+      ${generatedAt ? `<div><dt>Generated</dt><dd>${esc(generatedAt)}</dd></div>` : ''}
+      <div><dt>Mode</dt><dd>${esc(mode)}</dd></div>
+    </dl>`;
+
+  document.getElementById('orgGroups').innerHTML = buckets.length
+    ? buckets.map((bucket, i) => {
+        const notes = bucket.notes || [];
+        const high = notes.filter(n => n.priority === 'High').length;
+        const hidden = notes.length - CLUSTER_ROWS;
+        const look = clusterStyle(bucket.name, i);
+        return `
+        <section class="cluster" style="--c:${look.color};--i:${i}">
+          <span class="accent-bar" aria-hidden="true"></span>
+          <div class="cluster-top">
+            <span class="c-icon">${look.icon}</span>
+            <div class="c-title">
+              <h3>${esc(bucket.name)}</h3>
+              <span class="c-meta">${notes.length} ${notes.length === 1 ? 'item' : 'items'}</span>
+            </div>
+          </div>
+          <ul class="rows">
+            ${notes.map((n, idx) => `<li${idx >= CLUSTER_ROWS ? ' class="extra"' : ''}><span class="row-text" title="${esc(n.title)}">${esc(n.title)}</span>${priorityDot(n.priority)}</li>`).join('')}
+          </ul>
+          ${hidden > 0 ? `<button type="button" class="more-btn" data-label="+${hidden} more" aria-expanded="false" onclick="toggleExpand(this, '.cluster')">+${hidden} more</button>` : ''}
+        </section>`;
+      }).join('')
+    : '<div class="empty-card">No notes yet.</div>';
+
+  document.getElementById('orgTodos').innerHTML = todos.length
+    ? todos.map((t, i) => `
+        <div class="action-row${i >= TODO_ROWS ? ' extra' : ''}" style="--i:${i}">
+          <span class="a-box" aria-hidden="true">${ICON_TICK}</span>
+          <span class="a-text">${esc(t.task)}</span>
+          ${t.when ? `<span class="a-when">${esc(t.when)}</span>` : ''}
+          ${priorityDot(t.priority)}
+        </div>`).join('') + (todos.length > TODO_ROWS
+        ? `<button type="button" class="more-btn more-row" data-label="Show all ${todos.length}" aria-expanded="false" onclick="toggleExpand(this, '.actions-list')">Show all ${todos.length}</button>`
+        : '')
+    : '<div class="empty-card">No concrete to-dos detected.</div>';
+
+  const counts = {
+    High: (pv.High || []).length,
+    Medium: (pv.Medium || []).length,
+    Low: (pv.Low || []).length
+  };
+  const total = counts.High + counts.Medium + counts.Low;
+  document.getElementById('orgPriority').innerHTML = `
+    <div class="ins-head"><h3>Priority mix</h3><span class="ins-meta">${total} ${total === 1 ? 'item' : 'items'}</span></div>
+    <div class="mixbar" role="img" aria-label="High ${counts.High}, Medium ${counts.Medium}, Low ${counts.Low}">
+      ${total ? ['High', 'Medium', 'Low'].map(level =>
+        counts[level] ? `<i class="seg ${PRIORITY_CLASS[level]}" style="flex:${counts[level]}"></i>` : ''
+      ).join('') : ''}
     </div>
-  `).join('');
-
-  root.innerHTML = `
-    ${staleBanner}
-    ${generatedAt ? `<p class="muted"><strong>Generated:</strong> ${esc(generatedAt)}</p>` : ''}
-
-    <h3>Buckets</h3>
-    ${bucketHtml || '<p class="muted">No notes yet.</p>'}
-
-    <h3>ToDos</h3>
-    <ul>${todoHtml || '<li class="muted">No concrete ToDos detected.</li>'}</ul>
-
-    <h3>Priority view</h3>
-    ${priorityHtml}
-
-    <p class="muted">Mode: ${esc(data.mode || 'unknown')}</p>
-  `;
+    <ul class="legend">
+      ${['High', 'Medium', 'Low'].map(level => `
+        <li><i class="dot ${PRIORITY_CLASS[level]}" aria-hidden="true"></i><span>${level}</span><b>${counts[level]}</b></li>`).join('')}
+    </ul>`;
 }
 
 async function loadLatestAnalysis() {
@@ -957,22 +1293,15 @@ async function loadLatestAnalysis() {
       'Unable to load saved analysis.'
     );
     if (!data) {
-      document.getElementById('aiOutput').innerHTML =
-        '<span class="muted">No saved analysis yet for this account.</span>';
+      renderAnalysisEmpty();
       setStatus('analysisStatus', '');
       return;
     }
 
     populateCategoryFilter(data);
     renderAnalysis(data);
-    const generatedAt = new Date(data.generated_at).toLocaleString();
-    setStatus(
-      'analysisStatus',
-      data.is_stale
-        ? `Saved analysis from ${generatedAt} is stale — re-analyze after inbox changes.`
-        : `Showing saved analysis generated ${generatedAt}.`,
-      Boolean(data.is_stale)
-    );
+    // Staleness is already shown by the status pill and the Analysis card.
+    setStatus('analysisStatus', '');
   } catch {
     setStatus(
       'analysisStatus',
@@ -1163,11 +1492,25 @@ async function loadTopics() {
       root.innerHTML = '<div class="panel muted">No topics yet.</div>';
       return;
     }
-    for (const topic of topics) {
+    const ordered = [...topics].sort((x, y) => y.item_count - x.item_count);
+    const visible = Math.max(ordered.filter(t => t.item_count > 0).length, TOPIC_ROWS);
+    ordered.forEach((topic, idx) => {
       const row = document.createElement('div');
-      row.className = 'topic';
-      row.innerHTML = `<strong>${esc(topic.name)}</strong><div class="muted">${topic.item_count} item${topic.item_count === 1 ? '' : 's'}${topic.description ? ` · ${esc(topic.description)}` : ''}</div>`;
+      row.className = `topic${idx >= visible ? ' extra' : ''}`;
+      row.title = topic.description || '';
+      row.innerHTML = `<i class="t-dot${topic.item_count ? ' on' : ''}" aria-hidden="true"></i><span class="t-name">${esc(topic.name)}</span><span class="t-count">${topic.item_count}</span>`;
       root.appendChild(row);
+    });
+    if (ordered.length > visible) {
+      const hidden = ordered.length - visible;
+      const more = document.createElement('button');
+      more.type = 'button';
+      more.className = 'more-btn';
+      more.dataset.label = `+${hidden} more`;
+      more.setAttribute('aria-expanded', 'false');
+      more.textContent = more.dataset.label;
+      more.addEventListener('click', () => toggleExpand(more, '.topic-list'));
+      root.appendChild(more);
     }
   } catch {
     setStatus('topicStatus', 'We could not load topics.', true);
@@ -1206,40 +1549,30 @@ async function loadDashboard() {
       'Unable to load dashboard.'
     );
     const root = document.getElementById('dashboard');
-    const section = (title, body) => `
-      <div class="panel">
-        <h3>${esc(title)}</h3>
+    const card = (title, count, body) => `
+      <div class="ins-card">
+        <div class="ins-head"><h3>${esc(title)}</h3>${count !== null ? `<span class="ins-meta">${count}</span>` : ''}</div>
         ${body}
-      </div>
-    `;
-    const listOrEmpty = (items, render) =>
+      </div>`;
+    const listOrEmpty = (items, render, empty) =>
       items && items.length
-        ? `<ul>${items.map(render).join('')}</ul>`
-        : '<p class="muted">Nothing here yet.</p>';
+        ? `<ul class="rows plain">${items.map(render).join('')}</ul>`
+        : `<p class="ins-text">${empty}</p>`;
 
-    root.innerHTML = `
-      <div class="dashboard-grid">
-        ${section('Topics / Spaces', listOrEmpty(data.topics, t =>
-          `<li><strong>${esc(t.name)}</strong> · ${t.item_count}</li>`
-        ))}
-        ${section('High Priority', listOrEmpty(data.high_priority, item =>
-          `<li>${esc(item.effective_title || item.raw_text || ('#' + item.id))}${item.rationale ? `<div class="why">Why: ${esc(item.rationale)}</div>` : ''}</li>`
-        ))}
-        ${section('Open Tasks', listOrEmpty(data.open_tasks, task =>
-          `<li><strong>${esc(task.text)}</strong> <span class="pill">${esc(task.priority)}</span>${task.timing_text ? ` · ${esc(task.timing_text)}${task.timing_confirmed ? ' (confirmed)' : ' (AI suggested)'}` : ''}</li>`
-        ))}
-        ${section('Recently Captured', listOrEmpty(data.recently_captured, item =>
-          `<li>#${item.id} · ${esc((item.raw_text || '').slice(0, 80))}</li>`
-        ))}
-        ${section('Needs Review', listOrEmpty(data.needs_review, item =>
-          `<li>#${item.id} · ${esc(item.reason || 'Review needed')}</li>`
-        ))}
-        ${section('Related Items', listOrEmpty(data.related_items, rel =>
-          `<li>#${rel.item_id_a} ↔ #${rel.item_id_b} <span class="pill">${esc(rel.relation_type)}</span></li>`
-        ))}
-      </div>
-    `;
-    setStatus('dashboardStatus', 'Dashboard updated.');
+    const review = data.needs_review || [];
+    const related = data.related_items || [];
+    const line = (label, count, items, render) => `
+      <div class="act-block">
+        <div class="act-row"><span>${label}</span><b>${count}</b></div>
+        ${count ? `<ul class="rows plain">${items.slice(0, 3).map(render).join('')}</ul>` : ''}
+      </div>`;
+    root.innerHTML = card('Activity', null, [
+      line('Needs review', review.length, review, item =>
+        `<li><span class="row-text">#${item.id} · ${esc(item.reason || 'Review needed')}</span></li>`),
+      line('Related items', related.length, related, rel =>
+        `<li><span class="row-text">#${rel.item_id_a} ↔ #${rel.item_id_b}</span><span class="pill">${esc(rel.relation_type)}</span></li>`)
+    ].join(''));
+    setStatus('dashboardStatus', '');
   } catch {
     setStatus('dashboardStatus', 'We could not load the organized dashboard.', true);
   }
@@ -1251,30 +1584,48 @@ function fillAskExample(text) {
   input.focus();
 }
 
+const KIND_NAMES = {text: 'Note', url: 'Link', pdf: 'PDF', image: 'Image', voice: 'Voice'};
+
 function renderAskResponse(data) {
   const root = document.getElementById('askOutput');
-  root.innerHTML = '';
-  const confidence = document.createElement('div');
-  confidence.className = 'confidence';
-  const modeLabel = data.mode ? ` · ${String(data.mode).replaceAll('_', ' ')}` : '';
-  confidence.textContent = `Confidence: ${data.confidence} · ${data.answer_kind.replace('_', ' ')}${modeLabel}`;
-  const answer = document.createElement('div');
-  answer.textContent = data.answer;
-  root.append(confidence, answer);
-  if (data.citations && data.citations.length) {
-    const heading = document.createElement('h3');
-    heading.textContent = 'Sources';
-    root.appendChild(heading);
-    for (const cite of data.citations) {
-      const block = document.createElement('div');
-      block.className = 'citation';
-      const link = cite.preview_url
-        ? `<a href="${esc(cite.preview_url)}" target="_blank" rel="noopener">Open source</a>`
-        : '';
-      block.innerHTML = `<strong>${esc(cite.title)}</strong> (#${cite.item_id} · ${esc(cite.source_kind)}) ${link}<div>${esc(cite.excerpt)}</div>`;
-      root.appendChild(block);
-    }
-  }
+  const level = String(data.confidence || '').toLowerCase();
+  const levelLabel = level === 'insufficient'
+    ? 'Not enough evidence'
+    : `${level.charAt(0).toUpperCase()}${level.slice(1)} confidence`;
+  const how = [data.answer_kind, data.mode]
+    .filter(Boolean)
+    .map(part => String(part).replaceAll('_', ' '))
+    .join(' · ');
+
+  // The summary arrives as one string: the best match, then "Also related:" items.
+  const [mainText, ...related] = String(data.answer || '').split(' Also related: ');
+  const citations = data.citations || [];
+
+  root.innerHTML = `
+    <div class="answer-meta">
+      <span class="conf ${esc(level)}"><i class="dot" aria-hidden="true"></i>${esc(levelLabel)}</span>
+      ${how ? `<span class="answer-how">${esc(how)}</span>` : ''}
+    </div>
+    <p class="answer-text">${esc(mainText)}</p>
+    ${related.length ? `
+      <div class="answer-related">
+        <span class="mini-label">Also related</span>
+        <ul>${related.map(text => `<li>${esc(text)}</li>`).join('')}</ul>
+      </div>` : ''}
+    ${citations.length ? `
+      <div class="src-head"><span>Sources</span><b>${citations.length}</b></div>
+      <ol class="sources">
+        ${citations.map((cite, i) => `
+          <li class="source">
+            <span class="src-n">${i + 1}</span>
+            <div class="src-body">
+              <div class="src-title">${esc(cite.title)}</div>
+              <div class="src-meta">${esc(KIND_NAMES[cite.item_type] || 'Item')} #${cite.item_id} · ${esc(String(cite.source_kind).replaceAll('_', ' '))}</div>
+              <p class="src-excerpt">${esc(cite.excerpt)}</p>
+            </div>
+            ${cite.preview_url ? `<a class="src-open" href="${esc(cite.preview_url)}" target="_blank" rel="noopener" aria-label="Open source">Open</a>` : ''}
+          </li>`).join('')}
+      </ol>` : ''}`;
 }
 
 async function askInbox(event) {
@@ -1303,63 +1654,147 @@ async function askInbox(event) {
   }
 }
 
+function friendlyDate(iso) {
+  if (!iso) return '';
+  const day = new Date(`${String(iso).slice(0, 10)}T00:00:00`);
+  if (Number.isNaN(day.getTime())) return String(iso);
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const diff = Math.round((day - today) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Tomorrow';
+  if (diff === -1) return 'Yesterday';
+  return day.toLocaleDateString(undefined, {weekday: 'short', day: 'numeric', month: 'short'});
+}
+
+function dueLabel(item) {
+  if (item.normalized_due_on) return friendlyDate(item.normalized_due_on);
+  return item.original_timing_phrase || 'No date';
+}
+
+function focusReason(item) {
+  const parts = [];
+  if (item.attention_bucket === 'overdue') parts.push('Overdue');
+  else if (item.attention_bucket === 'today') parts.push('Due today');
+  else if (item.original_timing_phrase) parts.push(`“${item.original_timing_phrase}”`);
+  if (item.attention_bucket === 'overdue' || item.attention_bucket === 'today') {
+    parts.push(`${item.priority} priority`);
+  }
+  if (item.needs_confirmation) parts.push('needs confirmation');
+  return parts.join(' · ');
+}
+
+function renderFocusCard(item) {
+  const card = document.createElement('div');
+  card.className = 'focus-card';
+  card.dataset.priority = (item.priority || '').toLowerCase();
+  card.dataset.bucket = item.attention_bucket || '';
+
+  const bar = document.createElement('span');
+  bar.className = 'priority-bar';
+  bar.setAttribute('aria-hidden', 'true');
+
+  const check = document.createElement('label');
+  check.className = 'check';
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.setAttribute('aria-label', `Mark "${item.text}" as done`);
+  box.addEventListener('change', () => {
+    check.classList.add('pop');
+    transitionTask(item.id, 'complete', card);
+  });
+  const mark = document.createElement('span');
+  mark.className = 'box';
+  mark.innerHTML = TASK_CHECK_ICON;
+  check.append(box, mark);
+
+  const body = document.createElement('div');
+  body.className = 'fc-body';
+  const title = document.createElement('h3');
+  title.textContent = item.text;
+  const reason = document.createElement('p');
+  reason.textContent = focusReason(item);
+  body.append(title, reason);
+
+  const time = document.createElement('span');
+  time.className = 'fc-time';
+  time.textContent = dueLabel(item);
+
+  card.append(bar, check, body, time);
+  return card;
+}
+
+function fillFocusList(rootId, metaId, items, emptyMessage, metaLabel) {
+  const root = document.getElementById(rootId);
+  root.replaceChildren();
+  document.getElementById(metaId).textContent =
+    items.length ? `${items.length} ${metaLabel}` : '';
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'empty-card';
+    empty.textContent = emptyMessage;
+    root.append(empty);
+    return;
+  }
+  items.forEach((item, index) => {
+    const card = renderFocusCard(item);
+    card.style.setProperty('--i', String(index));
+    root.append(card);
+  });
+}
+
 async function loadAttention() {
   const briefingRoot = document.getElementById('briefing');
-  const attentionRoot = document.getElementById('attention');
   try {
     const [briefing, board] = await Promise.all([
       fetchJson('/api/briefing', {}, 'Unable to load briefing.'),
       fetchJson('/api/attention', {}, 'Unable to load attention board.')
     ]);
-    briefingRoot.innerHTML = [
-      `<strong>Daily briefing</strong> · ${esc(briefing.reference_date)}`,
-      `<div>${esc(briefing.summary)}</div>`,
-      briefing.priority_suggestions.length
-        ? `<div class="provenance"><span class="label">Suggested focus</span>: ${
-            briefing.priority_suggestions
-              .map(item => `#${item.task_id} ${esc(item.text)} (${esc(item.reason)})`)
-              .join('; ')
-          }</div>`
-        : '<div class="muted">No timed open tasks yet.</div>'
-    ].join('');
 
-    const sections = [
-      ['overdue', 'Overdue'],
-      ['today', 'Today'],
-      ['upcoming', 'Upcoming'],
-      ['unscheduled', 'Unscheduled'],
-      ['snoozed', 'Snoozed']
+    fillFocusList(
+      'focusList', 'focusMeta', briefing.focus || [],
+      'Nothing needs you right now. Enjoy the quiet.', 'pending today'
+    );
+    fillFocusList(
+      'upcomingList', 'upcomingMeta', board.upcoming || [],
+      'Nothing is scheduled ahead yet.', 'upcoming'
+    );
+
+    const parked = [
+      ...(board.unscheduled || []).map(item => ({item, label: 'No date', tone: ''})),
+      ...(board.snoozed || []).map(item => ({
+        item,
+        label: `Snoozed${item.snoozed_until ? ` until ${item.snoozed_until.slice(0, 10)}` : ''}`,
+        tone: 'cyan'
+      }))
     ];
-    attentionRoot.replaceChildren();
-    for (const [key, label] of sections) {
-      const panel = document.createElement('div');
-      panel.className = 'panel';
-      const items = board[key] || [];
-      panel.innerHTML = `<strong>${esc(label)}</strong> <span class="muted">(${items.length})</span>`;
-      if (!items.length) {
-        const empty = document.createElement('div');
-        empty.className = 'muted';
-        empty.textContent = 'None';
-        panel.appendChild(empty);
-      } else {
-        for (const item of items.slice(0, 8)) {
-          const row = document.createElement('div');
-          row.className = 'task-meta';
-          const phrase = item.original_timing_phrase
-            ? ` · “${item.original_timing_phrase}”`
-            : '';
-          const due = item.normalized_due_on ? ` → ${item.normalized_due_on}` : '';
-          const conf = item.due_confidence ? ` · ${item.due_confidence}` : '';
-          const needs = item.needs_confirmation ? ' · needs confirmation' : '';
-          row.textContent = `#${item.id} ${item.text}${phrase}${due}${conf}${needs}`;
-          panel.appendChild(row);
-        }
-      }
-      attentionRoot.appendChild(panel);
-    }
-    setStatus('briefingStatus', 'Attention board updated.');
+    document.getElementById('parkedMeta').textContent =
+      parked.length ? `${parked.length} parked` : '';
+    document.getElementById('parkedList').innerHTML = parked.length
+      ? parked.map(({item, label, tone}) => `
+          <div class="parked-row">
+            <span class="row-text">${esc(item.text)}</span>
+            <span class="state-pill ${tone}">${esc(label)}</span>
+          </div>`).join('')
+      : '<div class="empty-card">Nothing parked. Every open task has a date.</div>';
+
+    briefingRoot.innerHTML = `
+      <div class="insight-label"><i class="dot violet" aria-hidden="true"></i>Briefing</div>
+      <p class="insight-text">${esc(briefing.summary)}${(briefing.priority_suggestions || []).length ? '' : ' No timed open tasks need focus yet.'}</p>
+      <div class="insight-foot"><span class="fc-time">Reference date ${esc(briefing.reference_date)}</span></div>`;
+
+    const confirm = board.needs_confirmation || [];
+    document.getElementById('suggestList').innerHTML = confirm.length
+      ? confirm.map(item => `
+          <a class="suggest-row" href="#tasks">
+            <span class="s-main"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Confirm the date for “${esc(item.text)}”</span></span>
+            <span class="s-tag">Needs confirmation</span>
+          </a>`).join('')
+      : '<div class="empty-card">No suggestions right now. Dates that need your confirmation will show up here.</div>';
+
+    setStatus('briefingStatus', '');
   } catch {
-    setStatus('briefingStatus', 'Could not load attention board.', true);
+    setStatus('briefingStatus', 'Could not load your focus for today.', true);
   }
 }
 
@@ -1413,10 +1848,19 @@ async function previewCalendarForTask(task) {
 async function loadAuthUser() {
   try {
     const user = await fetchJson('/api/auth/me', {}, 'Unable to load session.');
-    document.getElementById('authUser').textContent =
-      `Signed in as ${user.display_name} <${user.email}> (${user.auth_provider})`;
+    document.getElementById('authUser').textContent = user.display_name;
+    document.getElementById('authEmail').textContent = user.email;
+    const initials = (user.display_name || user.email || '?')
+      .split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]).join('').toUpperCase();
+    document.getElementById('avatarInitials').textContent = initials;
+    document.getElementById('avatarBig').textContent = initials;
+    document.dispatchEvent(new CustomEvent('auth:user', {detail: user}));
   } catch {
     document.getElementById('authUser').textContent = 'Not signed in';
+    document.getElementById('authEmail').textContent = '';
+    document.getElementById('avatarInitials').textContent = '?';
+    document.getElementById('avatarBig').textContent = '?';
+    document.dispatchEvent(new CustomEvent('auth:anonymous'));
   }
 }
 
