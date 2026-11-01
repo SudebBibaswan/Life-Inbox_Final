@@ -103,8 +103,10 @@
   show(currentView());
 
   // Capture type switcher
-  const modes = document.querySelectorAll('.mode');
-  const panels = document.querySelectorAll('.mode-panel');
+  // Only the composer's own tabs: the sign-in dialog reuses the .mode style for its Sign in / Create account
+  // tabs, and clicking those used to switch every composer panel off.
+  const modes = document.querySelectorAll('.composer .mode');
+  const panels = document.querySelectorAll('.composer .mode-panel');
   modes.forEach(function (btn) {
     btn.addEventListener('click', function () {
       const mode = btn.dataset.mode;

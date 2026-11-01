@@ -17,12 +17,6 @@
   const AWAY = 'cubic-bezier(0.55, 0, 0.75, 0.35)';
   const SPARK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>';
   const SEARCH = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-3.5-3.5"/></svg>';
-  // the Day Rise mark (same shapes as the logo), printed on the back of every Library card
-  const MARK = '<svg viewBox="0 0 120 120" aria-hidden="true"><g class="m-ray">' +
-    '<rect x="57.5" y="16" width="5" height="11" rx="2.5" transform="rotate(-45 60 66)"/><rect x="57.5" y="16" width="5" height="11" rx="2.5"/>' +
-    '<rect x="57.5" y="16" width="5" height="11" rx="2.5" transform="rotate(45 60 66)"/></g><path class="m-sun" d="M40 74a20 20 0 0 1 40 0z"/>' +
-    '<path class="m-tray" d="M20 74h17a23 23 0 0 0 46 0h17v12a12 12 0 0 1-12 12H32a12 12 0 0 1-12-12z"/></svg>';
-
   // Shown in a chapter until there is enough of your own to show there
   function dayFromNow(n) { return new Date(Date.now() + n * 864e5).toISOString(); }
   const SAMPLE = {
@@ -180,7 +174,8 @@
     ]);
     // the whole scene fades in as the chapter arrives and out as it leaves, so two chapters
     // that overlap on screen for a moment never show on top of each other
-    play(run, run.scene, [
+    // (Library fades its stage instead: an opacity on the scene would flatten its 3D box)
+    play(run, run.view === 'library' ? run.stage : run.scene, [
       {offset: 0, opacity: 0},
       {offset: P.E(0.8), opacity: 0, easing: GLIDE},
       {offset: P.E(1), opacity: 1},
@@ -213,60 +208,103 @@
     ]);
   }
 
-  // ---------- 02 Library: your latest captures wait face-down in one tidy stack under the grid. Each is
-  // lifted off the top, turns over in the air and lands in its place above, row by row. ----------
+  // ---------- 02 Library: your latest captures stand like books on a shelf, spines out. One by one each is
+  // pulled off the shelf, turns to show its cover (the note itself) and lands in its place in the grid above. ----------
   function buildLibrary(run, W, H, rnd) {
     const P = run.P;
     const cols = W >= 1180 ? 4 : 3;
     const n = Math.min(data.items.length, cols * 2);
-    const CW = 236, CH = 124, GX = 18, GY = 16, DECK = 0.62;
+    const CW = 236, CH = 124, GX = 18, GY = 16;
     const gridW = cols * CW + (cols - 1) * GX, gridH = 2 * CH + GY;
     const top = run.top;
-    const deckY = top + gridH + 34 + (CH * DECK) / 2;
 
-    const ground = make('t-ground', '');
-    run.scene.append(ground);
-    const groundAt = 'translate3d(0px,' + (deckY + CH * DECK / 2 + 8).toFixed(1) + 'px,-40px)';
-    play(run, ground, [
-      {offset: 0, opacity: 0, transform: groundAt + ' scale(0.6)'},
-      {offset: P.E(1), opacity: 1, transform: groundAt + ' scale(1)'},
-      {offset: P.M(0.1), opacity: 1, transform: groundAt + ' scale(1)'},
-      {offset: P.M(0.5), opacity: 0, transform: groundAt + ' scale(0.5)'},
-      {offset: 1, opacity: 0, transform: groundAt + ' scale(0.5)'}
+    // the bookcase: one open cell in 3D (back, shelf, sides and a top board), seen a little from above
+    const SW = 420, SH = 150, SD = 230;
+    const floorY = top + gridH + 172;
+    const cy = floorY - SH / 2, cz = -110;
+    const shelf = make('t-case',
+      '<i class="t-cs t-cs-back"><i></i></i><i class="t-cs t-cs-floor"></i><i class="t-cs t-cs-top"></i>' +
+      '<i class="t-cs t-cs-left"></i><i class="t-cs t-cs-right"></i><i class="t-cs t-cs-lip"></i>');
+    shelf.style.setProperty('--sw', SW + 'px');
+    shelf.style.setProperty('--sh', SH + 'px');
+    shelf.style.setProperty('--sd', SD + 'px');
+    run.scene.append(shelf);
+
+    // once the last book is off the shelf, the bookcase slides back and fades away, leaving just the grid
+    const gone0 = 0.05 + (n - 1) * 0.055 + 0.07, gone1 = gone0 + 0.1;
+    const RISE = 70;
+    play(run, shelf, [
+      {offset: 0, transform: at(0, cy + RISE, cz, 0, 0, 0, 0.94), easing: GLIDE},
+      {offset: P.E(1), transform: at(0, cy, cz, 0, 0, 0, 1)},
+      {offset: P.M(gone0), transform: at(0, cy, cz, 0, 0, 0, 1), easing: SWING},
+      {offset: P.M(gone1), transform: at(0, cy + 40, cz - 90, 6, 0, 0, 0.9)},
+      {offset: 1, transform: at(0, cy + 40, cz - 90, 6, 0, 0, 0.9)}
     ]);
+    // each board fades on its own (fading the whole case would flatten it)
+    shelf.querySelectorAll('.t-cs').forEach(function (board) {
+      play(run, board, [
+        {offset: 0, opacity: 0}, {offset: P.E(0.75), opacity: 0, easing: GLIDE}, {offset: P.E(1), opacity: 1},
+        {offset: P.M(gone0), opacity: 1, easing: SWING}, {offset: P.M(gone1), opacity: 0}, {offset: 1, opacity: 0}
+      ]);
+    });
+    // a reading light comes up on the back of the case while the books come off it
+    play(run, shelf.querySelector('.t-cs-back i'), [
+      {offset: 0, opacity: 0}, {offset: P.M(0.02), opacity: 0, easing: GLIDE}, {offset: P.M(0.1), opacity: 1}, {offset: 1, opacity: 1}
+    ]);
+    // the button sits right under the grid, since the bookcase is gone by the time it shows
+    run.cta.style.top = (H / 2 + top + gridH + 44).toFixed(0) + 'px';
 
+    // books of slightly different heights and thicknesses, standing side by side in the middle of the shelf
+    const books = [];
+    let rowW = 0;
+    for (let i = 0; i < n; i++) {
+      const sc = 0.76 + rnd() * 0.14, t = 30 + Math.round(rnd() * 16);
+      books.push({sc: sc, t: t});
+      rowW += t * sc + (i ? 3 : 0);
+    }
+    const front = cz + SD / 2 - 10;
+    let x = -rowW / 2;
     for (let i = 0; i < n; i++) {
       const it = data.items[i];
       const kind = KIND[it.kind] || KIND.text;
       const col = i % cols, row = Math.floor(i / cols);
       const tx = -gridW / 2 + CW / 2 + col * (CW + GX);
       const ty = top + CH / 2 + row * (CH + GY);
-      const card = make('t-card',
+      const b = books[i];
+      const card = make('t-card t-book',
         '<div class="t-face t-front"><span class="t-kind"><i class="t-dot"></i><span></span></span><strong></strong><small></small></div>' +
-        '<div class="t-face t-back">' + MARK + '<span>life inbox</span></div>');
+        '<div class="t-face t-back"></div><i class="t-spine"></i><i class="t-pages"></i>');
       card.style.setProperty('--c', kind[1]);
+      card.style.setProperty('--t', b.t + 'px');
       card.querySelector('.t-kind span').textContent = kind[0];
       card.querySelector('strong').textContent = it.title;
       card.querySelector('small').textContent = shortDay(it.at);
       run.scene.append(card);
 
-      // the stack: the first card to be dealt is on top
-      const sx = (rnd() - 0.5) * 6, sy = deckY - (n - 1 - i) * 1.6, sz = (n - i) * 2.5, sr = (rnd() - 0.5) * 4;
-      const inStack = at(sx, sy, sz, 14, 180, sr, DECK);
+      // turned side-on so only the spine faces you: it covers x .. x + thickness, its spine at the shelf's front
+      const bx = x, by = floorY - CH * b.sc / 2, bz = front - CW * b.sc / 2;
+      x += b.t * b.sc + 3;
+      const shelved = at(bx, by, bz, 0, -90, 0, b.sc);
       const s0 = 0.05 + i * 0.055, s1 = s0 + 0.15, s2 = s0 + 0.3;
       const side = tx < 0 ? -1 : 1;
       play(run, card, [
-        {offset: 0, transform: at(0, deckY + 50, sz - 60, 30, 180, 0, DECK * 0.8), easing: GLIDE},
-        {offset: P.E(1), transform: inStack},
-        {offset: P.M(s0), transform: inStack, easing: SWING},
-        // lifted off the top, still face-down
-        {offset: P.M(s0 + 0.05), transform: at(sx, sy - 34, sz + 90, 6, 180, sr * 0.5, DECK + 0.18), easing: SWING},
-        // edge-on in the middle of its flight, the moment it turns over
-        {offset: P.M(s1), transform: at(sx + (tx - sx) * 0.5, (sy + ty) / 2 - 20, 140, 8, 90, 0, 0.92), easing: GLIDE},
+        {offset: 0, transform: at(bx, by + RISE, bz, 0, -90, 0, b.sc), easing: GLIDE},
+        {offset: P.E(1), transform: shelved},
+        {offset: P.M(s0), transform: shelved, easing: SWING},
+        // pulled forward off the shelf by its spine
+        {offset: P.M(s0 + 0.05), transform: at(bx, by - 46, bz + 80, -4, -90, 0, b.sc + 0.04), easing: SWING},
+        // turning to show its cover on the way up
+        {offset: P.M(s1), transform: at(bx + (tx - bx) * 0.5, (by + ty) / 2 - 30, 150, 6, -45, 0, 0.88), easing: GLIDE},
         {offset: P.M(s2 - 0.03), transform: at(tx, ty - 6, 20, 0, -5 * side, 0, 1.02), easing: 'ease-out'},
         {offset: P.M(s2), transform: at(tx, ty, 0, 0, 0, 0, 1)},
         {offset: 1, transform: at(tx, ty, 0, 0, 0, 0, 1)}
       ]);
+      // once it shows its cover it is a note again: the spine and page edges fade off
+      [card.querySelector('.t-spine'), card.querySelector('.t-pages')].forEach(function (edge) {
+        play(run, edge, [
+          {offset: 0, opacity: 1}, {offset: P.M(s1 - 0.04), opacity: 1}, {offset: P.M(s2 - 0.04), opacity: 0}, {offset: 1, opacity: 0}
+        ]);
+      });
     }
   }
 
@@ -703,7 +741,7 @@
 
   // Heading, scene and button sit as one group in the middle of the screen with even gaps,
   // so a tall window never opens a hole between the words and the moving cards.
-  const CONTENT_H = {library: 372, ask: 336, organize: 296, today: 276, tasks: 296};
+  const CONTENT_H = {library: 410, ask: 336, organize: 296, today: 276, tasks: 296};
   const GAP_TOP = 52, GAP_BOTTOM = 40, NAV_CLEAR = 88;
   function layout(run, H) {
     const copyH = run.copy.offsetHeight;
