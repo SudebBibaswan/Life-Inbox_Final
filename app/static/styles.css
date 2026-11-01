@@ -3034,3 +3034,8 @@ html[data-theme="light"] .note-sheet { background: color-mix(in srgb, var(--bg) 
 }
 .note.in-sheet .note-foot { flex-direction: column-reverse; align-items: flex-start; gap: 14px; padding-top: 14px; border-top: 1px solid var(--border); margin-top: 8px; }
 .note.in-sheet .note-actions { margin: 0; }
+
+/* Today: short quiet lines, and reminder rows with the time under the title. */
+.quiet-note { margin: 10px 4px 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+.rem-main { display: grid; gap: 3px; min-width: 0; }
+.rem-main small { font-size: 12.5px; color: var(--muted); }

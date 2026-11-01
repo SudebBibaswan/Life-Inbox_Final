@@ -3699,12 +3699,12 @@ async function loadReminders() {
   const section = document.getElementById('reminderSection');
   if (!section) return;
   try {
-    const rows = (await fetchJson('/api/reminders', {}, 'Unable to load reminders.')).slice(0, 6);
+    const rows = (await fetchJson('/api/reminders', {}, 'Unable to load reminders.')).filter(r => r.status !== 'cancelled').slice(0, 5);  // done tasks' old reminders are noise
     section.hidden = !rows.length;
-    document.getElementById('reminderMeta').textContent = rows.length ? `${rows.filter(r => r.status === 'delivered').length} shown` : '';
+    document.getElementById('reminderMeta').textContent = '';
     document.getElementById('reminderList').innerHTML = rows.map(r => `
       <div class="suggest-row">
-        <span class="s-main"><span>${esc(r.text)} <span class="src-meta">${esc(reminderWhen(r.reminder_at))}${r.error ? ` · ${esc(r.error)}` : ''}</span></span></span>
+        <span class="s-main rem-main"><span class="hu-text">${esc(r.text)}</span><small>${esc(reminderWhen(r.reminder_at))}${r.error ? ` · ${esc(r.error)}` : ''}</small></span>
         <span class="s-tag">${esc(reminderLabel(r))}</span>
       </div>`).join('');
   } catch {
@@ -3769,8 +3769,9 @@ async function loadAttention(options) {
     const hint = document.getElementById('outdatedHint');
     hint.hidden = !outdated.length;
     hint.textContent = outdated.length
-      ? `${outdated.length} task${outdated.length > 1 ? 's are' : ' is'} hidden because a newer note cancelled the plan: ${outdated.slice(0, 3).map(t => t.text).join(', ')}. Mark the plan “It’s back on” in Library to bring ${outdated.length > 1 ? 'them' : 'it'} back.`
+      ? `${outdated.length} task${outdated.length > 1 ? 's' : ''} hidden: ${outdated.length > 1 ? 'their plans were' : 'its plan was'} cancelled`
       : '';
+    hint.title = outdated.map(t => t.text).join('\n');
     if (cap) {
       const kept = Math.max(0, focus.length - cap);
       document.getElementById('focusMeta').textContent = `Your rule: ${cap} a day${kept ? ` · ${kept} kept for later` : ''}`;
