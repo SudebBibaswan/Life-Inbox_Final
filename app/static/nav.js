@@ -12,7 +12,7 @@
 
   // The page is drawn at 90% on large screens (CSS zoom); measured pixels have to be mapped back
   function zf() { const z = parseFloat(getComputedStyle(document.documentElement).zoom); return z > 0 ? z : 1; }
-  const VIEWS = ['capture', 'library', 'ask', 'organize', 'today', 'tasks'];
+  const VIEWS = ['capture', 'library', 'ask', 'organize', 'today', 'tasks', 'settings'];
   const views = document.querySelectorAll('.view');
   const links = document.querySelectorAll('#nav a');
 
@@ -23,7 +23,8 @@
   let spyView = null;
   function moveNavIndicator() {
     const active = (spyView && navEl.querySelector('a[data-view="' + spyView + '"]')) || navEl.querySelector('a.is-active');
-    if (!active || !active.offsetWidth) return;
+    if (!active) { navIndicator.style.opacity = '0'; return; }  // a page with no tab (Settings): no pill
+    if (!active.offsetWidth) return;
     // offset* ignores transforms (the press-scale and hover lift on links) and CSS zoom, so the
     // pill always lands exactly on the tab with equal space on every side.
     navIndicator.style.width = active.offsetWidth + 'px';
@@ -50,7 +51,7 @@
     return VIEWS.includes(name) ? name : 'capture';
   }
 
-  const TITLES = { capture: 'Capture', library: 'Library', ask: 'Ask', organize: 'Organize', today: 'Today', tasks: 'Tasks' };
+  const TITLES = { capture: 'Capture', library: 'Library', ask: 'Ask', organize: 'Organize', today: 'Today', tasks: 'Tasks', settings: 'Settings' };
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let firstView = true;
 

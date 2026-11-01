@@ -66,6 +66,25 @@
   }
 
   /**
+   * Start a fresh list load (new filter, search or sort). Unlike Load more it
+   * always runs: it supersedes whatever request is in flight and returns a
+   * token. Only the response whose token is still current may be shown.
+   */
+  function beginReload(state) {
+    state.generation = (state.generation || 0) + 1;
+    state.listRequestInFlight = true;
+    return state.generation;
+  }
+
+  function currentRequestToken(state) {
+    return state.generation || 0;
+  }
+
+  function isCurrentRequest(state, token) {
+    return token === (state.generation || 0);
+  }
+
+  /**
    * Apply a successful page fetch.
    * Keeps every supported inbox item (text, url, pdf, image, voice).
    * Drops malformed rows and unsupported item_type values. Offset still
@@ -128,6 +147,9 @@
     resetForReload,
     beginListRequest,
     endListRequest,
+    beginReload,
+    currentRequestToken,
+    isCurrentRequest,
     applyFetchedPage,
     afterLoadedNoteDeleted,
     afterLoadedNoteUpdated
