@@ -249,6 +249,70 @@
 
         <section class="pinned-strip" id="pinnedStrip" aria-label="Pinned" hidden></section>
 
+        <!-- Scroll tour (tour.js): every part of the app, one chapter at a time, in 3D, with your own notes.
+             The navbar pill follows the chapter on screen; each chapter opens its full page. -->
+        <div class="tour" id="tour" hidden>
+          <section class="tour-ch" data-view="library" aria-labelledby="tour-library">
+            <div class="tour-stage"><div class="tour-frame">
+              <div class="tour-copy">
+                <span class="tour-kicker"><b>02</b>Library</span>
+                <h2 class="tour-title" id="tour-library">Everything, <span class="shimmer">kept</span>.</h2>
+                <p class="tour-sub">Every note, link, PDF and voice note, exactly as you saved it.</p>
+              </div>
+              <div class="tour-scene" aria-hidden="true"></div>
+              <a class="tour-cta" href="#library">Open Library<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+            </div></div>
+          </section>
+          <section class="tour-ch" data-view="ask" aria-labelledby="tour-ask">
+            <div class="tour-stage"><div class="tour-frame">
+              <div class="tour-copy">
+                <span class="tour-kicker"><b>03</b>Ask</span>
+                <h2 class="tour-title" id="tour-ask">Ask your <span class="shimmer">inbox</span>.</h2>
+                <p class="tour-sub">Plain questions. Answers come only from your notes, with sources.</p>
+              </div>
+              <div class="tour-scene" aria-hidden="true"></div>
+              <a class="tour-cta" href="#ask">Ask something<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+            </div></div>
+          </section>
+          <section class="tour-ch" data-view="organize" aria-labelledby="tour-organize">
+            <div class="tour-stage"><div class="tour-frame">
+              <div class="tour-copy">
+                <span class="tour-kicker"><b>04</b>Organize</span>
+                <h2 class="tour-title" id="tour-organize" aria-label="Your inbox, sorted."><span class="tt-a" aria-hidden="true">Life is <span class="shimmer">messy</span>.</span><span class="tt-b" aria-hidden="true">Your inbox, <span class="shimmer">sorted</span>.</span></h2>
+                <p class="tour-sub">Organize groups every note into topics, priorities and to-dos.</p>
+              </div>
+              <div class="tour-scene" aria-hidden="true"></div>
+              <a class="tour-cta" href="#organize">See it organized<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+            </div></div>
+          </section>
+          <section class="tour-ch" data-view="today" aria-labelledby="tour-today">
+            <div class="tour-stage"><div class="tour-frame">
+              <div class="tour-copy">
+                <span class="tour-kicker"><b>05</b>Today</span>
+                <h2 class="tour-title" id="tour-today">Today’s <span class="shimmer">focus</span>.</h2>
+                <p class="tour-sub">What needs you now, and what slipped, first thing in the morning.</p>
+              </div>
+              <div class="tour-scene" aria-hidden="true"></div>
+              <a class="tour-cta" href="#today">Open Today<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+            </div></div>
+          </section>
+          <section class="tour-ch" data-view="tasks" aria-labelledby="tour-tasks">
+            <div class="tour-stage"><div class="tour-frame">
+              <div class="tour-copy">
+                <span class="tour-kicker"><b>06</b>Tasks</span>
+                <h2 class="tour-title" id="tour-tasks">What’s <span class="shimmer">next</span>.</h2>
+                <p class="tour-sub">Tick things off as you go. What’s next is always on top.</p>
+              </div>
+              <div class="tour-scene" aria-hidden="true"></div>
+              <a class="tour-cta" href="#tasks">Open Tasks<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
+            </div></div>
+          </section>
+          <div class="tour-outro">
+            <p>Drop it in. <span class="shimmer">We’ll sort it out.</span></p>
+            <button type="button" class="tour-top" id="tourTop"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>Capture something</button>
+          </div>
+        </div>
+
         <div class="features">
           <a class="feature reveal" href="#organize">
             <span class="f-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg></span>
@@ -304,7 +368,7 @@
               </button>
               <div class="day-pop" id="dayPop" role="dialog" aria-label="Show notes from one day" hidden></div>
             </div>
-            <label class="fchip sort-pick" title="Sort by date"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5"/></svg>
+            <label class="fchip sort-pick">
               <select id="itemSort" aria-label="Sort notes by date">
                 <option value="newest">Newest first</option>
                 <option value="oldest">Oldest first</option>
@@ -366,7 +430,7 @@
       <section class="view" id="view-ask" data-view="ask" aria-labelledby="t-ask" hidden>
         <header class="view-head">
           <h1 id="t-ask">Ask your <span class="shimmer">inbox</span></h1>
-          <p>Answers come only from what you saved, with sources. If the evidence is weak, it says so.</p>
+          <p>Answers come only from what you saved, with sources.</p>
         </header>
 
         <form id="askForm" class="ask-form" onsubmit="askInbox(event)">
@@ -389,7 +453,7 @@
         </form>
         <p id="askStatus" class="status muted" role="status" aria-live="polite"></p>
         <div id="askOutput" class="panel ask-output">
-          <span class="muted">Your answer will appear here.</span>
+          <span class="ask-empty"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg><span>Your answer appears here, with the notes it came from. If the evidence is thin, it says so.</span></span>
         </div>
       </section>
 
@@ -416,14 +480,6 @@
               </div>
               <div id="orgGroups" class="clusters"><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div><div class="skel-card" aria-hidden="true"><i class="skel w30"></i><i class="skel w85 tall"></i><i class="skel w60"></i></div></div>
             </section>
-
-            <section class="org-section">
-              <div class="sec-head">
-                <h2>Extracted actions</h2>
-                <a class="sec-link" href="#tasks">Open tasks</a>
-              </div>
-              <div id="orgTodos" class="actions-list"></div>
-            </section>
           </div>
 
           <aside class="org-aside" aria-label="Insights">
@@ -434,22 +490,13 @@
 
             <div class="ins-card" id="orgPriority"></div>
 
-            <div class="ins-card">
+            <div class="ins-card" id="topicCard" hidden>
               <div class="ins-head"><h3>Topics</h3></div>
-              <form id="topicForm" class="topic-form" onsubmit="createTopic(event)">
-                <label class="grow">
-                  <span class="sr">New topic</span>
-                  <input id="topicName" maxlength="80" placeholder="Name a new topic" autocomplete="off" required />
-                </label>
-                <button type="submit" class="secondary" data-icon="plus">Add</button>
-              </form>
               <p id="topicStatus" class="status muted" role="status" aria-live="polite"></p>
               <div id="topicSuggestions" class="topic-suggest" hidden></div>
-              <div id="topics" class="topic-list"></div>
+              <div id="topics" class="my-topics" hidden></div>
             </div>
 
-            <p id="dashboardStatus" class="status muted" role="status" aria-live="polite"></p>
-            <div id="dashboard" class="ins-stack"></div>
           </aside>
         </div>
       </section>
@@ -458,7 +505,7 @@
       <section class="view" id="view-today" data-view="today" aria-labelledby="t-today" hidden>
         <header class="view-head">
           <h1 id="t-today">Today’s <span class="shimmer">focus</span></h1>
-          <p>Your prioritized actions and key insights for the day. Ambiguous dates ask before they’re trusted.</p>
+          <p>What needs you today. Unclear dates are checked with you first.</p>
         </header>
         <p id="briefingStatus" class="status muted" role="status" aria-live="polite"></p>
 
@@ -521,7 +568,7 @@
           <button type="button" role="tab" class="utab" data-status="dismissed" aria-selected="false">Dismissed <span class="tab-count" data-count-for="dismissed"></span></button>
           <button type="button" role="tab" class="utab" data-status="all" aria-selected="false">All tasks <span class="tab-count" data-count-for="all"></span></button>
           <i class="utab-ink" aria-hidden="true"></i>
-          <label class="sort-pick task-sort" title="Sort tasks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5"/></svg>
+          <label class="sort-pick task-sort">
             <select id="taskSort" aria-label="Sort tasks">
               <option value="due">Due date</option>
               <option value="newest">Newest first</option>
@@ -607,5 +654,7 @@
   <script src="/static/nav.js"></script>
   <script src="/static/auth_ui.js"></script>
   <script src="/static/delight.js"></script>
+  <script src="/static/smooth.js"></script>
+  <script src="/static/tour.js"></script>
 </body>
 </html>

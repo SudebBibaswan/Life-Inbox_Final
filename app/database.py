@@ -954,8 +954,23 @@ def update_item_in_db(item_id: int, raw_text: str) -> Optional[dict]:
             return None
 
         _snapshot_item_text(session, item, raw_text)
+        if (item.raw_text or "") != raw_text:
+            item.ai_description = None  # a summary of the old words would now be out of date
         item.raw_text = raw_text
         item.updated_at = datetime.now(timezone.utc).isoformat()
+        session.commit()
+        return _item_to_dict(item)
+
+
+def set_item_summary(item_id: int, summary: Optional[str]) -> Optional[dict]:
+    """Keep (or clear) the automatic summary of a non-image item. It is derived text, kept apart
+    from what the person saved, and it is not an edit, so updated_at stays as it was."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        item = _owned_item(session, item_id, owner_id)
+        if item is None or item.item_type == IMAGE_ITEM_TYPE:
+            return None
+        item.ai_description = summary
         session.commit()
         return _item_to_dict(item)
 
@@ -1009,6 +1024,8 @@ def restore_item_version(item_id: int, version_id: int) -> Optional[dict]:
         if version is None or version.item_id != item_id:
             return None
         _snapshot_item_text(session, item, version.raw_text)
+        if (item.raw_text or "") != version.raw_text:
+            item.ai_description = None
         item.raw_text = version.raw_text
         item.updated_at = datetime.now(timezone.utc).isoformat()
         session.commit()
@@ -1949,6 +1966,7 @@ def _topic_to_dict(topic: TopicRecord, item_count: int = 0) -> dict:
         "name": topic.name,
         "description": topic.description,
         "archived": bool(topic.archived),
+        "is_custom": topic.name not in DEFAULT_TOPIC_NAMES,
         "item_count": item_count,
         "created_at": topic.created_at,
         "updated_at": topic.updated_at,
@@ -1989,7 +2007,7 @@ def create_topic_in_db(name: str, description: Optional[str] = None) -> dict:
         ensure_default_topics(session, owner_user_id=owner_id)
         existing = session.scalars(
             select(TopicRecord).where(
-                TopicRecord.name == name,
+                func.lower(TopicRecord.name) == name.lower(),
                 TopicRecord.owner_user_id == owner_id,
             )
         ).first()

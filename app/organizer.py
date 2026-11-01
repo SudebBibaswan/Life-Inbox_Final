@@ -288,3 +288,128 @@ Saved notes:
         fallback = fallback_analyze(notes, custom_topics)
         fallback["mode"] = "fallback_after_api_error"
         return validate_analysis_result(fallback, notes)
+
+
+_SUGGESTION_CACHE: dict = {}
+
+
+def suggest_topics_with_openai(notes: list[dict], existing_names, limit: int = 4):
+    """Ask the model which themes run through the inbox that are not topics yet.
+
+    Returns [{"name", "item_ids"}], or None when there is no key, too little to go on, or the call
+    fails (the caller then uses the local word-count suggestions). The answer is cached until the
+    notes change, so opening Organize never costs a call twice."""
+    if not os.getenv("OPENAI_API_KEY") or len(notes) < 4:
+        return None
+    existing = sorted({str(n).strip() for n in existing_names if str(n).strip()}, key=str.lower)
+    fingerprint = (tuple((n["id"], len(n.get("text") or "")) for n in notes), tuple(existing))
+    if fingerprint in _SUGGESTION_CACHE:
+        return _SUGGESTION_CACHE[fingerprint]
+    try:
+        from openai import OpenAI
+        client = OpenAI()
+        compact = [{"id": n["id"], "text": (n.get("text") or "")[:400]} for n in notes]
+        prompt = f"""
+You help someone organise a personal inbox of notes.
+
+Find up to {limit} themes that clearly run through at least 3 different notes and are NOT already
+covered by these topics: {json.dumps(existing, ensure_ascii=False)}.
+
+Return ONLY valid JSON: {{"suggestions": [{{"name": "Short topic name, 1-2 words", "note_ids": [1, 2, 3]}}]}}
+
+Rules: a theme needs 3 or more notes; names are short and plain; use only ids from the notes below;
+do not invent themes; return {{"suggestions": []}} if nothing fits.
+
+Notes:
+{json.dumps(compact, ensure_ascii=False)}
+"""
+        response = client.responses.create(model=MODEL, input=prompt)
+        data = extract_json_object(response.output_text)
+        valid_ids = {n["id"] for n in notes}
+        taken = {e.lower() for e in existing}
+        out = []
+        for entry in data.get("suggestions", []):
+            name = str(entry.get("name", "")).strip()[:40]
+            ids = sorted({i for i in entry.get("note_ids", []) if i in valid_ids})
+            if name and name.lower() not in taken and len(ids) >= 3:
+                out.append({"name": name, "item_ids": ids})
+                taken.add(name.lower())
+        out = out[:limit]
+    except Exception:
+        logger.exception("AI topic suggestions failed; using local suggestions")
+        return None
+    if len(_SUGGESTION_CACHE) > 64:
+        _SUGGESTION_CACHE.clear()
+    _SUGGESTION_CACHE[fingerprint] = out
+    return out
+
+
+MIN_SUMMARY_CHARS = 400
+_SUMMARY_STOP = set(
+    "about above after again also because been before being between both could does doing down during each from have "
+    "having here into just more most much only other over same should some such than that their them then there these "
+    "they this those through under until very were what when where which while will with would your you the and for "
+    "are but not can has had its was who how".split()
+)
+
+
+def summarize_locally(text: str, max_points: int = 3) -> str:
+    """No key needed: pick the few sentences that carry the most of the text's own recurring words."""
+    sentences = [
+        s.strip(" -*\t")
+        for s in re.split(r"(?<=[.!?])\s+|\n+", text)
+        if len(s.strip()) >= 30
+    ]
+    if not sentences:
+        return ""
+    words = lambda s: [w for w in re.findall(r"[a-z][a-z'-]{3,}", s.lower()) if w not in _SUMMARY_STOP]
+    freq: dict[str, int] = {}
+    for sentence in sentences:
+        for w in set(words(sentence)):
+            freq[w] = freq.get(w, 0) + 1
+    scored = []
+    for i, sentence in enumerate(sentences):
+        ws = set(words(sentence))
+        score = sum(freq[w] for w in ws) / (len(ws) + 4) + (0.25 if i == 0 else 0)
+        if re.search(r"\b(before|due|deadline|must|should|need|risk|send|submit|pay|renew|by \w+day)\b|\b\d{1,2} [A-Z][a-z]+", sentence):
+            score += 0.35  # dates, deadlines and actions are what a summary should not lose
+        scored.append((score, i, sentence))
+    top = sorted(sorted(scored, reverse=True)[:max_points], key=lambda t: t[1])
+    points = []
+    for _, _, sentence in top:
+        if len(sentence) > 190:
+            sentence = sentence[:190].rsplit(" ", 1)[0].rstrip(",;:") + "\u2026"
+        points.append("- " + sentence)
+    return "\n".join(points)
+
+
+def summarize_with_openai(text: str, title: str | None = None) -> str | None:
+    """Three short bullets from the model, or None if there is no key or the call fails."""
+    if not os.getenv("OPENAI_API_KEY"):
+        return None
+    try:
+        from openai import OpenAI
+        client = OpenAI()
+        prompt = f"""
+Summarize the text below as 2 to 4 short bullet points for someone who has not read it.
+
+Rules: each bullet starts with "- " and is under 170 characters; plain words, no commentary;
+use only what the text says, never add facts; keep any date, deadline, amount or name that matters.
+Return only the bullets.
+
+Title: {title or "(none)"}
+
+Text:
+{text[:12000]}
+"""
+        response = client.responses.create(model=MODEL, input=prompt)
+        lines = [ln.strip() for ln in response.output_text.splitlines() if ln.strip().startswith("-")]
+        cleaned = [ln[:200] for ln in lines][:4]
+        return "\n".join(cleaned) or None
+    except Exception:
+        logger.exception("AI summary failed; using the local summary")
+        return None
+
+
+def summarize_text(text: str, title: str | None = None) -> str:
+    return summarize_with_openai(text, title) or summarize_locally(text)

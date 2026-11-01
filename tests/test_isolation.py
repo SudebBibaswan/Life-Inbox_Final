@@ -293,6 +293,8 @@ def _foreign_id_requests(other_seed: dict, viewer_seed: dict):
         ("DELETE", f"/api/notes/{item}", None),
         ("POST", f"/api/items/{item}/pin", None),
         ("POST", f"/api/items/{item}/unpin", None),
+        ("POST", f"/api/items/{item}/summary", None),
+        ("DELETE", f"/api/items/{item}/summary", None),
         ("POST", f"/api/items/{item}/keep", None),
         ("DELETE", f"/api/tasks/{task}/reminder", None),
         ("GET", f"/api/items/{pdf}", None),
@@ -713,8 +715,9 @@ def test_import_only_dedupes_against_your_own_notes(two_users):
 
 
 def test_calendar_counts_only_the_viewers_items(two_users):
-    from datetime import date
-    month = date.today().strftime("%Y-%m")
+    from datetime import datetime, timezone
+    # Items are stamped in UTC, so use the UTC month (the local month differs near midnight on the 1st).
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
     for viewer, other in _directions(two_users):
         mine = viewer.client.get(f"/api/items/calendar?month={month}").json()["days"]
         theirs = other.client.get(f"/api/items/calendar?month={month}").json()["days"]

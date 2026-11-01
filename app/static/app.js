@@ -344,7 +344,23 @@ async function changeTaskStatusFilter() {
   await loadTasks();
   if (!root) return;
   root.classList.remove('swap-out');
-  setTimeout(() => { if (token === taskSwapToken) root.style.minHeight = ''; }, 900);
+  if (token !== taskSwapToken) return;
+  // Glide the held height down to the new content so the footer eases into place instead of
+  // jumping when the hold is released.
+  const held = parseFloat(root.style.minHeight);
+  if (!held || reduced) { root.style.minHeight = ''; return; }
+  root.style.minHeight = '';
+  const target = root.offsetHeight;
+  if (target >= held - 1) return;
+  root.style.minHeight = held + 'px';
+  void root.offsetHeight;
+  root.style.transition = 'min-height 0.55s var(--glide)';
+  root.style.minHeight = target + 'px';
+  setTimeout(() => {
+    if (token !== taskSwapToken) return;
+    root.style.transition = '';
+    root.style.minHeight = '';
+  }, 600);
 }
 
 async function fetchJson(url, options, friendlyError) {
@@ -370,6 +386,7 @@ async function fetchJson(url, options, friendlyError) {
   }
 }
 
+const SUMMARY_MIN_CHARS = 400;
 const NOTE_TITLE_MAX = 60;
 const NOTE_TEXT_MAX = 2000;
 
@@ -1285,6 +1302,22 @@ function renderNote(note) {
     if (checklist) text.append(checklist);
   }
 
+  const summary = note.item_type !== 'image' ? (note.ai_description || '').trim() : '';
+  if (summary) {
+    // The summary stands in for the long excerpt; the saved original is still there to open or edit.
+    if (note.item_type !== 'text') text.querySelectorAll('.note-excerpt, .voice-transcript').forEach(el => el.remove());
+    else text.querySelectorAll('.note-excerpt').forEach(el => el.classList.add('is-clamped'));
+    const block = document.createElement('div');
+    block.className = 'note-summary';
+    block.innerHTML = '<span class="ns-label" title="Written automatically from the text. Your original is unchanged.">Summary</span><ul></ul>';
+    summary.split('\n').map(l => l.replace(/^-\s*/, '').trim()).filter(Boolean).forEach(line => {
+      const li = document.createElement('li');
+      li.textContent = line;
+      block.querySelector('ul').append(li);
+    });
+    text.append(block);
+  }
+
   const head = document.createElement('div');
   head.className = 'note-top';
   const notReady = note.processing_status && note.processing_status !== 'ready';
@@ -1389,6 +1422,27 @@ function renderNote(note) {
     );
   }
 
+  const sourceText = (note.extracted_text || note.raw_text || '').trim();
+  if (note.item_type !== 'image' && note.processing_status === 'ready' && sourceText.length >= SUMMARY_MIN_CHARS) {
+    const sumButton = actionButton(summary ? 'Redo summary' : 'Summarize', 'secondary', async () => {
+      if (pendingNoteActions.has(note.id)) return;
+      pendingNoteActions.add(note.id);
+      sumButton.disabled = true;
+      root.classList.add('is-summarizing');
+      try {
+        const updated = await fetchJson(`/api/items/${note.id}/summary`, {method: 'POST'}, 'We could not summarize this right now.');
+        flipLayout(root.parentElement, () => { root.replaceWith(renderNote(updated)); });
+      } catch (err) {
+        sumButton.disabled = false;
+        root.classList.remove('is-summarizing');
+        setStatus('noteStatus', err.message || 'We could not summarize this right now.', true);
+      } finally {
+        pendingNoteActions.delete(note.id);
+      }
+    });
+    actions.prepend(sumButton);
+  }
+
   const foot = document.createElement('div');
   foot.className = 'note-foot';
   foot.append(time, actions);
@@ -1401,6 +1455,59 @@ function renderNote(note) {
   }
   root.append(foot);
   return root;
+}
+
+// Editing opens in a centred dialog over a dimmed, softly blurred page, so the rest of the Library
+// stays put underneath and nothing reflows. Escape, the close button or a click outside cancels.
+function openEditor(label, nodes, {canClose = () => true, onCancel = () => {}, onSave = null} = {}) {
+  const backdrop = document.createElement('div');
+  backdrop.className = 'editor-backdrop';
+  const dialog = document.createElement('div');
+  dialog.className = 'editor-dialog';
+  dialog.setAttribute('role', 'dialog');
+  dialog.setAttribute('aria-modal', 'true');
+  dialog.setAttribute('aria-label', label);
+  const head = document.createElement('div');
+  head.className = 'editor-head';
+  head.innerHTML = `<h2>${esc(label)}</h2>`;
+  const x = document.createElement('button');
+  x.type = 'button';
+  x.className = 'editor-x';
+  x.setAttribute('aria-label', 'Close');
+  x.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>';
+  head.append(x);
+  const tip = document.createElement('p');
+  tip.className = 'editor-tip';
+  tip.textContent = onSave ? '\u2318\u21b5 to save \u00b7 Esc to cancel' : 'Esc to cancel';
+  dialog.append(head, ...nodes, tip);
+  backdrop.append(dialog);
+  document.body.append(backdrop);
+  document.documentElement.classList.add('editor-open');
+  requestAnimationFrame(() => backdrop.classList.add('is-in'));
+
+  let closed = false;
+  function close() {
+    if (closed) return;
+    closed = true;
+    document.removeEventListener('keydown', onKey, true);
+    document.documentElement.classList.remove('editor-open');
+    backdrop.classList.remove('is-in');
+    backdrop.classList.add('is-out');
+    setTimeout(() => backdrop.remove(), 260);
+  }
+  function cancel() {
+    if (!canClose()) return;
+    close();
+    onCancel();
+  }
+  function onKey(e) {
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); cancel(); }
+    else if (onSave && e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); onSave(); }
+  }
+  document.addEventListener('keydown', onKey, true);
+  x.addEventListener('click', cancel);
+  backdrop.addEventListener('mousedown', (e) => { if (e.target === backdrop) cancel(); });
+  return {close, dialog};
 }
 
 function showEditExtractedText(note, root) {
@@ -1421,6 +1528,7 @@ function showEditExtractedText(note, root) {
   const actions = document.createElement('div');
   actions.className = 'note-actions';
 
+  let editor = null;
   const saveButton = actionButton(isVoice ? 'Save transcript' : 'Save OCR text', '', async () => {
     if (pendingNoteActions.has(note.id)) return;
     pendingNoteActions.add(note.id);
@@ -1438,6 +1546,7 @@ function showEditExtractedText(note, root) {
         },
         'Unable to update extracted text.'
       );
+      editor.close();
       root.replaceWith(renderNote(updated));
       setStatus('noteStatus', isVoice ? 'Transcript updated.' : 'Extracted text updated.');
       await loadLatestAnalysis();
@@ -1453,11 +1562,15 @@ function showEditExtractedText(note, root) {
 
   const cancelButton = actionButton('Cancel', 'secondary', () => {
     if (pendingNoteActions.has(note.id)) return;
-    root.replaceWith(renderNote(note));
+    editor.close();
   });
 
   actions.append(saveButton, cancelButton);
-  root.replaceChildren(hint, textarea, actions);
+  editor = openEditor(isVoice ? 'Edit transcript' : 'Edit extracted text', [hint, textarea, actions], {
+    canClose: () => !pendingNoteActions.has(note.id),
+    onSave: () => saveButton.click()
+  });
+  textarea.focus();
 }
 
 function showEditNote(note, root) {
@@ -1482,6 +1595,7 @@ function showEditNote(note, root) {
   const actions = document.createElement('div');
   actions.className = 'note-actions';
 
+  let editor = null;
   const saveButton = actionButton('Save', '', async () => {
     const text = composeNoteText(titleInput.value, textarea.value);
     if (!text) {
@@ -1512,6 +1626,7 @@ function showEditNote(note, root) {
         'Unable to update note.'
       );
       LifeInboxPagination.afterLoadedNoteUpdated(itemPagination, updatedNote);
+      editor.close();
       root.replaceWith(renderNote(updatedNote));
       setStatus('noteStatus', 'Note updated.');
       await loadLatestAnalysis();
@@ -1531,7 +1646,7 @@ function showEditNote(note, root) {
 
   const cancelButton = actionButton('Cancel', 'secondary', () => {
     if (pendingNoteActions.has(note.id)) return;
-    root.replaceWith(renderNote(note));
+    editor.close();
     setStatus('noteStatus', 'Edit cancelled.');
   });
 
@@ -1581,6 +1696,7 @@ function showEditNote(note, root) {
             'Unable to restore this version.'
           );
           LifeInboxPagination.afterLoadedNoteUpdated(itemPagination, restored);
+          editor.close();
           root.replaceWith(renderNote(restored));
           setStatus('noteStatus', 'Earlier version restored.');
           await loadLatestAnalysis();
@@ -1597,7 +1713,11 @@ function showEditNote(note, root) {
   }
 
   actions.append(saveButton, cancelButton, historyButton);
-  root.replaceChildren(titleInput, textarea, actions, historyPanel);
+  editor = openEditor('Edit note', [titleInput, textarea, actions, historyPanel], {
+    canClose: () => !pendingNoteActions.has(note.id),
+    onCancel: () => setStatus('noteStatus', 'Edit cancelled.'),
+    onSave: () => saveButton.click()
+  });
   textarea.focus();
 }
 
@@ -2250,26 +2370,21 @@ function renderAnalysisEmpty() {
     <p class="ins-text">No saved analysis yet. Save a few notes, then run Analyze.</p>`;
   document.getElementById('orgGroups').innerHTML =
     '<div class="empty-card">Your clusters will appear here after the first analysis.</div>';
-  document.getElementById('orgTodos').innerHTML =
-    '<div class="empty-card">To-dos found in your notes will appear here.</div>';
   document.getElementById('orgPriority').innerHTML = `
     <div class="ins-head"><h3>Priority mix</h3></div>
     <p class="ins-text">Appears after analysis.</p>`;
 }
 
 function renderAnalysis(data) {
-  const generatedAt = data.generated_at
-    ? new Date(data.generated_at).toLocaleString()
-    : null;
+  const generatedAt = data.generated_at ? timeAgo(data.generated_at) : null;
   const buckets = data.buckets || [];
   const todos = data.todos || [];
   const pv = data.priority_view || {High: [], Medium: [], Low: []};
   const noteCount = buckets.reduce((n, b) => n + (b.notes || []).length, 0);
-  const mode = data.mode ? String(data.mode).replaceAll('_', ' ') : 'unknown';
 
   setOrgPill(data.is_stale ? 'warn' : 'ok', data.is_stale ? 'Stale' : 'Up to date');
   document.getElementById('orgLead').textContent =
-    `Analyzed ${noteCount} ${noteCount === 1 ? 'item' : 'items'} into ${buckets.length} ${buckets.length === 1 ? 'cluster' : 'clusters'}, with ${todos.length} ${todos.length === 1 ? 'to-do' : 'to-dos'} extracted.`;
+    `Analyzed ${noteCount} ${noteCount === 1 ? 'item' : 'items'} into ${buckets.length} ${buckets.length === 1 ? 'cluster' : 'clusters'}, and found ${todos.length} ${todos.length === 1 ? 'to-do' : 'to-dos'}, ready in Tasks.`;
   document.getElementById('clusterMeta').textContent =
     `${buckets.length} ${buckets.length === 1 ? 'cluster' : 'clusters'} · ${noteCount} ${noteCount === 1 ? 'item' : 'items'}`;
 
@@ -2278,8 +2393,7 @@ function renderAnalysis(data) {
     ${data.is_stale ? '<div class="banner warn stale-banner" role="status"><span>New or edited notes since this run.</span><button type="button" class="stale-btn" onclick="analyzeInbox()">Organize again</button></div>' : ''}
     <dl class="kv">
       <div><dt>Status</dt><dd>${data.is_stale ? 'Out of date' : 'Up to date'}</dd></div>
-      ${generatedAt ? `<div><dt>Generated</dt><dd>${esc(generatedAt)}</dd></div>` : ''}
-      <div><dt>Mode</dt><dd>${esc(mode)}</dd></div>
+      ${generatedAt ? `<div><dt>Last organized</dt><dd>${esc(generatedAt)}</dd></div>` : ''}
     </dl>`;
 
   document.getElementById('orgGroups').innerHTML = buckets.length
@@ -2305,17 +2419,6 @@ function renderAnalysis(data) {
       }).join('')
     : '<div class="empty-card">No notes yet.</div>';
 
-  document.getElementById('orgTodos').innerHTML = todos.length
-    ? todos.map((t, i) => `
-        <div class="action-row${i >= TODO_ROWS ? ' extra' : ''}" style="--i:${i}">
-          <span class="a-box" aria-hidden="true">${ICON_TICK}</span>
-          <span class="a-text">${esc(t.task)}</span>
-          ${t.when ? `<span class="a-when">${esc(t.when)}</span>` : ''}
-          ${priorityDot(t.priority)}
-        </div>`).join('') + (todos.length > TODO_ROWS
-        ? `<button type="button" class="more-btn more-row" data-label="Show all ${todos.length}" aria-expanded="false" onclick="toggleExpand(this, '.actions-list')">Show all ${todos.length}</button>`
-        : '')
-    : '<div class="empty-card">No concrete to-dos detected.</div>';
 
   const counts = {
     High: (pv.High || []).length,
@@ -2328,21 +2431,13 @@ function renderAnalysis(data) {
     <ul class="prio-rows">
       ${['High', 'Medium', 'Low'].map((level, i) => `
         <li>
-          <button type="button" class="prio-row ${PRIORITY_CLASS[level]}" data-priority="${level}" style="--w:${total ? counts[level] / total : 0};--i:${i}"
-            aria-label="${level} priority: ${counts[level]} of ${total}. Show them in Library">
+          <div class="prio-row ${PRIORITY_CLASS[level]}" data-priority="${level}" style="--w:${total ? counts[level] / total : 0};--i:${i}"
+            role="group" aria-label="${level} priority: ${counts[level]} of ${total}">
             <span class="pr-top"><span class="pr-name">${level}</span><span class="pr-num"><b>${counts[level]}</b></span></span>
             <span class="pr-track" aria-hidden="true"><i></i></span>
-          </button>
+          </div>
         </li>`).join('')}
     </ul>`;
-  document.querySelectorAll('#orgPriority .prio-row').forEach(row => row.addEventListener('click', () => {
-    // Open the Library showing just this priority
-    document.getElementById('priorityFilter').value = row.dataset.priority;
-    if (window.paintLibraryFilters) window.paintLibraryFilters(); // shows the filter in "More filters"
-    // Put the filter in the address first: changing the hash fires popstate, which re-reads filters from it
-    applyItemFilters(new Event('submit'));
-    location.hash = '#library';
-  }));
 }
 
 async function loadLatestAnalysis() {
@@ -2540,55 +2635,58 @@ async function loadNotes(
   }
 }
 
+// This card lists only the topics you made yourself. The built-in ones already show up as clusters.
+let topicCardHasMine = false;
+function syncTopicCard(hasSuggestions) {
+  const card = document.getElementById('topicCard');
+  if (card) card.hidden = !(topicCardHasMine || hasSuggestions);
+}
 async function loadTopics() {
   try {
-    const topics = await fetchJson(
-      '/api/topics',
-      undefined,
-      'Unable to load topics.'
-    );
+    const topics = await fetchJson('/api/topics', undefined, 'Unable to load topics.');
     const root = document.getElementById('topics');
-    root.innerHTML = '';
-    if (!topics.length) {
-      root.innerHTML = '<div class="panel muted">No topics yet.</div>';
-      return;
-    }
-    const ordered = [...topics].sort((x, y) => y.item_count - x.item_count);
-    const visible = Math.max(ordered.filter(t => t.item_count > 0).length, TOPIC_ROWS);
-    ordered.forEach((topic, idx) => {
-      const row = document.createElement('div');
-      row.className = `topic${idx >= visible ? ' extra' : ''}`;
-      row.title = topic.description || '';
-      row.innerHTML = `<i class="t-dot${topic.item_count ? ' on' : ''}" aria-hidden="true"></i><span class="t-name">${esc(topic.name)}</span><span class="t-count">${topic.item_count}</span>`;
-      root.appendChild(row);
+    root.replaceChildren();
+    const mine = topics.filter(t => t.is_custom);
+    root.hidden = !mine.length;
+    topicCardHasMine = mine.length > 0;
+    mine.forEach(topic => {
+      const chip = document.createElement('div');
+      chip.className = 'my-topic';
+      const state = topic.item_count
+        ? `${topic.item_count} ${topic.item_count === 1 ? 'note' : 'notes'}`
+        : 'no notes yet';
+      chip.innerHTML = `<span class="mt-name"></span><small class="mt-state${topic.item_count ? '' : ' wait'}">${state}</small>
+        <button type="button" class="mt-x" aria-label="Remove topic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>`;
+      chip.querySelector('.mt-name').textContent = topic.name;
+      chip.querySelector('.mt-x').addEventListener('click', async (e) => {
+        e.currentTarget.disabled = true;
+        try {
+          await fetchJson(`/api/topics/${topic.id}`, {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({archived: true})}, 'Unable to remove topic.');
+          chip.classList.add('leaving');
+          setStatus('topicStatus', `Removed “${topic.name}”. Organize again to refresh your clusters.`);
+          setTimeout(() => { loadTopics(); }, 220);
+        } catch { e.currentTarget.disabled = false; setStatus('topicStatus', 'Could not remove that topic.', true); }
+      });
+      root.append(chip);
     });
-    if (ordered.length > visible) {
-      const hidden = ordered.length - visible;
-      const more = document.createElement('button');
-      more.type = 'button';
-      more.className = 'more-btn';
-      more.dataset.label = `+${hidden} more`;
-      more.setAttribute('aria-expanded', 'false');
-      more.textContent = more.dataset.label;
-      more.addEventListener('click', () => toggleExpand(more, '.topic-list'));
-      root.appendChild(more);
-    }
     loadTopicSuggestions();
   } catch {
     setStatus('topicStatus', 'We could not load topics.', true);
   }
 }
 
+// Nothing to type: when the same theme keeps showing up in your notes, it is offered here.
+// One tap adds it and organizes straight away, so the notes move into it right then.
 async function loadTopicSuggestions() {
   const box = document.getElementById('topicSuggestions');
   if (!box) return;
   try {
     const list = await fetchJson('/api/topics/suggestions', undefined, 'suggestions');
     box.replaceChildren();
-    if (!list.length) { box.hidden = true; return; }
+    if (!list.length) { box.hidden = true; syncTopicCard(false); return; }
     const label = document.createElement('div');
     label.className = 'mini-label';
-    label.textContent = 'Suggested topics. You decide.';
+    label.textContent = 'Keeps showing up in your notes';
     const row = document.createElement('div');
     row.className = 'suggest-chips';
     list.forEach(s => {
@@ -2597,58 +2695,28 @@ async function loadTopicSuggestions() {
       chip.className = 'suggest-chip';
       chip.innerHTML = `<span></span><small>${s.item_count}</small><b aria-hidden="true">+</b>`;
       chip.firstChild.textContent = s.name;
-      chip.title = `Seen in ${s.item_count} items. Add as a topic.`;
+      chip.title = `Seen in ${s.item_count} notes. Tap to add it and organize.`;
       chip.addEventListener('click', async () => {
         chip.disabled = true;
         try {
           await fetchJson('/api/topics', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({name: s.name})}, 'Unable to create topic.');
           chip.classList.add('leaving');
-          setStatus('topicStatus', '');
-          offerOrganizeFor(s.name);
+          if (window.lifeInboxToast) window.lifeInboxToast(`Added “${s.name}”. Organizing your notes…`, 'success', {undoable: false});
+          await analyzeInbox();
           await loadTopics();
-          await loadDashboard();
         } catch { chip.disabled = false; setStatus('topicStatus', 'Could not add that topic.', true); }
       });
       row.append(chip);
     });
     box.append(label, row);
     box.hidden = false;
-  } catch { box.hidden = true; }
-}
-
-// A new topic only fills up when the inbox is organized again, so offer to do that straight away
-function offerOrganizeFor(name) {
-  const message = `Topic “${name}” added. Organize to sort matching notes into it.`;
-  if (!window.lifeInboxToast) { setStatus('topicStatus', message); return; }
-  window.lifeInboxToast(message, 'success', {actionLabel: 'Organize now', duration: 8000, undoable: false, onAction: () => analyzeInbox()});
-}
-
-async function createTopic(event) {
-  event.preventDefault();
-  const input = document.getElementById('topicName');
-  const name = input.value.trim();
-  if (!name) return;
-  try {
-    await fetchJson(
-      '/api/topics',
-      {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({name})
-      },
-      'Unable to create topic.'
-    );
-    input.value = '';
-    setStatus('topicStatus', '');
-    offerOrganizeFor(name);
-    await loadTopics();
-    await loadDashboard();
-  } catch {
-    setStatus('topicStatus', 'Could not create that topic. It may already exist.', true);
-  }
+    syncTopicCard(true);
+  } catch { box.hidden = true; syncTopicCard(false); }
 }
 
 async function loadDashboard() {
+  // The Activity card was removed from Organize, so there is nothing to fill.
+  if (!document.getElementById('dashboard')) return;
   try {
     const data = await fetchJson(
       '/api/dashboard',

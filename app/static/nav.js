@@ -18,22 +18,32 @@
 
   const navEl = document.getElementById('nav');
   const navIndicator = document.getElementById('navIndicator');
+  // On Capture the scroll tour can point the pill at the part of the app on screen ("spy"),
+  // without leaving the page. The real page stays the one in the address bar.
+  let spyView = null;
   function moveNavIndicator() {
-    const active = navEl.querySelector('a.is-active');
+    const active = (spyView && navEl.querySelector('a[data-view="' + spyView + '"]')) || navEl.querySelector('a.is-active');
     if (!active || !active.offsetWidth) return;
-    const box = navEl.getBoundingClientRect();
-    const rect = active.getBoundingClientRect();
-    const z = zf();
-    navIndicator.style.width = (rect.width / z) + 'px';
-    navIndicator.style.height = (rect.height / z) + 'px';
-    navIndicator.style.top = ((rect.top - box.top) / z) + 'px';
-    navIndicator.style.transform = 'translateX(' + ((rect.left - box.left) / z) + 'px)';
+    // offset* ignores transforms (the press-scale and hover lift on links) and CSS zoom, so the
+    // pill always lands exactly on the tab with equal space on every side.
+    navIndicator.style.width = active.offsetWidth + 'px';
+    navIndicator.style.height = active.offsetHeight + 'px';
+    navIndicator.style.top = active.offsetTop + 'px';
+    navIndicator.style.transform = 'translateX(' + active.offsetLeft + 'px)';
     navIndicator.style.opacity = '1';
     // The first placement should not slide in from the corner.
     if (!navIndicator.classList.contains('ready')) {
       requestAnimationFrame(function () { navIndicator.classList.add('ready'); });
     }
   }
+
+  window.lifeInboxSpy = function (view) {
+    if (view === spyView) return;
+    spyView = view;
+    navEl.classList.toggle('is-spying', !!view);
+    links.forEach(function (a) { a.classList.toggle('is-spied', a.dataset.view === view); });
+    moveNavIndicator();
+  };
 
   function currentView() {
     const name = location.hash.replace('#', '');
@@ -46,6 +56,9 @@
 
   function applyView(name, animateIn) {
     document.documentElement.dataset.view = name;
+    spyView = null;
+    navEl.classList.remove('is-spying');
+    links.forEach(function (a) { a.classList.remove('is-spied'); });
     views.forEach(function (v) {
       const active = v.dataset.view === name;
       v.hidden = !active;
@@ -208,32 +221,32 @@
   });
   paintThemeToggle();
 
-  // Scroll polish: condense the pill, hide it while reading down, show progress
+  // Scroll polish: the bar stays fixed; a thin progress line follows the page.
+  // While the page is moving, the looping ambient effects pause (see "is-scrolling" in the CSS),
+  // so every frame goes to scrolling and nothing else.
+  const root = document.documentElement;
   const pill = document.querySelector('.sidebar');
   const topFade = document.getElementById('topFade');
   const progress = document.getElementById('scrollProgress');
-  let lastY = window.scrollY;
   let ticking = false;
+  let scrollEnd = 0;
+  let maxScroll = 0;
+  function measureScroll() { maxScroll = Math.max(0, root.scrollHeight - window.innerHeight); }
+  measureScroll();
+  window.addEventListener('resize', measureScroll);
+  if ('ResizeObserver' in window) new ResizeObserver(measureScroll).observe(document.body);
   function onScroll() {
     const y = window.scrollY;
-    const max = document.documentElement.scrollHeight - window.innerHeight;
-    const dy = y - lastY;
-    const desktop = window.innerWidth > 820;
     pill.classList.toggle('scrolled', y > 16);
     topFade.classList.toggle('on', y > 8);
     progress.classList.toggle('on', y > 8);
-    progress.style.setProperty('--p', max > 0 ? Math.min(1, y / max).toFixed(4) : '0');
-    const busy = !document.getElementById('accountPop').hidden || pill.matches(':focus-within');
-    if (desktop && !busy) {
-      if (y > 260 && dy > 6) pill.classList.add('is-hidden');
-      else if (dy < -6 || y <= 260) pill.classList.remove('is-hidden');
-    } else {
-      pill.classList.remove('is-hidden');
-    }
-    lastY = y;
+    progress.style.setProperty('--p', maxScroll > 0 ? Math.min(1, y / maxScroll).toFixed(4) : '0');
     ticking = false;
   }
   window.addEventListener('scroll', function () {
+    if (!root.classList.contains('is-scrolling')) root.classList.add('is-scrolling');
+    clearTimeout(scrollEnd);
+    scrollEnd = setTimeout(function () { root.classList.remove('is-scrolling'); }, 160);
     if (!ticking) { ticking = true; requestAnimationFrame(onScroll); }
   }, { passive: true });
   window.addEventListener('resize', moveNavIndicator);
@@ -437,11 +450,32 @@
     moreCount.textContent = active;
     moreCount.hidden = active === 0;
     moreButton.classList.toggle('is-active', active > 0);
-    if (active > 0 && morePanel.hidden) setMore(true);
+    if (active > 0 && morePanel.hidden) setMore(true, false);
   }
-  function setMore(open) {
-    morePanel.hidden = !open;
+  // The panel glides open and shut (height, fade and a small drop) with the same easing as the rest of the app
+  const calmMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const GLIDE = 'cubic-bezier(0.22, 0.61, 0.36, 1)';
+  let moreAnim = null;
+  function setMore(open, animate) {
+    const was = !morePanel.hidden;
     moreButton.setAttribute('aria-expanded', open ? 'true' : 'false');
+    moreButton.classList.toggle('is-open', open);
+    if (moreAnim) { moreAnim.cancel(); moreAnim = null; }
+    if (open === was) return;
+    if (animate === false || calmMotion || !morePanel.animate) { morePanel.hidden = !open; return; }
+    morePanel.style.animation = 'none';
+    morePanel.hidden = false;
+    const full = morePanel.offsetHeight;
+    const shut = {height: '0px', opacity: 0, transform: 'translateY(-8px)', paddingTop: '0px', paddingBottom: '0px', borderWidth: '0px'};
+    const shown = {height: full + 'px', opacity: 1, transform: 'none', paddingTop: '18px', paddingBottom: '18px', borderWidth: '1px'};
+    morePanel.style.overflow = 'hidden';
+    moreAnim = morePanel.animate(open ? [shut, shown] : [shown, shut], {duration: open ? 480 : 340, easing: GLIDE, fill: 'both'});
+    moreAnim.onfinish = function () {
+      moreAnim = null;
+      morePanel.style.overflow = '';
+      if (!open) morePanel.hidden = true;
+      morePanel.getAnimations().forEach(function (an) { an.cancel(); });
+    };
   }
   window.paintLibraryFilters = paintLibraryFilters;
   chips.forEach(function (chip) {
@@ -458,7 +492,7 @@
     if (window.paintSmartChips) window.paintSmartChips();
     libForm.requestSubmit();
   });
-  moreButton.addEventListener('click', function () { setMore(morePanel.hidden); });
+  moreButton.addEventListener('click', function () { setMore(morePanel.hidden, true); });
   document.getElementById('clearFiltersButton').addEventListener('click', function () { setTimeout(paintLibraryFilters, 0); });
   window.addEventListener('popstate', function () { setTimeout(paintLibraryFilters, 0); });
   paintLibraryFilters();
@@ -557,7 +591,7 @@
 
   // Cards: a spotlight and a lit border follow the pointer; big cards tilt a little
   const CARD_SELECTOR = '.cluster, .note, .feature, .focus-card, .task, .ins-card, .source, .insight';
-  const TILT_SELECTOR = '.note, .cluster, .feature';
+  const TILT_SELECTOR = '.note, .cluster, .focus-card';
   const canTilt = window.matchMedia('(hover: hover) and (pointer: fine)').matches
     && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let activeCard = null;
@@ -584,10 +618,125 @@
     const y = (e.clientY - r.top) / z;
     card.style.setProperty('--mx', x + 'px');
     card.style.setProperty('--my', y + 'px');
-    if (false && canTilt && card.matches(TILT_SELECTOR)) {
-      card.style.setProperty('--rx', ((0.5 - y / r.height) * 5).toFixed(2) + 'deg');
-      card.style.setProperty('--ry', ((x / r.width - 0.5) * 6).toFixed(2) + 'deg');
+    if (canTilt && card.matches(TILT_SELECTOR)) {
+      // The card leans toward the pointer. Wide cards lean less, so a long row never swings like a door.
+      const k = Math.min(1, 300 / (r.width / z));
+      card.style.setProperty('--rx', ((0.5 - y / (r.height / z)) * 7 * k).toFixed(2) + 'deg');
+      card.style.setProperty('--ry', ((x / (r.width / z) - 0.5) * 8 * k).toFixed(2) + 'deg');
     }
   }
   document.addEventListener('pointerleave', function () { resetTilt(activeCard); activeCard = null; });
+})();
+
+
+// Sort menus: the native dropdown is replaced by a small glass menu that opens and closes smoothly.
+// The real <select> stays in the page (hidden), so saving and loading the choice works as before.
+(function () {
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const CHEV = '<svg class="sp-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
+  const TICK = '<svg class="sp-tick" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
+  let openMenu = null;
+
+  function closeAll(except) {
+    if (openMenu && openMenu !== except) { openMenu.close(); }
+  }
+  document.addEventListener('mousedown', function (e) {
+    if (openMenu && !openMenu.root.contains(e.target)) openMenu.close();
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && openMenu) { const m = openMenu; m.close(); m.button.focus(); }
+  });
+
+  document.querySelectorAll('.sort-pick').forEach(function (root) {
+    const select = root.querySelector('select');
+    if (!select) return;
+    root.classList.add('is-custom');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'sp-btn';
+    button.setAttribute('aria-haspopup', 'listbox');
+    button.setAttribute('aria-expanded', 'false');
+    button.setAttribute('aria-label', select.getAttribute('aria-label') || 'Sort');
+    button.innerHTML = '<span class="sp-label"></span>' + CHEV;
+    const menu = document.createElement('div');
+    menu.className = 'sp-menu';
+    menu.setAttribute('role', 'listbox');
+    menu.hidden = true;
+    root.append(button, menu);
+
+    function items() { return Array.from(menu.querySelectorAll('.sp-item')); }
+    function sync() {
+      const current = select.options[select.selectedIndex];
+      button.querySelector('.sp-label').textContent = current ? current.textContent : '';
+      items().forEach(function (it) {
+        const on = it.dataset.value === select.value;
+        it.setAttribute('aria-selected', on ? 'true' : 'false');
+        it.classList.toggle('is-on', on);
+      });
+    }
+    Array.from(select.options).forEach(function (opt) {
+      const it = document.createElement('button');
+      it.type = 'button';
+      it.className = 'sp-item';
+      it.setAttribute('role', 'option');
+      it.dataset.value = opt.value;
+      it.innerHTML = '<span></span>' + TICK;
+      it.firstChild.textContent = opt.textContent;
+      it.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (select.value !== opt.value) {
+          select.value = opt.value;
+          select.dispatchEvent(new Event('change', {bubbles: true}));
+        }
+        sync();
+        api.close();
+        button.focus();
+      });
+      menu.append(it);
+    });
+
+    const api = {
+      root: root,
+      button: button,
+      open: function () {
+        closeAll(api);
+        sync();
+        menu.hidden = false;
+        void menu.offsetWidth;
+        root.classList.add('is-open');
+        button.setAttribute('aria-expanded', 'true');
+        openMenu = api;
+        const on = menu.querySelector('.sp-item.is-on') || items()[0];
+        if (on) on.focus({preventScroll: true});
+      },
+      close: function () {
+        if (!root.classList.contains('is-open')) return;
+        root.classList.remove('is-open');
+        button.setAttribute('aria-expanded', 'false');
+        if (openMenu === api) openMenu = null;
+        setTimeout(function () { if (!root.classList.contains('is-open')) menu.hidden = true; }, reduce ? 0 : 220);
+      }
+    };
+    button.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (root.classList.contains('is-open')) api.close(); else api.open();
+    });
+    // The label would otherwise pass clicks on to the hidden select
+    root.addEventListener('click', function (e) { e.preventDefault(); });
+    menu.addEventListener('keydown', function (e) {
+      const list = items();
+      const i = list.indexOf(document.activeElement);
+      if (e.key === 'ArrowDown') { e.preventDefault(); list[(i + 1) % list.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); list[(i - 1 + list.length) % list.length].focus(); }
+    });
+    button.addEventListener('keydown', function (e) {
+      if (e.key === 'ArrowDown' && !root.classList.contains('is-open')) { e.preventDefault(); api.open(); }
+    });
+    select.addEventListener('change', sync);
+    sync();
+    setTimeout(sync, 400);
+    window.addEventListener('pageshow', sync);
+  });
 })();

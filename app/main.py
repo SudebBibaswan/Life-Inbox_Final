@@ -36,6 +36,7 @@ from app.database import (
     keep_item,
     list_dormant_items,
     set_item_pinned,
+    set_item_summary,
     suggest_topics,
     weekly_summary,
     add_image_item_to_db,
@@ -89,7 +90,7 @@ from app.integrations.calendar import (
     get_draft,
     store_draft,
 )
-from app.organizer import analyze_inbox_with_openai, validate_analysis_result
+from app.organizer import MIN_SUMMARY_CHARS, analyze_inbox_with_openai, suggest_topics_with_openai, summarize_text, validate_analysis_result
 from app.retrieval.ask import build_grounded_answer
 from app.retrieval.search import search_passages
 from app.schemas import (
@@ -948,7 +949,19 @@ def weekly(days: int = Query(7, ge=1, le=90)):
 
 @app.get("/api/topics/suggestions")
 def topic_suggestions():
-    return suggest_topics()
+    """With an OpenAI key the model proposes themes; otherwise (or if it fails) the local word count does."""
+    local = suggest_topics()
+    try:
+        ai = suggest_topics_with_openai(
+            list_notes_from_db(),
+            [t["name"] for t in list_topics_from_db(include_archived=True)],
+        )
+    except Exception:
+        logger.exception("Topic suggestions failed")
+        ai = None
+    if ai is None:
+        return local
+    return [{"name": s["name"], "item_count": len(s["item_ids"]), "item_ids": s["item_ids"][:6]} for s in ai]
 
 
 @app.get("/api/export")
@@ -977,6 +990,40 @@ def import_notes(payload: ImportRequest):
         raise HTTPException(
             status_code=500, detail="Unable to import. Nothing was added."
         ) from exc
+
+
+@app.post(
+    "/api/items/{item_id}/summary",
+    response_model=InboxItem,
+    dependencies=[Depends(cost_limit("analyze"))],
+)
+def summarize_item(item_id: int):
+    """A few plain bullets for a long link, PDF, voice note or text. The original is never changed."""
+    item = get_item_from_db(item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    if item["item_type"] == "image":
+        raise HTTPException(status_code=422, detail="Images already have their own description.")
+    if item["processing_status"] != "ready":
+        raise HTTPException(status_code=409, detail="This item is still being processed.")
+    text = (item.get("extracted_text") or item.get("raw_text") or "").strip()
+    if len(text) < MIN_SUMMARY_CHARS:
+        raise HTTPException(status_code=422, detail="This is already short enough to read.")
+    summary = summarize_text(text, item.get("title"))
+    if not summary:
+        raise HTTPException(status_code=422, detail="There was not enough to summarize.")
+    updated = set_item_summary(item_id, summary)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    return updated
+
+
+@app.delete("/api/items/{item_id}/summary", response_model=InboxItem)
+def remove_item_summary(item_id: int):
+    updated = set_item_summary(item_id, None)
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    return updated
 
 
 @app.post("/api/items/{item_id}/pin", response_model=InboxItem)

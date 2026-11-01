@@ -1,0 +1,833 @@
+// Front page scroll tour. Scrolling down walks through the app one chapter at a time (Library, Ask,
+// Organize, Today, Tasks), each staged in 3D with your own notes. The scroll position drives every
+// frame, so it moves exactly with your hand; where the browser has scroll timelines it runs off the
+// main thread. The navbar pill follows the chapter on screen, and each chapter's button opens that page.
+(function () {
+  const tour = document.getElementById('tour');
+  if (!tour || !tour.animate) return;
+  const wide = window.matchMedia('(min-width: 821px)');
+  const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let useTimeline = typeof window.ViewTimeline === 'function';
+
+  const KIND = {text: ['Note', '#8b5cf6'], url: ['Link', '#06b6d4'], pdf: ['PDF', '#f59e0b'], image: ['Image', '#ec4899'], voice: ['Voice', '#10b981']};
+  const PRIORITY = {High: '#f87171', Medium: '#fbbf24', Low: '#34d399'};
+  const COLUMN = ['#8b5cf6', '#06b6d4', '#10b981'];
+  const GLIDE = 'cubic-bezier(0.2, 0.7, 0.2, 1)';
+  const SWING = 'cubic-bezier(0.45, 0, 0.55, 1)';
+  const AWAY = 'cubic-bezier(0.55, 0, 0.75, 0.35)';
+  const SPARK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>';
+  const SEARCH = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-3.5-3.5"/></svg>';
+  // the Day Rise mark (same shapes as the logo), printed on the back of every Library card
+  const MARK = '<svg viewBox="0 0 120 120" aria-hidden="true"><g class="m-ray">' +
+    '<rect x="57.5" y="16" width="5" height="11" rx="2.5" transform="rotate(-45 60 66)"/><rect x="57.5" y="16" width="5" height="11" rx="2.5"/>' +
+    '<rect x="57.5" y="16" width="5" height="11" rx="2.5" transform="rotate(45 60 66)"/></g><path class="m-sun" d="M40 74a20 20 0 0 1 40 0z"/>' +
+    '<path class="m-tray" d="M20 74h17a23 23 0 0 0 46 0h17v12a12 12 0 0 1-12 12H32a12 12 0 0 1-12-12z"/></svg>';
+
+  // Shown in a chapter until there is enough of your own to show there
+  function dayFromNow(n) { return new Date(Date.now() + n * 864e5).toISOString(); }
+  const SAMPLE = {
+    items: [
+      {kind: 'text', title: 'Met Rohan, he recommended Atomic Habits', at: dayFromNow(0)},
+      {kind: 'url', title: 'A 3-day trip plan for Jaipur', at: dayFromNow(-1)},
+      {kind: 'pdf', title: 'Health insurance options for parents', at: dayFromNow(-1)},
+      {kind: 'voice', title: 'Ideas for the weekend', at: dayFromNow(-2)},
+      {kind: 'text', title: 'Groceries: curd, milk, bread, bananas', at: dayFromNow(-2)},
+      {kind: 'image', title: 'Whiteboard from the design review', at: dayFromNow(-3)},
+      {kind: 'text', title: 'Renew the domain before it expires', at: dayFromNow(-4)},
+      {kind: 'url', title: 'An article on vector databases', at: dayFromNow(-5)}
+    ],
+    buckets: [
+      {name: 'Work', count: 4, titles: ['Send the meeting summary', 'Prep interview questions', 'Reply to the recruiter', 'Book the team offsite']},
+      {name: 'Money & Admin', count: 4, titles: ['Renew car insurance by Nov 15', 'Pay the electricity bill', 'Send reimbursement documents', 'File the tax receipt']},
+      {name: 'Learning', count: 4, titles: ['Read Atomic Habits', 'Watch the system design talk', 'Try the vector database article', 'Finish the SQL course']}
+    ],
+    tasks: [
+      {text: 'Renew car insurance', priority: 'High', due_on: dayFromNow(-1)},
+      {text: 'Pay the electricity bill', priority: 'High', due_on: dayFromNow(0)},
+      {text: 'Send the meeting summary', priority: 'Medium', due_on: dayFromNow(0)},
+      {text: 'Call Papa about the property tax', priority: 'Medium', due_on: dayFromNow(1)},
+      {text: 'Book the weekend trip', priority: 'Low', due_on: dayFromNow(3)},
+      {text: 'Order Atomic Habits', priority: 'Low', due_on: null},
+      {text: 'Finish the SQL course', priority: 'Low', due_on: null}
+    ]
+  };
+
+  const runs = Array.from(tour.querySelectorAll('.tour-ch')).map(function (ch) {
+    return {
+      ch: ch, view: ch.dataset.view, stage: ch.querySelector('.tour-stage'), frame: ch.querySelector('.tour-frame'),
+      copy: ch.querySelector('.tour-copy'), scene: ch.querySelector('.tour-scene'), cta: ch.querySelector('.tour-cta'),
+      anims: [], timeline: null
+    };
+  });
+  let data = SAMPLE;
+  let builtKey = '';
+
+  // ---------- small helpers ----------
+  function seeded(a) {
+    return function () {
+      a = (a + 0x6d2b79f5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+  function at(x, y, z, rx, ry, rz, sc) {
+    return 'translate3d(' + x.toFixed(1) + 'px,' + y.toFixed(1) + 'px,' + z.toFixed(1) + 'px) rotateX(' + rx.toFixed(2) +
+      'deg) rotateY(' + ry.toFixed(2) + 'deg) rotateZ(' + rz.toFixed(2) + 'deg) scale(' + (sc == null ? 1 : sc).toFixed(3) + ')';
+  }
+  function make(cls, html) {
+    const node = document.createElement('div');
+    node.className = cls;
+    node.innerHTML = html;
+    return node;
+  }
+  function firstLine(text) { return String(text || '').split('\n')[0].trim(); }
+  function clip(text, max) {
+    const plain = String(text).replace(/(\.\.\.|…)$/, '').trim();
+    if (plain.length <= max) return plain;
+    return plain.slice(0, max).replace(/\s+\S*$/, '').replace(/[,.;:]$/, '') + '…';
+  }
+  function shortDay(iso) {
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString(undefined, {day: 'numeric', month: 'short'});
+  }
+  function dueLabel(task) {
+    if (!task.due_on) return ['No date', 'var(--muted)'];
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    const day = new Date(String(task.due_on).slice(0, 10) + 'T00:00:00');
+    const diff = Math.round((day - today) / 864e5);
+    if (diff < 0) return ['Overdue', '#f87171'];
+    if (diff === 0) return ['Today', '#a78bfa'];
+    if (diff === 1) return ['Tomorrow', '#67e8f9'];
+    return [day.toLocaleDateString(undefined, {weekday: 'short', day: 'numeric', month: 'short'}), 'var(--muted)'];
+  }
+  function byNext(a, b) {
+    const rank = {High: 0, Medium: 1, Low: 2};
+    const da = a.due_on ? String(a.due_on).slice(0, 10) : '9999';
+    const db = b.due_on ? String(b.due_on).slice(0, 10) : '9999';
+    return da < db ? -1 : da > db ? 1 : (rank[a.priority] || 1) - (rank[b.priority] || 1);
+  }
+
+  // ---------- your data (read only) ----------
+  async function getJson(url) {
+    try {
+      const res = await fetch(url, {credentials: 'same-origin'});
+      return res.status === 200 ? await res.json() : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  async function loadData() {
+    const got = await Promise.all([getJson('/api/items?limit=12&sort=newest'), getJson('/api/analyze/latest'), getJson('/api/tasks?status=open')]);
+    const items = (got[0] || []).filter(function (it) { return it.processing_status === 'ready'; }).map(function (it) {
+      const named = firstLine(it.title);
+      const fileLike = /\.(webm|wav|mp3|m4a|ogg|pdf|png|jpe?g|gif|webp)$/i.test(named);
+      const title = (!fileLike && named) || firstLine(it.raw_text) || firstLine(it.extracted_text) || (KIND[it.item_type] || ['Item'])[0];
+      return {kind: it.item_type, title: title, at: it.created_at};
+    });
+    const buckets = ((got[1] && got[1].buckets) || [])
+      .map(function (b) { return {name: b.name, notes: (b.notes || []).filter(function (n) { return firstLine(n.title); })}; })
+      .filter(function (b) { return b.notes.length; })
+      .sort(function (a, b) { return b.notes.length - a.notes.length; })
+      .slice(0, 3)
+      .map(function (b) { return {name: b.name, count: b.notes.length, titles: b.notes.slice(0, 4).map(function (n) { return firstLine(n.title); })}; });
+    const tasks = (got[2] || []).slice().sort(byNext);
+    const shown = buckets.reduce(function (n, b) { return n + b.titles.length; }, 0);
+    return {
+      items: items.length >= 4 ? items : SAMPLE.items,
+      buckets: buckets.length === 3 && shown >= 6 ? buckets : SAMPLE.buckets,
+      tasks: tasks.length >= 3 ? tasks : SAMPLE.tasks
+    };
+  }
+
+  // ---------- timing: one scroll timeline per chapter, across the whole time it is on screen ----------
+  // e = where the chapter finishes coming in (and pins), c = where it starts to leave.
+  function phases(run, still) {
+    const mk = function (e, c) {
+      return {e: e, c: c, E: function (x) { return x * e; }, M: function (x) { return e + x * (c - e); }, X: function (x) { return c + x * (1 - c); }};
+    };
+    if (still) return mk(0.25, 0.75);
+    const V = window.innerHeight, SH = run.ch.offsetHeight;
+    return mk(V / (SH + V), SH / (SH + V));
+  }
+  function timing(run) {
+    if (run.still || !useTimeline) return {duration: 1000, fill: 'both', easing: 'linear'};
+    if (!run.timeline) run.timeline = new ViewTimeline({subject: run.ch, axis: 'block'});
+    return {timeline: run.timeline, rangeStart: 'cover 0%', rangeEnd: 'cover 100%', fill: 'both', easing: 'linear'};
+  }
+  function play(run, node, frames, extra) {
+    let a;
+    try {
+      a = node.animate(frames, Object.assign(timing(run), extra));
+    } catch (e) {
+      useTimeline = false;
+      a = node.animate(frames, Object.assign(timing(run), extra));
+    }
+    if (run.still) { a.pause(); a.currentTime = run.P.M(1) * 1000; }
+    else if (!useTimeline) a.pause();
+    run.anims.push(a);
+  }
+
+  // Every chapter rises in tilted back like a page lifting off the desk, and falls away the same way
+  function frameMotion(run) {
+    const P = run.P;
+    play(run, run.frame, [
+      {offset: 0, transform: 'translateZ(-260px) rotateX(24deg)', easing: GLIDE},
+      {offset: P.E(1), transform: 'translateZ(0px) rotateX(0deg)'},
+      {offset: P.X(0), transform: 'translateZ(0px) rotateX(0deg)', easing: AWAY},
+      {offset: 1, transform: 'translateZ(-320px) rotateX(-20deg)'}
+    ]);
+    // the whole scene fades in as the chapter arrives and out as it leaves, so two chapters
+    // that overlap on screen for a moment never show on top of each other
+    play(run, run.scene, [
+      {offset: 0, opacity: 0},
+      {offset: P.E(0.8), opacity: 0, easing: GLIDE},
+      {offset: P.E(1), opacity: 1},
+      {offset: P.X(0), opacity: 1},
+      {offset: P.X(0.35), opacity: 0},
+      {offset: 1, opacity: 0}
+    ]);
+    play(run, run.copy, [
+      {offset: 0, opacity: 0, transform: 'translateY(40px)'},
+      {offset: P.E(0.8), opacity: 0, transform: 'translateY(40px)', easing: GLIDE},
+      {offset: P.E(1), opacity: 1, transform: 'translateY(0px)'},
+      {offset: P.X(0), opacity: 1, transform: 'translateY(0px)'},
+      {offset: P.X(0.3), opacity: 0, transform: 'translateY(-30px)'},
+      {offset: 1, opacity: 0, transform: 'translateY(-30px)'}
+    ]);
+    play(run, run.cta, [
+      {offset: 0, opacity: 0, transform: 'translateY(14px)'},
+      {offset: P.M(0.62), opacity: 0, transform: 'translateY(14px)', easing: GLIDE},
+      {offset: P.M(0.76), opacity: 1, transform: 'translateY(0px)'},
+      {offset: P.X(0.2), opacity: 1, transform: 'translateY(0px)'},
+      {offset: P.X(0.45), opacity: 0, transform: 'translateY(-10px)'},
+      {offset: 1, opacity: 0, transform: 'translateY(-10px)'}
+    ]);
+    // Visibility (so the button cannot be clicked or focused while it is invisible) runs as its own
+    // animation: mixing it into the one above would pull that motion off the compositor.
+    play(run, run.cta, [
+      {offset: 0, visibility: 'hidden'}, {offset: P.M(0.62), visibility: 'hidden'},
+      {offset: P.M(0.63), visibility: 'visible'}, {offset: P.X(0.44), visibility: 'visible'},
+      {offset: P.X(0.45), visibility: 'hidden'}, {offset: 1, visibility: 'hidden'}
+    ]);
+  }
+
+  // ---------- 02 Library: your latest captures wait face-down in one tidy stack under the grid. Each is
+  // lifted off the top, turns over in the air and lands in its place above, row by row. ----------
+  function buildLibrary(run, W, H, rnd) {
+    const P = run.P;
+    const cols = W >= 1180 ? 4 : 3;
+    const n = Math.min(data.items.length, cols * 2);
+    const CW = 236, CH = 124, GX = 18, GY = 16, DECK = 0.62;
+    const gridW = cols * CW + (cols - 1) * GX, gridH = 2 * CH + GY;
+    const top = run.top;
+    const deckY = top + gridH + 34 + (CH * DECK) / 2;
+
+    const ground = make('t-ground', '');
+    run.scene.append(ground);
+    const groundAt = 'translate3d(0px,' + (deckY + CH * DECK / 2 + 8).toFixed(1) + 'px,-40px)';
+    play(run, ground, [
+      {offset: 0, opacity: 0, transform: groundAt + ' scale(0.6)'},
+      {offset: P.E(1), opacity: 1, transform: groundAt + ' scale(1)'},
+      {offset: P.M(0.1), opacity: 1, transform: groundAt + ' scale(1)'},
+      {offset: P.M(0.5), opacity: 0, transform: groundAt + ' scale(0.5)'},
+      {offset: 1, opacity: 0, transform: groundAt + ' scale(0.5)'}
+    ]);
+
+    for (let i = 0; i < n; i++) {
+      const it = data.items[i];
+      const kind = KIND[it.kind] || KIND.text;
+      const col = i % cols, row = Math.floor(i / cols);
+      const tx = -gridW / 2 + CW / 2 + col * (CW + GX);
+      const ty = top + CH / 2 + row * (CH + GY);
+      const card = make('t-card',
+        '<div class="t-face t-front"><span class="t-kind"><i class="t-dot"></i><span></span></span><strong></strong><small></small></div>' +
+        '<div class="t-face t-back">' + MARK + '<span>life inbox</span></div>');
+      card.style.setProperty('--c', kind[1]);
+      card.querySelector('.t-kind span').textContent = kind[0];
+      card.querySelector('strong').textContent = it.title;
+      card.querySelector('small').textContent = shortDay(it.at);
+      run.scene.append(card);
+
+      // the stack: the first card to be dealt is on top
+      const sx = (rnd() - 0.5) * 6, sy = deckY - (n - 1 - i) * 1.6, sz = (n - i) * 2.5, sr = (rnd() - 0.5) * 4;
+      const inStack = at(sx, sy, sz, 14, 180, sr, DECK);
+      const s0 = 0.05 + i * 0.055, s1 = s0 + 0.15, s2 = s0 + 0.3;
+      const side = tx < 0 ? -1 : 1;
+      play(run, card, [
+        {offset: 0, transform: at(0, deckY + 50, sz - 60, 30, 180, 0, DECK * 0.8), easing: GLIDE},
+        {offset: P.E(1), transform: inStack},
+        {offset: P.M(s0), transform: inStack, easing: SWING},
+        // lifted off the top, still face-down
+        {offset: P.M(s0 + 0.05), transform: at(sx, sy - 34, sz + 90, 6, 180, sr * 0.5, DECK + 0.18), easing: SWING},
+        // edge-on in the middle of its flight, the moment it turns over
+        {offset: P.M(s1), transform: at(sx + (tx - sx) * 0.5, (sy + ty) / 2 - 20, 140, 8, 90, 0, 0.92), easing: GLIDE},
+        {offset: P.M(s2 - 0.03), transform: at(tx, ty - 6, 20, 0, -5 * side, 0, 1.02), easing: 'ease-out'},
+        {offset: P.M(s2), transform: at(tx, ty, 0, 0, 0, 0, 1)},
+        {offset: 1, transform: at(tx, ty, 0, 0, 0, 0, 1)}
+      ]);
+    }
+  }
+
+  // ---------- 03 Ask: the field lights up and the question is typed out letter by letter as you scroll, "Ask" is
+  // pressed, the inbox is read, the answer writes itself, and numbered notes arrive as its sources ----------
+  function buildAsk(run) {
+    const P = run.P;
+    const b = data.buckets[0];
+    const question = 'What’s in my ' + b.name + ' notes?';
+    const fy = run.top + 29;
+    const field = make('t-field', '<i class="t-fring"></i>' + SEARCH + '<span class="t-q"></span><b>Ask</b>');
+    const q = field.querySelector('.t-q');
+    const letters = Array.from(question).map(function (ch) {
+      const sp = document.createElement('span');
+      sp.textContent = ch === ' ' ? '\u00a0' : ch;
+      q.append(sp);
+      return sp;
+    });
+    const caret = make('t-caret', '<i></i>');
+    q.append(caret);
+    run.scene.append(field);
+    const place = function (dy, z, rx) { return at(0, fy + dy, z, rx, 0, 0); };
+    play(run, field, [
+      {offset: 0, opacity: 0, transform: place(50, -220, 38), easing: GLIDE},
+      {offset: P.M(0), opacity: 1, transform: place(0, 0, 0)},
+      {offset: 1, opacity: 1, transform: place(0, 0, 0)}
+    ]);
+    // the field glows while it is being typed in
+    play(run, field.querySelector('.t-fring'), [
+      {offset: 0, opacity: 0}, {offset: P.M(0.02), opacity: 1}, {offset: P.M(0.36), opacity: 1}, {offset: P.M(0.43), opacity: 0}, {offset: 1, opacity: 0}
+    ]);
+    // every letter appears at its own point of the scroll, and the caret travels with the typing
+    const T0 = 0.04, T1 = 0.34, step = (T1 - T0) / letters.length;
+    letters.forEach(function (sp, k) {
+      const t = T0 + k * step;
+      play(run, sp, [
+        {offset: 0, opacity: 0, transform: 'translateY(5px)'},
+        {offset: P.M(t), opacity: 0, transform: 'translateY(5px)'},
+        {offset: P.M(t + step * 1.6), opacity: 1, transform: 'translateY(0px)'},
+        {offset: 1, opacity: 1, transform: 'translateY(0px)'}
+      ]);
+    });
+    // the caret steps along with the letters
+    const frames = [{offset: 0, opacity: 0, transform: 'translate3d(0px,-50%,0px)'}];
+    letters.forEach(function (sp, k) {
+      frames.push({offset: P.M(T0 + k * step), opacity: 1, transform: 'translate3d(' + (sp.offsetLeft - 1) + 'px,-50%,0px)'});
+    });
+    const endX = letters.length ? letters[letters.length - 1].offsetLeft + letters[letters.length - 1].offsetWidth : 0;
+    frames.push({offset: P.M(T1), opacity: 1, transform: 'translate3d(' + endX + 'px,-50%,0px)'});
+    frames.push({offset: P.M(T1 + 0.04), opacity: 0, transform: 'translate3d(' + endX + 'px,-50%,0px)'});
+    frames.push({offset: 1, opacity: 0, transform: 'translate3d(' + endX + 'px,-50%,0px)'});
+    play(run, caret, frames);
+    // "Ask" is pressed
+    play(run, field.querySelector('b'), [
+      {offset: 0, transform: 'scale(1)'}, {offset: P.M(0.36), transform: 'scale(1)', easing: 'ease-out'},
+      {offset: P.M(0.385), transform: 'scale(0.9)', easing: 'ease-out'}, {offset: P.M(0.42), transform: 'scale(1)'}, {offset: 1, transform: 'scale(1)'}
+    ]);
+
+    const ay = fy + 29 + 20;
+
+    // the inbox is read
+    const think = make('t-think', '<span><i></i><i></i><i></i></span><em>Reading ' + (b.count + 17) + ' notes</em>');
+    run.scene.append(think);
+    const thinkAt = function (dy) { return at(0, ay + 26 + dy, 0, 0, 0, 0); };
+    play(run, think, [
+      {offset: 0, opacity: 0, transform: thinkAt(8)}, {offset: P.M(0.4), opacity: 0, transform: thinkAt(8), easing: GLIDE},
+      {offset: P.M(0.44), opacity: 1, transform: thinkAt(0)}, {offset: P.M(0.5), opacity: 1, transform: thinkAt(0)},
+      {offset: P.M(0.54), opacity: 0, transform: thinkAt(-6)}, {offset: 1, opacity: 0, transform: thinkAt(-6)}
+    ]);
+
+    // the answer card swings up
+    const answer = make('t-answer', '<em>' + SPARK + 'Answer</em><p></p>');
+    const parts = [
+      {t: b.count + ' notes in ' + b.name + '. Including '},
+      {t: '“' + clip(b.titles[0], 40) + '”', mark: true, n: 1}
+    ];
+    if (b.titles[1]) { parts.push({t: ' and '}); parts.push({t: '“' + clip(b.titles[1], 40) + '”', mark: true, n: 2}); }
+    parts.push({t: '.'});
+    const para = answer.querySelector('p');
+    const wordEls = [];
+    parts.forEach(function (part) {
+      // quoted note titles are simply set a little bolder, each followed by a numbered marker for its source
+      const host = part.mark ? document.createElement('span') : para;
+      if (part.mark) { host.className = 't-mark'; para.append(host); }
+      part.t.split(/(\s+)/).forEach(function (piece) {
+        if (!piece) return;
+        if (/^\s+$/.test(piece)) { host.append(document.createTextNode(' ')); return; }
+        const sp = document.createElement('span');
+        sp.className = 't-w';
+        sp.textContent = piece;
+        host.append(sp);
+        wordEls.push(sp);
+      });
+      if (part.n) {
+        const cite = document.createElement('span');
+        cite.className = 't-w t-cite';
+        cite.textContent = String(part.n);
+        para.append(cite);
+        wordEls.push(cite);
+      }
+    });
+    run.scene.append(answer);
+    play(run, answer, [
+      {offset: 0, opacity: 0, transform: at(0, ay + 30, 0, -72, 0, 0)},
+      {offset: P.M(0.48), opacity: 0, transform: at(0, ay + 30, 0, -72, 0, 0), easing: GLIDE},
+      {offset: P.M(0.58), opacity: 1, transform: at(0, ay, 0, 0, 0, 0)},
+      {offset: 1, opacity: 1, transform: at(0, ay, 0, 0, 0, 0)}
+    ]);
+    // ...and writes itself, word by word
+    wordEls.forEach(function (w, k) {
+      const w0 = 0.56 + k * (0.2 / wordEls.length);
+      play(run, w, [
+        {offset: 0, opacity: 0, transform: 'translateY(6px)'}, {offset: P.M(w0), opacity: 0, transform: 'translateY(6px)'},
+        {offset: P.M(w0 + 0.03), opacity: 1, transform: 'translateY(0px)'}, {offset: 1, opacity: 1, transform: 'translateY(0px)'}
+      ]);
+    });
+
+    // the notes it came from: real-looking cards, numbered to match the answer, joined to it by a thread of light
+    const SW = 268, SH = 92, SG = 18;
+    const srcs = b.titles.slice(0, 2);
+    const totalW = srcs.length * SW + (srcs.length - 1) * SG;
+    const answerBottom = ay + answer.offsetHeight;
+    const sy = answerBottom + 26 + SH / 2;
+    srcs.forEach(function (t, j) {
+      const cx = -totalW / 2 + SW / 2 + j * (SW + SG);
+      const s0 = 0.74 + j * 0.05;
+      const hit = data.items.find(function (it) { return it.title && (it.title.indexOf(t.slice(0, 12)) === 0 || t.indexOf(it.title.slice(0, 12)) === 0); });
+      const kind = KIND[hit ? hit.kind : 'text'] || KIND.text;
+      const link = make('t-link', '<i></i>');
+      run.scene.append(link);
+      const linkAt = function (sc) { return at(cx, answerBottom + 13, 0, 0, 0, 0) + ' scaleY(' + sc + ')'; };
+      play(run, link, [
+        {offset: 0, opacity: 0, transform: linkAt(0)}, {offset: P.M(s0), opacity: 0, transform: linkAt(0), easing: GLIDE},
+        {offset: P.M(s0 + 0.04), opacity: 1, transform: linkAt(1)}, {offset: 1, opacity: 1, transform: linkAt(1)}
+      ]);
+      const src = make('t-src', '<span class="t-no"></span><span class="t-skind"><i class="t-dot"></i><span></span></span><strong></strong><small></small><i class="t-ring"></i>');
+      src.style.setProperty('--c', kind[1]);
+      src.querySelector('.t-no').textContent = String(j + 1);
+      src.querySelector('.t-skind span').textContent = kind[0];
+      src.querySelector('strong').textContent = t;
+      src.querySelector('small').textContent = (hit ? shortDay(hit.at) + ' · ' : '') + b.name;
+      run.scene.append(src);
+      const srcAt = function (dy, z, ry) { return at(cx, sy + dy, z, 0, ry, 0); };
+      play(run, src, [
+        {offset: 0, opacity: 0, transform: srcAt(30, -420, j ? 40 : -40)}, {offset: P.M(s0 + 0.02), opacity: 0, transform: srcAt(30, -420, j ? 40 : -40), easing: GLIDE},
+        {offset: P.M(s0 + 0.14), opacity: 1, transform: srcAt(-3, 12, 0), easing: 'ease-out'},
+        {offset: P.M(s0 + 0.17), opacity: 1, transform: srcAt(0, 0, 0)}, {offset: 1, opacity: 1, transform: srcAt(0, 0, 0)}
+      ]);
+      // a brief glow as each note is found
+      play(run, src.querySelector('.t-ring'), [
+        {offset: 0, opacity: 0}, {offset: P.M(s0 + 0.13), opacity: 0}, {offset: P.M(s0 + 0.17), opacity: 1}, {offset: P.M(s0 + 0.27), opacity: 0}, {offset: 1, opacity: 0}
+      ]);
+    });
+  }
+
+  // ---------- 04 Organize: the mess flies into topic columns ----------
+  function buildOrganize(run, W, H, rnd) {
+    const P = run.P;
+    const TW = 232, TH = 58, GX = 28, GY = 10, HH = 34;
+    const groups = data.buckets;
+    const rows = Math.max.apply(null, groups.map(function (g) { return g.titles.length; }));
+    const blockW = groups.length * TW + (groups.length - 1) * GX;
+    const top = run.cy - (HH + rows * TH + (rows - 1) * GY) / 2;
+    let order = 0;
+    // the mess, kept tidy: every note sits smaller, one per cell of a compact even grid, each tilted the same
+    // gentle amount (never dead straight), so it reads as scattered without gaps, heaps or touching
+    const total = groups.reduce(function (n, g) { return n + g.titles.length; }, 0);
+    const SMALL = 0.78;
+    const gc = total <= 12 ? 4 : total <= 15 ? 5 : 6, gr = Math.ceil(total / gc);
+    const cellW = TW * SMALL + 56, cellH = TH * SMALL + 44;
+    const areaW = gc * cellW, areaH = gr * cellH;
+    const areaTop = run.top + (run.h - areaH) / 2;
+    const spots = [];
+    for (let q = 0; q < gc * gr; q++) {
+      const lastRow = Math.floor(q / gc) === gr - 1;
+      const inLast = total - (gr - 1) * gc;                      // a short last row is centred
+      const col = q % gc + (lastRow && inLast < gc ? (gc - inLast) / 2 : 0);
+      spots.push({
+        x: -areaW / 2 + cellW * (col + 0.5) + (rnd() - 0.5) * 12,
+        y: areaTop + cellH * (Math.floor(q / gc) + 0.5) + (rnd() - 0.5) * 8,
+        par: (q % gc + Math.floor(q / gc)) % 2
+      });
+    }
+    spots.length = total;
+    // which note takes which cell is shuffled, so colours never line up
+    for (let q = spots.length - 1; q > 0; q--) { const w = Math.floor(rnd() * (q + 1)); const t = spots[q]; spots[q] = spots[w]; spots[w] = t; }
+    // a really messy desk: half the notes lean left and half lean right, in varied amounts, and their 3D turn
+    // goes either way too, so no two neighbours agree
+    // like a chessboard: neighbours always lean opposite ways (so the left column leans left as often as right),
+    // with the odd one flipped for good measure
+    const lean = [], turn = [];
+    for (let q = 0; q < total; q++) {
+      const flip = rnd() < 0.14 ? -1 : 1;
+      lean.push((spots[q].par ? 1 : -1) * flip);
+      turn.push((spots[q].par ? -1 : 1) * (rnd() < 0.3 ? -1 : 1));
+    }
+    groups.forEach(function (g, c) {
+      const color = COLUMN[c % COLUMN.length];
+      const cx = -blockW / 2 + TW / 2 + c * (TW + GX);
+      const head = make('t-head', '<i class="t-dot"></i><span></span><b></b>');
+      head.style.setProperty('--c', color);
+      head.children[1].textContent = g.name;
+      head.children[2].textContent = g.count;
+      run.scene.append(head);
+      const hy = top + HH / 2;
+      play(run, head, [
+        {offset: 0, opacity: 0, transform: at(cx, hy + 12, 0, 0, 0, 0)},
+        {offset: P.M(0.5), opacity: 0, transform: at(cx, hy + 12, 0, 0, 0, 0), easing: GLIDE},
+        {offset: P.M(0.62), opacity: 1, transform: at(cx, hy, 0, 0, 0, 0)},
+        {offset: 1, opacity: 1, transform: at(cx, hy, 0, 0, 0, 0)}
+      ]);
+      g.titles.forEach(function (title, r) {
+        const k = order++;
+        const tile = make('t-tile', '<i class="t-dot"></i><span></span>');
+        tile.style.setProperty('--c', color);
+        tile.lastChild.textContent = title;
+        run.scene.append(tile);
+        const tx = cx, ty = top + HH + r * (TH + GY) + TH / 2;
+        const cell = spots[k];
+        const sx = cell.x, sy = cell.y;
+        const sz = -10 + (rnd() - 0.5) * 24;
+        const rz = lean[k] * (3 + rnd() * 8), ry = turn[k] * (2 + rnd() * 7), rx = (rnd() - 0.5) * 8;
+        const sc = SMALL + (rnd() - 0.5) * 0.08;
+        const o = 0.92;
+        const dx = sx, dy = sy - 22, dz = sz + 70;
+        // one after another, so only a few are ever in the air at once and none pile up
+        const land = 0.34 + k * 0.034;
+        const depart = land - 0.2;
+        play(run, tile, [
+          {offset: 0, opacity: 0, transform: at(sx, sy + 40, sz - 120, rx, ry, rz, sc)},
+          {offset: P.E(0.7), opacity: o, transform: at(sx, sy, sz, rx, ry, rz, sc)},
+          // it drifts a little to its own side while it waits
+          {offset: P.M(depart / 2), opacity: o, transform: at(sx + lean[k] * 7, sy + (k % 3 - 1) * 4, sz + 10, rx, ry, rz * 1.3, sc), easing: SWING},
+          {offset: P.M(depart), opacity: o, transform: at(sx, sy, sz, rx, ry, rz, sc), easing: SWING},
+          {offset: P.M(depart + 0.04), opacity: 1, transform: at(dx, dy, dz, rx * 0.6, ry * 0.6, rz * 0.6, sc + 0.08), easing: SWING},
+          {offset: P.M((depart + land) / 2 + 0.02), opacity: 1, transform: at(dx + (tx - dx) * 0.55, dy + (ty - dy) * 0.55 - 16, 40 + (k % 4) * 18, rx * 0.15, ry * 0.15, rz * 0.2, 0.94), easing: GLIDE},
+          {offset: P.M(land - 0.03), opacity: 1, transform: at(tx, ty - 7, 22, 0, 0, 0, 1.01), easing: 'ease-out'},
+          {offset: P.M(land), opacity: 1, transform: at(tx, ty, 0, 0, 0, 0, 1)},
+          {offset: 1, opacity: 1, transform: at(tx, ty, 0, 0, 0, 0, 1)}
+        ]);
+        // its coloured dot gives a small pulse as the note lands
+        play(run, tile.querySelector('.t-dot'), [
+          {offset: 0, transform: 'scale(1)'}, {offset: P.M(land - 0.01), transform: 'scale(1)', easing: 'ease-out'},
+          {offset: P.M(land + 0.02), transform: 'scale(1.7)', easing: 'ease-in-out'}, {offset: P.M(land + 0.06), transform: 'scale(1)'}, {offset: 1, transform: 'scale(1)'}
+        ]);
+      });
+    });
+    const glow = make('t-glow', '');
+    run.scene.append(glow);
+    play(run, glow, [
+      {offset: 0, opacity: 0, transform: 'translateY(' + (H * 0.14 + H * 0.2).toFixed(0) + 'px) scale(0.92)'},
+      {offset: P.M(0.4), opacity: 0, transform: 'translateY(' + (H * 0.14 + H * 0.2).toFixed(0) + 'px) scale(0.92)', easing: GLIDE},
+      {offset: P.M(0.85), opacity: 1, transform: 'translateY(' + (H * 0.14).toFixed(0) + 'px) scale(1)'},
+      {offset: 1, opacity: 1, transform: 'translateY(' + (H * 0.14).toFixed(0) + 'px) scale(1)'}
+    ]);
+    // the heading itself changes its mind: "Life is messy." becomes "Your inbox, sorted."
+    const a = run.copy.querySelector('.tt-a'), b = run.copy.querySelector('.tt-b');
+    play(run, a, [
+      {offset: 0, opacity: 1, transform: 'translateY(0px)'}, {offset: P.M(0.22), opacity: 1, transform: 'translateY(0px)'},
+      {offset: P.M(0.32), opacity: 0, transform: 'translateY(-16px)'}, {offset: 1, opacity: 0, transform: 'translateY(-16px)'}
+    ]);
+    play(run, b, [
+      {offset: 0, opacity: 0, transform: 'translateY(16px)'}, {offset: P.M(0.34), opacity: 0, transform: 'translateY(16px)'},
+      {offset: P.M(0.44), opacity: 1, transform: 'translateY(0px)'}, {offset: 1, opacity: 1, transform: 'translateY(0px)'}
+    ]);
+  }
+
+  // ---------- 05 Today: the Day Rise sun comes up while the day's first things are dealt in ----------
+  function buildToday(run) {
+    const P = run.P;
+    const list = data.tasks.slice(0, 3);
+    const leftW = 360, rightW = 320, GAP = 56;
+    const total = leftW + GAP + rightW;
+    const leftX = -total / 2 + leftW / 2, rightX = total / 2 - rightW / 2;
+    const horizonY = run.cy + 60;
+
+    const box = make('t-sunbox', '<div class="t-sun"></div><i class="t-ray"></i><i class="t-ray"></i><i class="t-ray"></i>');
+    run.scene.append(box);
+    box.style.transform = at(leftX, horizonY, 0, 0, 0, 0);
+    play(run, box.querySelector('.t-sun'), [
+      {offset: 0, transform: 'translateY(210px)'}, {offset: P.M(0), transform: 'translateY(210px)', easing: GLIDE},
+      {offset: P.M(0.4), transform: 'translateY(84px)'}, {offset: 1, transform: 'translateY(84px)'}
+    ]);
+    Array.from(box.querySelectorAll('.t-ray')).forEach(function (ray, j) {
+      const angle = (j - 1) * 45;
+      const base = 'rotate(' + angle + 'deg) translateY(-92px)';
+      ray.style.top = (84 + 75 - 26) + 'px';   // its foot sits on the sun's centre
+      const s0 = 0.4 + j * 0.04;
+      play(run, ray, [
+        {offset: 0, opacity: 0, transform: base + ' scaleY(0)'}, {offset: P.M(s0), opacity: 0, transform: base + ' scaleY(0)', easing: GLIDE},
+        {offset: P.M(s0 + 0.1), opacity: 1, transform: base + ' scaleY(1)'}, {offset: 1, opacity: 1, transform: base + ' scaleY(1)'}
+      ]);
+    });
+    const line = make('t-horizon', '');
+    run.scene.append(line);
+    play(run, line, [
+      {offset: 0, opacity: 0, transform: at(leftX, horizonY, 0, 0, 0, 0) + ' scaleX(0)'},
+      {offset: P.E(0.5), opacity: 0, transform: at(leftX, horizonY, 0, 0, 0, 0) + ' scaleX(0)', easing: GLIDE},
+      {offset: P.M(0.1), opacity: 1, transform: at(leftX, horizonY, 0, 0, 0, 0) + ' scaleX(1)'},
+      {offset: 1, opacity: 1, transform: at(leftX, horizonY, 0, 0, 0, 0) + ' scaleX(1)'}
+    ]);
+
+    const CH = 84, GY = 12;
+    const top = run.cy - (list.length * CH + (list.length - 1) * GY) / 2;
+    list.forEach(function (t, j) {
+      const due = dueLabel(t);
+      const card = make('t-focus', '<em><i class="t-dot"></i><span></span></em><strong></strong>');
+      // tinted by priority, like the cards on the Today page; the day itself keeps its own colour
+      card.style.setProperty('--c', PRIORITY[t.priority] || PRIORITY.Medium);
+      card.style.setProperty('--due', due[1]);
+      // a soft wash of the task's priority colour: High is red, Medium amber, Low green
+      card.style.setProperty('--tint', PRIORITY[t.priority] || PRIORITY.Medium);
+      card.querySelector('em span').textContent = due[0] + ' · ' + (t.priority || 'Medium') + ' priority';
+      card.querySelector('strong').textContent = t.text;
+      run.scene.append(card);
+      const y = top + CH / 2 + j * (CH + GY);
+      const s0 = 0.3 + j * 0.08;
+      play(run, card, [
+        {offset: 0, opacity: 0, transform: at(rightX + 240, y, -240, 0, -50, 0)},
+        {offset: P.M(s0), opacity: 0, transform: at(rightX + 240, y, -240, 0, -50, 0), easing: GLIDE},
+        {offset: P.M(s0 + 0.17), opacity: 1, transform: at(rightX - 10, y, 14, 0, 4, 0), easing: 'ease-out'},
+        {offset: P.M(s0 + 0.2), opacity: 1, transform: at(rightX, y, 0, 0, 0, 0)},
+        {offset: 1, opacity: 1, transform: at(rightX, y, 0, 0, 0, 0)}
+      ]);
+    });
+  }
+
+  // ---------- 06 Tasks: your list is dealt in, the first two are ticked off one after another (the box fills,
+  // the check pops, the text is struck through, the row eases away), the rest glide up, and the next task is marked ----------
+  function buildTasks(run) {
+    const P = run.P;
+    const SMOOTH = 'cubic-bezier(0.4, 0, 0.2, 1)';
+    const list = data.tasks.slice(0, 4);
+    const RH = 52, GAP = 8, HEAD = 64, DONE = 2;
+    const top = run.top;
+    const rowY = function (slot) { return top + HEAD + RH / 2 + slot * (RH + GAP); };
+    const done = [0.3, 0.56];             // when each of the first two is completed
+
+    // a header with the running count and a progress bar
+    const head = make('t-prog', '<div class="t-prog-top"><span>Your tasks</span><b></b></div><div class="t-prog-bar"><i></i></div>');
+    const counts = [];
+    for (let n = 0; n <= DONE; n++) {
+      const sp = document.createElement('span');
+      sp.textContent = n + ' of ' + list.length + ' done';
+      head.querySelector('b').append(sp);
+      counts.push(sp);
+    }
+    run.scene.append(head);
+    const headAt = function (dy) { return at(0, top + 18 + dy, 0, 0, 0, 0); };
+    play(run, head, [
+      {offset: 0, opacity: 0, transform: headAt(20)}, {offset: P.E(1), opacity: 0, transform: headAt(20), easing: GLIDE},
+      {offset: P.M(0.08), opacity: 1, transform: headAt(0)}, {offset: 1, opacity: 1, transform: headAt(0)}
+    ]);
+    // the count: each number crossfades into the next
+    counts.forEach(function (sp, n) {
+      const frames = [{offset: 0, opacity: n === 0 ? 1 : 0}];
+      if (n > 0) { frames.push({offset: P.M(done[n - 1] + 0.07), opacity: 0, easing: SMOOTH}, {offset: P.M(done[n - 1] + 0.12), opacity: 1}); }
+      if (n < DONE) { frames.push({offset: P.M(done[n] + 0.07), opacity: 1, easing: SMOOTH}, {offset: P.M(done[n] + 0.12), opacity: 0}); }
+      frames.push({offset: 1, opacity: frames[frames.length - 1].opacity});
+      play(run, sp, frames);
+    });
+    const fill = head.querySelector('.t-prog-bar i');
+    const bar = function (f) { return 'scaleX(' + f + ')'; };
+    play(run, fill, [
+      {offset: 0, transform: bar(0)},
+      {offset: P.M(done[0] + 0.05), transform: bar(0), easing: SMOOTH}, {offset: P.M(done[0] + 0.16), transform: bar(1 / list.length)},
+      {offset: P.M(done[1] + 0.05), transform: bar(1 / list.length), easing: SMOOTH}, {offset: P.M(done[1] + 0.16), transform: bar(2 / list.length)},
+      {offset: 1, transform: bar(2 / list.length)}
+    ]);
+
+    list.forEach(function (t, i) {
+      const row = make('t-row', '<i class="t-box"><i class="t-fillc"></i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg></i><span class="t-rt"></span><b></b><i class="t-strike"></i>' +
+        (i === DONE ? '<i class="t-ring"></i><i class="t-tag">' + SPARK + '</i>' : ''));
+      row.style.setProperty('--c', PRIORITY[t.priority] || PRIORITY.Medium);
+      row.querySelector('.t-rt').textContent = t.text;
+      row.querySelector('b').textContent = t.priority || 'Medium';
+      run.scene.append(row);
+
+      // dealt in from the depth, one after another
+      const en0 = 0.03 + i * 0.04, en1 = en0 + 0.14;
+      let cur = {o: 0, x: 0, slot: i, dy: 46, z: -320, rx: 34};
+      const tf = function (c) { return at(c.x, rowY(c.slot) + c.dy, c.z, c.rx, 0, 0); };
+      const frames = [{offset: 0, opacity: cur.o, transform: tf(cur)}];
+      // every move is a hold up to its start, then a smooth glide to the next state
+      const move = function (t0, t1, next, ease) {
+        frames.push({offset: P.M(t0), opacity: cur.o, transform: tf(cur), easing: ease || SMOOTH});
+        cur = Object.assign({}, cur, next);
+        frames.push({offset: P.M(t1), opacity: cur.o, transform: tf(cur)});
+      };
+      move(en0, en1, {o: 1, dy: 0, z: 0, rx: 0}, GLIDE);
+      for (let j = 0; j < DONE; j++) {
+        if (i === j) {
+          // completed: it dims, then eases away to the left
+          move(done[j] + 0.06, done[j] + 0.12, {o: 0.5, z: -10}, 'ease-out');
+          move(done[j] + 0.13, done[j] + 0.25, {o: 0, x: -64, z: -50}, SMOOTH);
+        } else if (i > j) {
+          // the rows below glide up to close the gap
+          move(done[j] + 0.13, done[j] + 0.27, {slot: cur.slot - 1}, SMOOTH);
+        }
+      }
+      frames.push({offset: 1, opacity: cur.o, transform: tf(cur)});
+      play(run, row, frames);
+
+      if (i < DONE) {
+        const c = done[i];
+        const POP = 'cubic-bezier(0.2, 0.9, 0.3, 1.35)';
+        play(run, row.querySelector('.t-fillc'), [
+          {offset: 0, transform: 'scale(0)'}, {offset: P.M(c), transform: 'scale(0)', easing: POP},
+          {offset: P.M(c + 0.06), transform: 'scale(1)'}, {offset: 1, transform: 'scale(1)'}
+        ]);
+        play(run, row.querySelector('.t-box svg'), [
+          {offset: 0, transform: 'scale(0)'}, {offset: P.M(c + 0.025), transform: 'scale(0)', easing: POP},
+          {offset: P.M(c + 0.085), transform: 'scale(1)'}, {offset: 1, transform: 'scale(1)'}
+        ]);
+        play(run, row.querySelector('.t-strike'), [
+          {offset: 0, transform: 'scaleX(0)'}, {offset: P.M(c + 0.05), transform: 'scaleX(0)', easing: SMOOTH},
+          {offset: P.M(c + 0.13), transform: 'scaleX(1)'}, {offset: 1, transform: 'scaleX(1)'}
+        ]);
+      }
+      if (i === DONE) {
+        const lit = done[DONE - 1] + 0.2;
+        play(run, row.querySelector('.t-ring'), [
+          {offset: 0, opacity: 0}, {offset: P.M(lit), opacity: 0, easing: SMOOTH}, {offset: P.M(lit + 0.1), opacity: 1}, {offset: 1, opacity: 1}
+        ]);
+        play(run, row.querySelector('.t-tag'), [
+          {offset: 0, opacity: 0, transform: 'scale(0.4)'}, {offset: P.M(lit + 0.02), opacity: 0, transform: 'scale(0.4)', easing: 'cubic-bezier(0.2, 0.9, 0.3, 1.4)'},
+          {offset: P.M(lit + 0.1), opacity: 1, transform: 'scale(1)'}, {offset: 1, opacity: 1, transform: 'scale(1)'}
+        ]);
+      }
+    });
+  }
+
+  const BUILD = {library: buildLibrary, ask: buildAsk, organize: buildOrganize, today: buildToday, tasks: buildTasks};
+
+  // Heading, scene and button sit as one group in the middle of the screen with even gaps,
+  // so a tall window never opens a hole between the words and the moving cards.
+  const CONTENT_H = {library: 372, ask: 336, organize: 296, today: 276, tasks: 296};
+  const GAP_TOP = 52, GAP_BOTTOM = 40, NAV_CLEAR = 88;
+  function layout(run, H) {
+    const copyH = run.copy.offsetHeight;
+    const ctaH = run.cta.offsetHeight || 46;
+    const h = CONTENT_H[run.view];
+    const start = Math.max(NAV_CLEAR, (H - (copyH + GAP_TOP + h + GAP_BOTTOM + ctaH)) / 2);
+    run.copy.style.top = start.toFixed(0) + 'px';
+    run.cta.style.top = (start + copyH + GAP_TOP + h + GAP_BOTTOM).toFixed(0) + 'px';
+    run.cta.style.bottom = 'auto';
+    run.top = start + copyH + GAP_TOP - H / 2;   // top of the scene, measured from the stage's middle
+    run.h = h;
+    run.cy = run.top + h / 2;
+    run.avail = h + 140;
+  }
+
+  function buildAll() {
+    const still = calm.matches;
+    tour.classList.toggle('is-still', still);
+    runs.forEach(function (run) {
+      run.anims.forEach(function (a) { a.cancel(); });
+      run.anims = [];
+      run.scene.replaceChildren();
+    });
+    const W = runs[0].stage.clientWidth, H = runs[0].stage.clientHeight;
+    if (!W || !H) return;
+    runs.forEach(function (run, i) {
+      run.still = still;
+      run.P = phases(run, still);
+      layout(run, H);
+      frameMotion(run);
+      BUILD[run.view](run, W, H, seeded(7 + i));
+    });
+    if (!useTimeline && !still) drive();
+  }
+
+  // Without scroll timelines: one update per frame while scrolling
+  let ticking = false;
+  function drive() {
+    ticking = false;
+    const V = window.innerHeight;
+    runs.forEach(function (run) {
+      const r = run.ch.getBoundingClientRect();
+      const p = (V - r.top) / (r.height + V);
+      if (p < -0.1 || p > 1.1) return;
+      const t = Math.min(1, Math.max(0, p)) * 1000;
+      run.anims.forEach(function (a) { a.currentTime = t; });
+    });
+  }
+  window.addEventListener('scroll', function () {
+    if (useTimeline || ticking || tour.hidden || calm.matches) return;
+    ticking = true;
+    requestAnimationFrame(drive);
+  }, {passive: true});
+
+  // The navbar pill follows whichever chapter is in the middle of the screen
+  if ('IntersectionObserver' in window) {
+    const onScreen = new Set();
+    const spy = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) { if (e.isIntersecting) onScreen.add(e.target); else onScreen.delete(e.target); });
+      const current = runs.find(function (run) { return onScreen.has(run.ch); });
+      if (window.lifeInboxSpy) window.lifeInboxSpy(current && !tour.hidden ? current.view : null);
+    }, {rootMargin: '-50% 0px -50% 0px'});
+    runs.forEach(function (run) { spy.observe(run.ch); });
+  }
+
+  // The whole scene leans a little toward the pointer, so the depth is felt even while still
+  let pointer = null;
+  tour.addEventListener('pointermove', function (e) {
+    if (calm.matches) return;
+    const queued = pointer;
+    pointer = e;
+    if (queued) return;
+    requestAnimationFrame(function () {
+      tour.style.setProperty('--mx', (pointer.clientX / window.innerWidth - 0.5).toFixed(3));
+      tour.style.setProperty('--my', (pointer.clientY / window.innerHeight - 0.5).toFixed(3));
+      pointer = null;
+    });
+  }, {passive: true});
+  tour.addEventListener('pointerleave', function () {
+    tour.style.setProperty('--mx', '0');
+    tour.style.setProperty('--my', '0');
+  });
+
+  const back = document.getElementById('tourTop');
+  if (back) back.addEventListener('click', function () {
+    window.scrollTo({top: 0, behavior: calm.matches ? 'auto' : 'smooth'});
+    setTimeout(function () {
+      const note = document.getElementById('noteText');
+      if (note) note.focus({preventScroll: true});
+    }, calm.matches ? 0 : 700);
+  });
+
+  // The tour spans the whole window, not just the 780px column it sits in
+  function fit() {
+    const column = tour.parentElement.getBoundingClientRect();
+    tour.style.setProperty('--tw', document.documentElement.clientWidth + 'px');
+    tour.style.setProperty('--tml', (-column.left).toFixed(1) + 'px');
+  }
+  let pending = 0;
+  function schedule() {
+    clearTimeout(pending);
+    pending = setTimeout(function () {
+      if (tour.hidden || !runs[0].stage.clientWidth) return;
+      fit();
+      const key = [runs[0].stage.clientWidth, runs[0].stage.clientHeight, window.innerHeight, calm.matches, JSON.stringify(data)].join('|');
+      if (key === builtKey) return;
+      builtKey = key;
+      buildAll();
+    }, 120);
+  }
+  async function refresh() {
+    tour.hidden = !wide.matches;
+    if (tour.hidden) return;
+    data = await loadData();
+    schedule();
+  }
+
+  wide.addEventListener('change', refresh);
+  calm.addEventListener('change', schedule);
+  window.addEventListener('resize', schedule);
+  if ('ResizeObserver' in window) new ResizeObserver(schedule).observe(runs[0].stage);
+  // Coming back to Capture picks up anything new
+  window.addEventListener('hashchange', function () {
+    if (!location.hash || location.hash === '#capture') refresh();
+  });
+  refresh();
+})();

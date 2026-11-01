@@ -371,3 +371,119 @@ def test_items_can_be_filtered_to_one_local_day_and_counted_per_day(env):
     counts = client.get("/api/items/calendar?month=2026-10&tz_offset=-330").json()["days"]
     assert counts == {"2026-10-29": 1, "2026-10-30": 1, "2026-10-12": 1}
     assert client.get("/api/items/calendar?month=2026-13").status_code == 422
+
+
+def test_topics_flag_the_ones_you_made_and_removed_ones_disappear(env):
+    client, _ = env
+    topics = client.get("/api/topics").json()
+    assert topics and not any(t["is_custom"] for t in topics)
+
+    created = client.post("/api/topics", json={"name": "Insurance"}).json()
+    assert created["is_custom"] is True
+    listed = {t["name"]: t for t in client.get("/api/topics").json()}
+    assert listed["Insurance"]["is_custom"] is True
+    assert listed["Work"]["is_custom"] is False
+    assert client.post("/api/topics", json={"name": "work"}).status_code == 409  # same name, different case
+
+    assert client.patch(f"/api/topics/{created['id']}", json={"archived": True}).status_code == 200
+    assert "Insurance" not in [t["name"] for t in client.get("/api/topics").json()]
+
+
+def test_topic_suggestions_use_the_model_when_a_key_is_set_and_fall_back_when_it_fails(env, monkeypatch):
+    client, _ = env
+    for i in range(4):
+        client.post("/api/items", json={"raw_text": f"Plan the Goa trip, day {i}"})
+    ids = [n["id"] for n in client.get("/api/items?limit=50").json()]
+
+    import app.main as main
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    calls = []
+
+    def fake(notes, existing, limit=4):
+        calls.append(len(notes))
+        return [{"name": "Trips", "item_ids": ids[:3]}]
+
+    monkeypatch.setattr(main, "suggest_topics_with_openai", fake)
+    got = client.get("/api/topics/suggestions").json()
+    assert got == [{"name": "Trips", "item_count": 3, "item_ids": ids[:3]}]
+
+    monkeypatch.setattr(main, "suggest_topics_with_openai", lambda *a, **k: None)
+    assert isinstance(client.get("/api/topics/suggestions").json(), list)  # local fallback, no crash
+
+
+def test_ai_topic_suggestions_are_validated_and_cached(monkeypatch):
+    import json
+    import app.organizer as organizer
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    organizer._SUGGESTION_CACHE.clear()
+    notes = [{"id": i, "text": f"trip {i}"} for i in range(1, 6)]
+    calls = []
+
+    class FakeResponse:
+        output_text = json.dumps({"suggestions": [
+            {"name": "Trips", "note_ids": [1, 2, 3, 99]},   # 99 is not a real note
+            {"name": "Work", "note_ids": [1, 2, 3]},         # already a topic
+            {"name": "Tiny", "note_ids": [1, 2]},            # fewer than 3 notes
+        ]})
+
+    class FakeClient:
+        class responses:
+            @staticmethod
+            def create(**kwargs):
+                calls.append(1)
+                return FakeResponse()
+
+    import openai
+    monkeypatch.setattr(openai, "OpenAI", lambda: FakeClient())
+    got = organizer.suggest_topics_with_openai(notes, ["Work"])
+    assert got == [{"name": "Trips", "item_ids": [1, 2, 3]}]
+    organizer.suggest_topics_with_openai(notes, ["Work"])
+    assert len(calls) == 1  # second call came from the cache
+    organizer._SUGGESTION_CACHE.clear()
+
+
+_LONG_TEXT = (
+    "The quarterly review covered three things. Revenue grew twelve percent compared with the last quarter, "
+    "mostly because the renewals team closed the large contracts early. Hiring slowed down on purpose, and the "
+    "team agreed to wait until the budget review on 15 November before opening new roles. The biggest risk is "
+    "the vendor migration, which depends on a security audit that has not been scheduled yet. Everyone should send "
+    "their migration estimates to Priya before Friday so the plan can be finalised."
+)
+
+
+def test_summary_is_made_kept_apart_and_cleared_when_the_text_changes(env):
+    client, _ = env
+    short = client.post("/api/items", json={"raw_text": "Buy milk"}).json()
+    assert client.post(f"/api/items/{short['id']}/summary").status_code == 422  # already short
+
+    note = client.post("/api/items", json={"raw_text": _LONG_TEXT}).json()
+    done = client.post(f"/api/items/{note['id']}/summary")
+    assert done.status_code == 200
+    body = done.json()
+    bullets = [line for line in body["ai_description"].splitlines() if line.startswith("- ")]
+    assert 1 <= len(bullets) <= 4
+    assert body["raw_text"] == _LONG_TEXT          # the original is untouched
+    assert body["updated_at"] == note["updated_at"]  # a summary is not an edit
+
+    edited = client.put(f"/api/items/{note['id']}", json={"raw_text": _LONG_TEXT + " One more thing to add."}).json()
+    assert edited["ai_description"] is None        # the old summary no longer matches
+
+    client.post(f"/api/items/{note['id']}/summary")
+    cleared = client.delete(f"/api/items/{note['id']}/summary").json()
+    assert cleared["ai_description"] is None
+    assert client.post("/api/items/99999/summary").status_code == 404
+
+
+def test_summary_uses_the_model_when_available_and_falls_back_when_it_fails(env, monkeypatch):
+    client, _ = env
+    import app.organizer as organizer
+    note = client.post("/api/items", json={"raw_text": _LONG_TEXT}).json()
+
+    monkeypatch.setattr(organizer, "summarize_with_openai", lambda text, title=None: "- Revenue grew 12%.\n- Hiring waits for 15 November.")
+    got = client.post(f"/api/items/{note['id']}/summary").json()
+    assert got["ai_description"].startswith("- Revenue grew 12%.")
+
+    monkeypatch.setattr(organizer, "summarize_with_openai", lambda text, title=None: None)
+    fallback = client.post(f"/api/items/{note['id']}/summary").json()
+    assert fallback["ai_description"].startswith("- ")
