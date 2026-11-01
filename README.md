@@ -272,6 +272,16 @@ python -m pytest
 
 Expected: a summary line that says `passed` and does not say `failed`. The tests use temporary databases and do not call OpenAI. You can leave the server running in the first terminal.
 
+## Always see the newest version (one command)
+
+On macOS or Linux, run the app like this and leave the window open:
+
+```bash
+./scripts/run-latest.sh
+```
+
+It pulls the latest code, installs anything new, applies database changes and starts the app at <http://127.0.0.1:8000>. While it runs it checks GitHub every 20 seconds. When a teammate pushes, it pulls the change and the app reloads by itself, so a browser refresh is enough to see the update. If you have local edits that would be overwritten, it waits and tells you instead of touching them.
+
 ## Getting a teammate’s latest changes
 
 When someone pushes new work, everyone else updates in the same three steps. Stop the server first (Control+C).
