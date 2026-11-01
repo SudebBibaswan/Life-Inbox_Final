@@ -17,6 +17,7 @@ def analysis_without_metadata(data):
             "generated_at",
             "is_stale",
             "inbox_fingerprint",
+            "saved_check",
         }
     }
 
@@ -592,7 +593,7 @@ def test_successful_analysis_persists_run_and_item_insight(client):
         assert run.completed_at == analysis["generated_at"]
         stored = json.loads(run.result_json)
         assert stored.pop("inbox_fingerprint") == analysis["inbox_fingerprint"]
-        assert stored == analysis_without_metadata(analysis)
+        assert analysis_without_metadata(stored) == analysis_without_metadata(analysis)
         assert analysis["is_stale"] is False
         assert insight.analysis_run_id == run.id
         assert insight.category == "Work"
@@ -2229,3 +2230,188 @@ def test_second_owner_seeds_own_default_topics_on_migrated_database(
             database_module.engine.dispose()
         for module_name in module_names:
             sys.modules.pop(module_name, None)
+
+
+def test_voice_can_be_transcribed_again_keeping_old_text(client, monkeypatch):
+    # W7: re-run speech-to-text on the stored audio; the old transcript stays in history.
+    from tests.voice_fixtures import make_wav_bytes
+
+    wav = make_wav_bytes()
+    _mock_openai_transcription(monkeypatch, "Call the dentist on Monday")
+    item = client.post(
+        "/api/items/voice",
+        files={"file": ("memo.wav", wav, "audio/wav")},
+    ).json()
+
+    _mock_openai_transcription(monkeypatch, "Call the dentist on Monday at ten")
+    again = client.post(f"/api/items/{item['id']}/transcribe")
+    assert again.status_code == 200
+    assert again.json()["extracted_text"] == "Call the dentist on Monday at ten"
+
+    versions = client.get(f"/api/items/{item['id']}/history").json()
+    assert any("Call the dentist on Monday" == v["raw_text"] for v in versions)
+    assert client.get(f"/api/items/{item['id']}/file").content == wav
+
+
+def test_failed_retranscription_leaves_note_unchanged(client, monkeypatch):
+    from tests.voice_fixtures import make_wav_bytes
+
+    _mock_openai_transcription(monkeypatch, "Buy train tickets")
+    item = client.post(
+        "/api/items/voice",
+        files={"file": ("memo.wav", make_wav_bytes(), "audio/wav")},
+    ).json()
+
+    _mock_openai_transcription(
+        monkeypatch, raise_on_create=RuntimeError("OPENAI_API_KEY=secret boom")
+    )
+    failed = client.post(f"/api/items/{item['id']}/transcribe")
+    assert failed.status_code == 502
+    assert "secret" not in failed.text
+    kept = client.get(f"/api/items/{item['id']}").json()
+    assert kept["extracted_text"] == "Buy train tickets"
+
+
+def test_transcribe_again_is_voice_only_and_owner_scoped(client, monkeypatch):
+    from tests.voice_fixtures import make_wav_bytes
+
+    text_item = client.post("/api/items", json={"raw_text": "plain note"}).json()
+    assert client.post(f"/api/items/{text_item['id']}/transcribe").status_code == 400
+
+    _mock_openai_transcription(monkeypatch, "Alice memo")
+    client.post("/api/auth/dev-login", json={"email": "alice-retx@example.com"})
+    alice_item = client.post(
+        "/api/items/voice",
+        files={"file": ("a.wav", make_wav_bytes(), "audio/wav")},
+    ).json()
+    client.post("/api/auth/dev-login", json={"email": "bob-retx@example.com"})
+    assert client.post(f"/api/items/{alice_item['id']}/transcribe").status_code == 404
+
+
+def test_tomorrow_keeps_the_day_it_was_written_even_when_confirmed_later(client, monkeypatch):
+    # T15/W2: "tomorrow" written on one day must not slide when it is confirmed days later.
+    from datetime import date
+
+    from app import database
+    from app.attention import dates
+
+    monkeypatch.setattr(dates, "today_in_configured_tz", lambda: date(2026, 11, 2))
+    note = client.post(
+        "/api/items", json={"raw_text": "Book train tickets tomorrow"}
+    ).json()
+    client.post("/api/analyze")
+    tasks = client.get("/api/tasks").json()
+    assert tasks, "analysis should create a task"
+    task = next(t for t in tasks if "ticket" in t["text"].lower())
+    assert task["timing_anchor"] == "2026-11-02"
+    assert task["due_on"] == "2026-11-03"
+
+    monkeypatch.setattr(dates, "today_in_configured_tz", lambda: date(2026, 11, 9))
+    confirmed = client.post(f"/api/tasks/{task['id']}/confirm-timing", json={}).json()
+    assert confirmed["due_on"] == "2026-11-03"
+    assert confirmed["timing_anchor"] == "2026-11-02"
+
+    # Typing a new phrase is a new statement: it anchors to the day it is typed.
+    edited = client.post(
+        f"/api/tasks/{task['id']}/confirm-timing", json={"timing_text": "by tomorrow"}
+    ).json()
+    assert edited["timing_anchor"] == "2026-11-09"
+    assert edited["due_on"] == "2026-11-10"
+
+
+def test_deleting_a_note_leaves_no_derived_data_behind(client):
+    # S6: tasks, links, saved dashboards, history and search all forget the note.
+    from sqlalchemy import select
+
+    from app import database
+
+    keep = client.post(
+        "/api/items", json={"raw_text": "Plan the Jaipur trip with Rahul in December"}
+    ).json()
+    gone = client.post(
+        "/api/items",
+        json={"raw_text": "Book Jaipur train tickets tomorrow. Plan the Jaipur hotel stay."},
+    ).json()
+    client.put(f"/api/items/{gone['id']}", json={"raw_text": "Book Jaipur train tickets tomorrow. Plan the Jaipur hotel."})
+    client.post("/api/analyze")
+    assert client.get("/api/tasks").json()
+
+    assert client.delete(f"/api/items/{gone['id']}").status_code == 204
+
+    assert client.get(f"/api/items/{gone['id']}").status_code == 404
+    assert all(gone["id"] not in t["source_item_ids"] for t in client.get("/api/tasks?status=all").json())
+    hits = client.get("/api/search", params={"q": "train tickets"}).json()
+    assert all(h["item_id"] != gone["id"] for h in hits)
+    ask = client.post("/api/ask", json={"question": "Which train tickets do I need?"}).json()
+    assert all(c["item_id"] != gone["id"] for c in ask["citations"])
+
+    latest = client.get("/api/analyze/latest").json()
+    quoted = [n["id"] for b in latest["buckets"] for n in b["notes"]]
+    quoted += [i for t in latest["todos"] for i in t["source_note_ids"]]
+    quoted += [n["id"] for rows in latest["priority_view"].values() for n in rows]
+    assert gone["id"] not in quoted
+    assert keep["id"] in quoted
+    assert "train tickets" not in str(latest).lower()
+
+    with database.SessionLocal() as session:
+        assert not session.scalars(
+            select(database.ItemRelationRecord).where(
+                (database.ItemRelationRecord.item_id_a == gone["id"])
+                | (database.ItemRelationRecord.item_id_b == gone["id"])
+            )
+        ).all()
+        assert not session.scalars(
+            select(database.ItemVersionRecord).where(database.ItemVersionRecord.item_id == gone["id"])
+        ).all()
+        assert not session.scalars(
+            select(database.TaskSourceItemRecord).where(database.TaskSourceItemRecord.item_id == gone["id"])
+        ).all()
+
+
+def test_analysis_reports_that_tasks_were_really_saved(client):
+    # P7: "saved" is only claimed after the tasks are read back from the database.
+    client.post("/api/items", json={"raw_text": "Renew car insurance before Friday"})
+    result = client.post("/api/analyze").json()
+    check = result["saved_check"]
+    assert check["checked"] == len(result["todos"])
+    assert check["ok"] is True and check["found"] == check["checked"]
+
+
+def test_running_analysis_twice_does_not_duplicate_tasks(client):
+    # P8: a retry finds the first save instead of making a second task.
+    client.post("/api/items", json={"raw_text": "Renew car insurance before Friday"})
+    client.post("/api/analyze")
+    first = client.get("/api/tasks?status=all").json()
+    client.post("/api/analyze")
+    second = client.get("/api/tasks?status=all").json()
+    assert first and len(second) == len(first)
+
+
+def test_confirming_the_same_calendar_draft_twice_acts_once(client):
+    from app.integrations import calendar as calendar_mod
+
+    calendar_mod.reset_calendar_adapter_for_tests()
+    client.post(
+        "/api/items",
+        json={"raw_text": "Submit tax filing tomorrow morning"},
+    )
+    client.post("/api/analyze")
+    task = client.get("/api/tasks").json()[0]
+    client.post(f"/api/tasks/{task['id']}/confirm-timing", json={"timing_text": "2026-12-01"})
+    preview = client.post("/api/calendar/preview", json={"task_id": task["id"]}).json()
+
+    first = client.post("/api/calendar/confirm", json={"draft_id": preview["draft_id"]}).json()
+    again = client.post("/api/calendar/confirm", json={"draft_id": preview["draft_id"]}).json()
+    assert first["already_confirmed"] is False and first["saved_check"]["ok"] is True
+    assert again["already_confirmed"] is True
+    assert again["receipt"]["id"] == first["receipt"]["id"]
+
+    from sqlalchemy import func, select
+
+    from app import database
+
+    with database.SessionLocal() as session:
+        count = session.scalar(
+            select(func.count()).select_from(database.CalendarActionReceiptRecord)
+        )
+    assert count == 1

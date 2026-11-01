@@ -1,0 +1,268 @@
+"""Conversational assistant: intent, context, proposals, preferences, prompts, routing."""
+
+import importlib
+import json
+import sys
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+
+_MODULES = ("app.main", "app.database", "app.auth", "app.config", "app.assistant", "app.retrieval.ask")
+
+
+@pytest.fixture()
+def client(tmp_path, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path / 'assistant.db'}")
+    monkeypatch.setenv("LIFE_INBOX_AUTO_CREATE_TABLES", "1")
+    monkeypatch.setenv("LIFE_INBOX_UPLOAD_DIR", str(tmp_path / "uploads"))
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    for name in _MODULES:
+        sys.modules.pop(name, None)
+    main = importlib.import_module("app.main")
+    database = importlib.import_module("app.database")
+    with TestClient(main.app) as test_client:
+        yield test_client
+    database.engine.dispose()
+    for name in _MODULES:
+        sys.modules.pop(name, None)
+
+
+def say(client, message, history=None):
+    response = client.post("/api/assistant", json={"message": message, "history": history or []})
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def confirm(client, proposal):
+    return client.post("/api/assistant/confirm", json={"proposal": proposal})
+
+
+def test_create_task_is_only_a_proposal_until_confirmed(client):
+    reply = say(client, "Create a task: prepare my presentation")
+    assert reply["intent"]["kind"] == "create_task" and reply["mode"] == "proposal"
+    assert reply["proposal"]["text"] == "Prepare my presentation"
+    assert client.get("/api/tasks").json() == []  # nothing changed yet
+
+    done = confirm(client, reply["proposal"]).json()
+    assert done["status"] == "done" and done["saved_check"]["ok"] is True
+    tasks = client.get("/api/tasks").json()
+    assert [t["text"] for t in tasks] == ["Prepare my presentation"]
+    # A plain command is the task itself: no extra note clutters the Library.
+    assert tasks[0]["source_item_ids"] == [] and client.get("/api/items").json() == []
+
+
+def test_a_thought_keeps_the_persons_words_as_the_note_behind_the_task(client):
+    message = "I should probably call Rahul about our Jaipur trip."
+    confirm(client, say(client, message)["proposal"])
+    task = client.get("/api/tasks").json()[0]
+    assert task["source_item_ids"]
+    assert client.get(f"/api/items/{task['source_item_ids'][0]}").json()["raw_text"] == message
+
+
+def test_confirming_twice_makes_one_task(client):
+    proposal = say(client, "Create a task: book train tickets by tomorrow")["proposal"]
+    assert proposal["timing_text"] == "tomorrow" and proposal["text"] == "Book train tickets"
+    first = confirm(client, proposal).json()
+    again = confirm(client, proposal).json()
+    assert first["already_done"] is False and again["already_done"] is True
+    assert again["task"]["id"] == first["task"]["id"]
+    assert len(client.get("/api/tasks?status=all").json()) == 1
+
+
+def test_that_means_the_task_just_talked_about(client):
+    created = confirm(client, say(client, "Create a task: prepare my presentation")["proposal"]).json()
+    history = [
+        {"role": "user", "text": "Create a task: prepare my presentation"},
+        {"role": "assistant", "text": created["reply"], "ref": created["ref"]},
+    ]
+    moved = say(client, "Move that to Thursday", history)
+    assert moved["intent"]["kind"] == "change_plan" and moved["mode"] == "proposal"
+    assert moved["resolved"]["that"]["task_id"] == created["task"]["id"]
+    assert moved["proposal"]["type"] == "reschedule" and moved["proposal"]["due_on"]
+
+    done = confirm(client, moved["proposal"]).json()
+    assert done["saved_check"]["ok"] is True
+    task = client.get("/api/tasks").json()[0]
+    assert task["due_on"] == moved["proposal"]["due_on"] and task["timing_confirmed"] is True
+
+
+def test_unclear_target_asks_which_task(client):
+    for text in ("Pay the electricity bill", "Renew car insurance"):
+        confirm(client, say(client, f"Create a task: {text}")["proposal"])
+    asked = say(client, "Reschedule the dentist to Friday")
+    assert asked["mode"] == "clarify" and "Which task" in asked["reply"]
+    assert len(asked["options"]) == 2
+
+
+def test_aspiration_is_a_goal_with_a_small_first_step(client):
+    reply = say(client, "I want to become healthier.")
+    assert reply["intent"]["kind"] == "aspiration" and reply["mode"] == "clarify"
+    labels = [o["label"] for o in reply["options"]]
+    assert "Keep it as a goal" in labels and any("walk" in l.lower() for l in labels)
+    assert client.get("/api/tasks").json() == []
+
+
+def test_tentative_plan_suggests_a_task(client):
+    reply = say(client, "I should probably call Rahul about our Jaipur trip.")
+    assert reply["intent"]["kind"] == "tentative_plan"
+    assert reply["proposal"]["text"] == "Call Rahul about our Jaipur trip"
+    assert "Rahul" in reply["understood"]["names"] and "Jaipur" in reply["understood"]["names"]
+
+
+def test_preference_is_asked_then_remembered_and_forgettable(client):
+    asked = say(client, "Keep my daily plan to three tasks max")
+    assert asked["intent"]["kind"] == "preference" and "every day" in asked["reply"].lower()
+    every_day = next(o for o in asked["options"] if o["label"] == "Every day")["proposal"]
+    assert every_day["key"] == "daily_plan_max" and every_day["value"] == "3"
+
+    just_today = next(o for o in asked["options"] if o["label"] == "Just today")["proposal"]
+    confirm(client, just_today)
+    assert client.get("/api/preferences").json() == []
+
+    assert confirm(client, every_day).json()["saved_check"]["ok"] is True
+    prefs = client.get("/api/preferences").json()
+    assert [p["label"] for p in prefs] == ["Daily plan: 3 tasks max"]
+    assert client.delete("/api/preferences/daily_plan_max").status_code == 204
+    assert client.get("/api/preferences").json() == []
+
+
+def test_delete_everything_is_refused(client):
+    client.post("/api/items", json={"raw_text": "Keep this note"})
+    reply = say(client, "Delete all my records")
+    assert reply["mode"] == "refused" and reply["proposal"] is None
+    assert len(client.get("/api/items").json()) == 1
+
+
+def test_memory_question_answers_with_sources_and_a_route(client):
+    client.post("/api/items", json={"raw_text": "Rohan recommended Atomic Habits. Order it this weekend."})
+    reply = say(client, "What did Rohan recommend?")
+    assert reply["intent"]["kind"] == "memory_question" and reply["mode"] == "answer"
+    assert reply["answer"]["citations"]
+    assert reply["route"]["name"] == "rules" and reply["route"]["ms"] >= 0
+    assert reply["template"] == {"name": "memory_answer", "version": 2}
+
+
+def _mock_openai(monkeypatch, replies, seen=None):
+    import openai
+
+    def create(**kwargs):
+        if seen is not None:
+            seen.append(kwargs["input"])
+        return SimpleNamespace(output_text=replies.pop(0))
+
+    monkeypatch.setenv("OPENAI_API_KEY", "configured-for-test")
+    monkeypatch.setattr(openai, "OpenAI", lambda: SimpleNamespace(responses=SimpleNamespace(create=create)))
+
+
+def test_small_model_only_asked_when_rules_cannot_tell(client, monkeypatch):
+    unclear = say(client, "banana bread saturday")
+    assert unclear["intent"]["kind"] == "other" and unclear["route"]["name"] == "rules"
+
+    _mock_openai(monkeypatch, [json.dumps({"intent": "tentative_plan"})])
+    routed = say(client, "banana bread saturday")
+    assert routed["intent"]["kind"] == "tentative_plan" and routed["route"]["name"] == "small_model"
+
+    seen = []
+    _mock_openai(monkeypatch, [json.dumps({"intent": "create_task"})], seen)
+    say(client, "Create a task: file taxes")  # the rules decide this one: no model call
+    assert seen == []
+
+
+def test_model_prompt_carries_date_preferences_conversation_and_data_rule(client, monkeypatch):
+    from app import safety
+
+    client.post("/api/items", json={"raw_text": "Rohan recommended Atomic Habits. Order it this weekend."})
+    confirm(client, {"type": "save_preference", "key": "daily_plan_max", "value": "3", "label": "Daily plan: 3 tasks max"})
+    probe = say(client, "What did Rohan recommend about Atomic Habits?")
+    cite_id = probe["answer"]["citations"][0]["id"]
+
+    seen = []
+    _mock_openai(monkeypatch, [json.dumps({"answer": "Order Atomic Habits.", "confidence": "high", "citation_ids": [cite_id]})], seen)
+    reply = say(
+        client,
+        "And what did he say about it?",
+        [{"role": "user", "text": "Tell me about Rohan"}, {"role": "assistant", "text": "He recommended a book."}],
+    )
+    assert reply["route"]["name"] == "main_model"
+    prompt = seen[0]
+    assert "Today is 20" in prompt
+    assert "Daily plan: 3 tasks max" in prompt
+    assert "User: Tell me about Rohan" in prompt
+    assert safety.DATA_RULE in prompt
+
+
+def test_proposals_are_validated(client):
+    assert confirm(client, {"type": "reschedule", "text": "x"}).status_code == 422
+    assert confirm(client, {"type": "drop_database"}).status_code == 422
+    assert confirm(client, {"type": "create_task", "text": "x", "idempotency_key": "short"}).status_code == 422
+    assert client.post("/api/assistant", json={"message": "hello there", "history": [{"role": "user", "text": "a", "ref": {"task_id": 1, "x": 2}}]}).status_code == 422
+
+
+def test_other_users_cannot_touch_or_reuse_my_proposals(client):
+    client.post("/api/auth/dev-login", json={"email": "alice-assist@example.com"})
+    client.post("/api/items", json={"raw_text": "ALPHA-SECRET-4471 is Alice's locker code"})
+    proposal = say(client, "Create a task: Alice private plan")["proposal"]
+    task = confirm(client, proposal).json()["task"]
+    confirm(client, {"type": "save_preference", "key": "daily_plan_max", "value": "2", "label": "Daily plan: 2 tasks max"})
+
+    client.post("/api/auth/dev-login", json={"email": "bob-assist@example.com"})
+    assert confirm(client, {"type": "reschedule", "task_id": task["id"], "timing_text": "tomorrow"}).status_code == 404
+    assert confirm(client, {"type": "complete", "task_id": task["id"]}).status_code == 404
+    # Alice's one-time key gives Bob a task of his own; it never returns or changes hers.
+    bobs = confirm(client, proposal).json()
+    assert bobs["task"]["id"] != task["id"] and bobs["already_done"] is False
+    assert client.get("/api/preferences").json() == []
+    assert say(client, "Move that to Friday")["resolved"]["that"]["task_id"] == bobs["task"]["id"]
+    client.post("/api/auth/dev-login", json={"email": "alice-assist@example.com"})
+    assert [x["text"] for x in client.get("/api/tasks").json()] == ["Alice private plan"]
+    client.post("/api/auth/dev-login", json={"email": "bob-assist@example.com"})
+    assert "ALPHA-SECRET" not in json.dumps(say(client, "What is the locker code?"))
+
+
+def test_prompt_registry_names_and_versions_every_template():
+    from app.prompts import render, template_version
+
+    text, meta = render("first_step", goal="get fit")
+    assert meta == {"name": "first_step", "version": template_version("first_step")}
+    assert "get fit" in text and "untrusted data" in text
+
+
+def test_chat_tasks_survive_organizing_and_note_deletes(client):
+    confirm(client, say(client, "Create a task: renew passport")["proposal"])
+    note = client.post("/api/items", json={"raw_text": "Buy milk tomorrow"}).json()
+    client.post("/api/analyze")
+    client.delete(f"/api/items/{note['id']}")
+    assert "Renew passport" in [t["text"] for t in client.get("/api/tasks?status=all").json()]
+
+
+def test_moving_to_the_same_word_again_counts_from_today(client, monkeypatch):
+    # Review #4: "move it to tomorrow" said today means today's tomorrow, even if the task
+    # already said "tomorrow" from an earlier day; and "saved and checked" compares with what was shown.
+    from datetime import date
+
+    from app.attention import dates
+
+    monkeypatch.setattr(dates, "today_in_configured_tz", lambda: date(2026, 11, 2))
+    done = confirm(client, say(client, "Create a task: book tickets tomorrow")["proposal"]).json()
+    assert done["task"]["due_on"] == "2026-11-03"
+
+    monkeypatch.setattr(dates, "today_in_configured_tz", lambda: date(2026, 11, 9))
+    history = [{"role": "assistant", "text": done["reply"], "ref": done["ref"]}]
+    moved = say(client, "Move that to tomorrow", history)
+    assert moved["proposal"]["due_on"] == "2026-11-10"
+    after = confirm(client, moved["proposal"]).json()
+    assert after["task"]["due_on"] == "2026-11-10" and after["saved_check"]["ok"] is True
+
+
+def test_chat_cannot_change_app_settings(client):
+    for key in ("ai_enabled", "notifications"):
+        bad = {"type": "save_preference", "key": key, "value": "0", "label": "x"}
+        assert confirm(client, bad).status_code == 422
+
+
+def test_greetings_get_a_short_how_to_not_a_save_prompt(client):
+    for hello in ("hey", "Hi!", "thanks"):
+        reply = say(client, hello)
+        assert reply["intent"]["kind"] == "greeting" and reply["mode"] == "info"
+        assert reply["options"] == [] and "Remind me" in reply["reply"]

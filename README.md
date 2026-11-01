@@ -334,7 +334,7 @@ A key adds three calls:
 
 If a live call fails, organization and Ask fall back to the no-key behavior.
 
-Image text recognition is separate from the API key. It needs the Tesseract program and the `pytesseract` package, which are not in `requirements.txt`. Without them, the image still uploads and the description stays local. Image “vision” does not call a model, even when a key is set.
+Image and scanned-PDF text recognition is separate from the API key. It needs the Tesseract program on your computer (on a Mac: `brew install tesseract`); the `pytesseract` package is already in `requirements.txt`. Without Tesseract, an image still uploads and says OCR isn't set up, and a scanned PDF explains why it can't be read yet. Image “vision” (a model describing the picture) is off unless you set `LIFE_INBOX_ENABLE_VISION=1` together with a key.
 
 Optional, in the same terminal as Uvicorn:
 

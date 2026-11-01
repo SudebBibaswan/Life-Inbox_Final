@@ -1,5 +1,7 @@
 import json
 import logging
+import os
+from contextlib import asynccontextmanager
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import List, Literal, Optional
@@ -61,6 +63,9 @@ from app.database import (
     get_daily_briefing,
     get_item_from_db,
     get_item_insight,
+    delete_preference,
+    find_calendar_receipt,
+    list_preferences,
     get_latest_successful_analysis,
     get_organization_dashboard,
     init_db,
@@ -94,6 +99,11 @@ from app.organizer import MIN_SUMMARY_CHARS, analyze_inbox_with_openai, suggest_
 from app.retrieval.ask import build_grounded_answer
 from app.retrieval.search import search_passages
 from app.schemas import (
+    NotificationSettings,
+    PrivacyUpdate,
+    AssistantConfirm,
+    AssistantRequest,
+    PreferenceOut,
     ImportRequest,
     ImportResult,
     TaskBulkRequest,
@@ -129,7 +139,19 @@ from app.schemas import (
 APP_DIR = Path(__file__).resolve().parent
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Life Inbox")
+@asynccontextmanager
+async def _lifespan(_app):
+    """Start the reminder worker with the app and stop it cleanly."""
+    from app.reminders import ReminderWorker
+
+    worker = ReminderWorker().start()
+    try:
+        yield
+    finally:
+        worker.stop()
+
+
+app = FastAPI(title="Life Inbox", lifespan=_lifespan)
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
 
 init_db()
@@ -290,6 +312,7 @@ def health():
             "dev_login_enabled": config.allow_dev_login,
             "google_login_enabled": config.google_enabled,
             "warnings": config_warnings(config),
+            "version": _asset_version(),
         }
     except Exception as exc:
         logger.exception("Health config check failed")
@@ -473,6 +496,7 @@ def _process_pdf_item(item_id: int) -> dict:
             raw_text=extracted["raw_text"],
             extracted_text=extracted["extracted_text"],
             mime_type=extracted.get("mime_type"),
+            capture_meta=extracted.get("capture_meta"),
         )
         if processed is None:
             raise HTTPException(status_code=404, detail="Item not found.")
@@ -527,6 +551,7 @@ def _process_image_item(item_id: int) -> dict:
             extracted_text=processed_payload["extracted_text"],
             ai_description=processed_payload["ai_description"],
             mime_type=processed_payload.get("mime_type"),
+            capture_meta=processed_payload.get("capture_meta"),
         )
         if processed is None:
             raise HTTPException(status_code=404, detail="Item not found.")
@@ -838,6 +863,53 @@ def retry_item_processing(item_id: int):
     return _process_voice_item(item_id)
 
 
+@app.post(
+    "/api/items/{item_id}/transcribe",
+    response_model=InboxItem,
+    dependencies=[Depends(cost_limit("voice"))],
+)
+def retranscribe_voice_item(item_id: int):
+    """Run speech-to-text again on the stored audio, which is never changed.
+
+    The old transcript is kept in the note's history. If no new transcript
+    comes back, nothing is overwritten.
+    """
+    item = get_item_from_db(item_id)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    if item["item_type"] != "voice":
+        raise HTTPException(status_code=400, detail="Only voice notes can be transcribed.")
+    storage_path = item.get("storage_path")
+    if not storage_path:
+        raise HTTPException(status_code=409, detail="The original audio is missing, so it can't be transcribed again.")
+    try:
+        payload = process_voice_bytes(
+            read_stored_bytes(storage_path),
+            original_filename=item.get("original_filename") or "voice-note.webm",
+            mime_type=item.get("mime_type") or "audio/webm",
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=409, detail="The original audio is missing, so it can't be transcribed again.") from exc
+    except Exception as exc:
+        logger.exception("Voice re-transcription failed")
+        raise HTTPException(status_code=502, detail="Couldn't transcribe it right now. Your note is unchanged.") from exc
+    if not (payload.get("extracted_text") or "").strip():
+        raise HTTPException(
+            status_code=502,
+            detail=payload.get("transcription_note") or "Couldn't transcribe it right now. Your note is unchanged.",
+        )
+    updated = complete_voice_item_processing(
+        item_id,
+        title=item.get("title") or payload["title"],
+        raw_text=payload["raw_text"],
+        extracted_text=payload["extracted_text"],
+        mime_type=payload.get("mime_type"),
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    return updated
+
+
 def _bound_or_422(label: str, value: Optional[str]) -> Optional[str]:
     """A date (YYYY-MM-DD, compared as a UTC day) or a moment with a time zone, normalised to UTC."""
     if value is None:
@@ -923,6 +995,17 @@ def _pin_item(item_id: int, pinned: bool) -> dict:
             status_code=500,
             detail="Unable to update this item. Please try again.",
         ) from exc
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    return item
+
+
+@app.post("/api/items/{item_id}/back-on", response_model=InboxItem)
+def item_back_on(item_id: int):
+    """Undo an "outdated" mark: the person says the plan is still on."""
+    from app.database import clear_item_outdated
+
+    item = clear_item_outdated(item_id)
     if item is None:
         raise HTTPException(status_code=404, detail="Item not found.")
     return item
@@ -1392,6 +1475,19 @@ def calendar_confirm(payload: CalendarConfirmRequest):
             status_code=404,
             detail="Calendar draft not found. Create a preview first.",
         )
+    earlier = find_calendar_receipt(payload.draft_id)
+    if earlier is not None:
+        # A retry after a timeout finds the first save instead of acting a second time.
+        return {
+            "draft_id": earlier["draft_id"],
+            "task_id": earlier["task_id"],
+            "status": earlier["status"],
+            "provider": earlier["provider"],
+            "notes": "Already confirmed. Nothing was added again.",
+            "receipt": earlier,
+            "already_confirmed": True,
+            "saved_check": {"ok": True},
+        }
     adapter = get_calendar_adapter()
     try:
         confirmed = adapter.confirm_event(draft)
@@ -1421,7 +1517,10 @@ def calendar_confirm(payload: CalendarConfirmRequest):
     except ValueError as exc:
         raise HTTPException(status_code=404, detail="Task not found.") from exc
     store_draft(confirmed, owner_id)
+    read_back = find_calendar_receipt(confirmed.draft_id)
     return {
+        "already_confirmed": False,
+        "saved_check": {"ok": read_back is not None and read_back["id"] == receipt["id"]},
         "draft_id": confirmed.draft_id,
         "task_id": confirmed.task_id,
         "status": confirmed.status,
@@ -1578,20 +1677,203 @@ def search_inbox(
     ]
 
 
+@app.post("/api/assistant", dependencies=[Depends(cost_limit("ask"))])
+def assistant_message(payload: AssistantRequest):
+    """Understand one message in the conversation. Never changes anything; it only proposes."""
+    from app.assistant import handle_message
+
+    try:
+        return handle_message(
+            payload.message,
+            [turn.model_dump() for turn in payload.history],
+            preferences=list_preferences(),
+            open_tasks=list_tasks_from_db("open"),
+        )
+    except OwnerRequiredError:
+        raise
+    except Exception as exc:
+        logger.exception("Assistant failed")
+        raise HTTPException(
+            status_code=500, detail="Unable to answer that. Please try again."
+        ) from exc
+
+
+@app.post("/api/assistant/confirm")
+def assistant_confirm(payload: AssistantConfirm):
+    """Carry out one proposal the person confirmed, then read it back before saying it worked."""
+    from app.assistant import apply_proposal
+
+    try:
+        return apply_proposal(payload.proposal.model_dump())
+    except (LookupError, ValueError) as exc:
+        raise HTTPException(status_code=404, detail="That task wasn't found.") from exc
+    except OwnerRequiredError:
+        raise
+    except Exception as exc:
+        logger.exception("Assistant action failed")
+        raise HTTPException(
+            status_code=500, detail="Couldn't save that. Nothing was changed. Try again."
+        ) from exc
+
+
+@app.get("/api/preferences", response_model=List[PreferenceOut])
+def get_preferences():
+    return list_preferences()
+
+
+@app.delete("/api/preferences/{key}", status_code=204)
+def forget_preference(key: str):
+    if not delete_preference(key):
+        raise HTTPException(status_code=404, detail="Preference not found.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @app.post("/api/ask", response_model=AskResponse, dependencies=[Depends(cost_limit("ask"))])
 def ask_my_inbox(payload: AskRequest):
+    import time as _time
+
+    from app.database import log_route
+    from app.privacy import estimate_cost, take_sent_chars
+
+    started = _time.perf_counter()
+    take_sent_chars()
     try:
-        return build_grounded_answer(
+        answer = build_grounded_answer(
             payload.question.strip(),
             item_type=payload.item_type,
             item_id=payload.item_id,
         )
+        tokens, cost = estimate_cost(take_sent_chars())
+        try:
+            log_route(
+                route="main_model" if answer.get("mode") == "llm_grounded" else "rules", intent="memory_question",
+                ms=round((_time.perf_counter() - started) * 1000), tokens=tokens, cost_usd=round(cost, 6),
+            )
+        except Exception:
+            logger.warning("Could not record the route log.", exc_info=True)
+        return answer
     except Exception as exc:
         logger.exception("Ask My Inbox failed")
         raise HTTPException(
             status_code=500,
             detail="Unable to answer from your inbox. Please try again.",
         ) from exc
+
+
+@app.get("/api/heads-up")
+def heads_up():
+    """Today's heads-ups and plan. Every heads-up lists the notes and tasks it came from."""
+    from app.attention.dates import today_in_configured_tz
+    from app.attention.headsup import build_heads_up
+
+    prefs = {p["key"]: p["value"] for p in list_preferences()}
+    try:
+        daily_max = int(prefs.get("daily_plan_max", "0")) or None
+    except ValueError:
+        daily_max = None
+    from app.notifications import current_settings
+
+    result = build_heads_up(
+        list_items_from_db(limit=None),
+        list_tasks_from_db("all"),
+        today=today_in_configured_tz(),
+        daily_max=daily_max,
+    )
+    settings = current_settings()
+    # The person decides whether heads-ups show at all, and how many.
+    result["paused"] = not settings["heads_up"]
+    result["heads_up"] = [] if result["paused"] else result["heads_up"][: settings["heads_up_max"]]
+    return result
+
+
+@app.get("/api/graph")
+def knowledge_graph(focus: Optional[str] = Query(None, max_length=80)):
+    """People, places, notes and tasks linked from what you wrote. Every link names its notes."""
+    from app.attention.graph import build_graph
+
+    return build_graph(list_items_from_db(limit=None), list_tasks_from_db("all"), focus=focus)
+
+
+@app.get("/api/privacy")
+def privacy_overview():
+    """Is AI on, what was last sent to it (already redacted), and what is never sent."""
+    from app.database import get_preference_value, list_ai_payloads
+    from app.privacy import NEVER_SENT, sent_when_used
+
+    key_set = bool(os.getenv("OPENAI_API_KEY", "").strip())
+    vision_on = os.getenv("LIFE_INBOX_ENABLE_VISION", "").strip().lower() in {"1", "true", "yes"}
+    return {
+        "ai_enabled": get_preference_value("ai_enabled", "1") != "0",
+        "ai_configured": key_set,
+        "vision_enabled": vision_on,
+        "last_sent": list_ai_payloads(),
+        "never_sent": NEVER_SENT,
+        "files_sent_when_used": sent_when_used(key_set=key_set, vision_on=vision_on),
+    }
+
+
+@app.put("/api/privacy")
+def update_privacy(payload: PrivacyUpdate):
+    from app.database import set_preference
+
+    set_preference(
+        "ai_enabled", "1" if payload.ai_enabled else "0",
+        "Use AI: on" if payload.ai_enabled else "Use AI: off", "settings",
+    )
+    return privacy_overview()
+
+
+@app.get("/api/notifications")
+def get_notification_settings():
+    from app.notifications import current_settings
+
+    return current_settings()
+
+
+@app.put("/api/notifications")
+def put_notification_settings(payload: NotificationSettings):
+    from app.notifications import save_settings
+
+    values = payload.model_dump(exclude_none=True, exclude={"clear_quiet_hours"})
+    if ("quiet_start" in values) != ("quiet_end" in values):
+        raise HTTPException(status_code=422, detail="Set both a start and an end for quiet hours.")
+    if payload.clear_quiet_hours:
+        values.update(quiet_start=None, quiet_end=None)
+    return save_settings(values)
+
+
+@app.get("/api/quality")
+def quality_overview():
+    """For the team: last benchmark run, which model answers what, and the prompt versions."""
+    from app.database import route_summary
+    from app.evals import RESULTS_PATH
+    from app.prompts import _TEMPLATES
+
+    try:
+        results = json.loads(RESULTS_PATH.read_text())
+        results.pop("scenarios", None)
+    except (FileNotFoundError, ValueError):
+        results = None
+    return {
+        "benchmark": results,
+        "routes": [
+            {"route": "rules", "used_for": "Intent, dates, lookups, filters, safety checks", "model": None},
+            {"route": "small_model", "used_for": "Wording the rules can't place", "model": os.getenv("OPENAI_MODEL", "gpt-5-mini")},
+            {"route": "main_model", "used_for": "Answers drawn from several notes, organizing", "model": os.getenv("OPENAI_MODEL", "gpt-5-mini")},
+        ],
+        "budget": {"history_turns": 6, "chars_per_turn": 300, "evidence_passages": 5, "evidence_chars": 6000},
+        "route_stats": route_summary(),
+        "route_stats_note": "Per route, from your own requests. Tokens and cost are estimates (about 4 characters a token).",
+        "templates": [{"name": name, "version": version} for name, (version, _) in sorted(_TEMPLATES.items())],
+    }
+
+
+@app.get("/api/reminders")
+def reminders_log():
+    """Reminders and what the server did with each: scheduled, delivered, retrying or failed."""
+    from app.reminders import reminder_log
+
+    return reminder_log()
 
 
 @app.get("/api/dashboard")

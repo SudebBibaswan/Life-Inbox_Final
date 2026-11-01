@@ -8,6 +8,10 @@ import os
 from typing import Optional
 
 from app.organizer import extract_json_object
+from app.attention.dates import today_in_configured_tz
+from app.privacy import ai_enabled, prepare
+from app.prompts import conversation_block, preferences_block, render
+from app.safety import NOTICE as SAFETY_NOTICE, any_injection
 from app.retrieval.search import RankedPassage, search_passages
 
 logger = logging.getLogger(__name__)
@@ -47,6 +51,7 @@ def _build_citations(ranked: list[RankedPassage]) -> list[dict]:
                 "source_kind": row.passage.source_kind,
                 "preview_url": row.passage.preview_url,
                 "created_at": row.passage.created_at,
+                "page": row.passage.page,
                 "score": round(row.score, 4),
             }
         )
@@ -177,6 +182,9 @@ def _validate_llm_payload(
 def _synthesize_from_evidence(
     question: str,
     citations: list[dict],
+    *,
+    history: Optional[list[dict]] = None,
+    preferences: Optional[list[dict]] = None,
 ) -> Optional[dict]:
     """Call OpenAI with retrieved evidence only. Returns validated fields or None."""
     evidence = _pack_evidence(citations)
@@ -186,32 +194,15 @@ def _synthesize_from_evidence(
     allowed_ids = {c["id"] for c in citations}
     citations_by_id = {c["id"]: c for c in citations}
 
-    prompt = f"""You are Ask My Inbox for a personal Life Inbox.
-
-Answer the user's question using ONLY the supplied evidence passages from their inbox.
-Do not use outside knowledge. Do not invent facts, people, dates, or citations.
-If the evidence is insufficient to answer, say so clearly and set confidence to "insufficient".
-
-Return ONLY valid JSON in exactly this shape:
-{{
-  "answer": "short grounded answer in plain language",
-  "confidence": "high",
-  "citation_ids": ["item-1-1"]
-}}
-
-Rules:
-1. confidence must be one of: high, medium, insufficient.
-2. citation_ids must be a subset of the citation_id values from the evidence list.
-3. For factual answers (confidence high or medium), include at least one citation_id that supports the answer.
-4. Never invent citation_ids that are not in the evidence.
-5. Keep the answer concise and grounded in the excerpts.
-
-Question:
-{question.strip()[:500]}
-
-Evidence (JSON):
-{json.dumps(evidence, ensure_ascii=False)}
-"""
+    prompt, template = render(
+        "memory_answer",
+        today=str(today_in_configured_tz()),
+        preferences=preferences_block(preferences),
+        conversation=conversation_block(history),
+        question=question.strip()[:500],
+        evidence=json.dumps(evidence, ensure_ascii=False),
+    )
+    prompt = prepare("ask", prompt, template=template, items=len(evidence), preview=question)
 
     from openai import OpenAI
 
@@ -234,22 +225,37 @@ def build_grounded_answer(
     limit: int = 5,
     item_type: Optional[str] = None,
     item_id: Optional[int] = None,
+    history: Optional[list[dict]] = None,
+    preferences: Optional[list[dict]] = None,
 ) -> dict:
-    from app.attention.dates import today_in_configured_tz
     from app.retrieval.timeparse import parse_time_window
 
     window = parse_time_window(question, today=today_in_configured_tz())
-    payload = _grounded_payload(question, limit, item_type, item_id, window)
+    payload = _grounded_payload(
+        question, limit, item_type, item_id, window, history, preferences
+    )
     payload["time_window"] = (
         {"label": window.label, "after": window.after, "before": window.before}
         if window
         else None
     )
     payload["scoped_item_id"] = item_id
+    if any_injection(c.get("excerpt") for c in payload.get("citations", [])):
+        payload["safety_notice"] = SAFETY_NOTICE
+    from app.database import outdated_item_ids
+
+    stale = outdated_item_ids() & {c["item_id"] for c in payload.get("citations", [])}
+    if stale:
+        payload["outdated_notice"] = (
+            "A source here is marked outdated: a newer note cancelled it. "
+            "Treat it as past, not upcoming."
+        )
     return payload
 
 
-def _grounded_payload(question, limit, item_type, item_id, window) -> dict:
+def _grounded_payload(
+    question, limit, item_type, item_id, window, history=None, preferences=None
+) -> dict:
     ranked = search_passages(
         question,
         limit=limit,
@@ -259,6 +265,15 @@ def _grounded_payload(question, limit, item_type, item_id, window) -> dict:
         created_after=window.after if window else None,
         created_before=window.before if window else None,
     )
+    left_out = 0
+    if item_id is None:
+        # A plan a newer note cancelled is the past, not "upcoming": it is left out of answers.
+        from app.database import outdated_item_ids
+
+        stale = outdated_item_ids()
+        kept = [r for r in ranked if r.passage.item_id not in stale]
+        left_out = len({r.passage.item_id for r in ranked} - {r.passage.item_id for r in kept})
+        ranked = kept
     if not ranked:
         return _insufficient_payload(question)
 
@@ -267,11 +282,36 @@ def _grounded_payload(question, limit, item_type, item_id, window) -> dict:
         return _insufficient_payload(question)
 
     citations = _build_citations(ranked)
+    payload = _answer_from(question, ranked, citations, history, preferences)
+    if left_out:
+        payload["outdated_notice"] = (
+            f"{left_out} plan{'s' if left_out > 1 else ''} left out: a newer note cancelled "
+            f"{'them' if left_out > 1 else 'it'}."
+        )
+    return payload
+
+
+def _missing_terms(question: str, ranked: list[RankedPassage]) -> list[str]:
+    """Words of the question that none of the top passages cover, even by meaning."""
+    from app.retrieval.documents import _tokenize
+    from app.retrieval.meaning import significant_tokens, stem, variants
+
+    words: set[str] = set()
+    for row in ranked[:3]:
+        words |= set(_tokenize(f"{row.passage.title} {row.passage.passage}"))
+    stems = {stem(w) for w in words}
+    tokens = significant_tokens(question)
+    return [t for t in tokens if t not in words and not any(v in words or stem(v) in stems for v in variants(t)[1:])]
+
+
+def _answer_from(question, ranked, citations, history, preferences) -> dict:
 
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    if api_key:
+    if api_key and ai_enabled():
         try:
-            synthesized = _synthesize_from_evidence(question, citations)
+            synthesized = _synthesize_from_evidence(
+                question, citations, history=history, preferences=preferences
+            )
             if synthesized is not None:
                 if synthesized["confidence"] == "insufficient":
                     return {
@@ -295,4 +335,20 @@ def _grounded_payload(question, limit, item_type, item_id, window) -> dict:
                 "Ask My Inbox LLM synthesis failed; using extractive fallback"
             )
 
+    from app.retrieval.meaning import significant_tokens
+
+    tokens = significant_tokens(question)
+    missing = _missing_terms(question, ranked)
+    if len(tokens) >= 2 and len(missing) / len(tokens) > 0.5:
+        # The closest note doesn't cover what was asked ("hotel"): say so instead of passing it off as the answer.
+        lead = ranked[0].passage
+        return {
+            "question": question,
+            "answer": f"I couldn't find anything about “{', '.join(missing[:2])}” in your notes. "
+                      f"The closest note is “{lead.title}”: {lead.passage[:160]}{'…' if len(lead.passage) > 160 else ''}",
+            "confidence": "insufficient",
+            "citations": citations[:1],
+            "answer_kind": "grounded_summary",
+            "mode": "extractive_fallback",
+        }
     return _extractive_payload(question, ranked, citations)

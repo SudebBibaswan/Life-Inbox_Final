@@ -217,7 +217,7 @@ $env:OPENAI_API_KEY="your-api-key"
 
 **Expected result:** after restart, **Analyze Entire Inbox with AI** can call the model. Without the variable, the built-in organizer, search, and extractive Ask still work.
 
-**Still stuck?** Do not commit a key, do not put it in source code, and do not paste it into a coding-agent conversation. Image text recognition is separate: without the Tesseract program and `pytesseract` (not in `requirements.txt`), OCR text stays empty and the image description stays a local summary.
+**Still stuck?** Do not commit a key, do not put it in source code, and do not paste it into a coding-agent conversation. Image text recognition is separate: without the Tesseract program (`brew install tesseract` on a Mac), OCR text stays empty, a scanned PDF can't be read, and the image description stays a local summary.
 
 ## Tests fail
 

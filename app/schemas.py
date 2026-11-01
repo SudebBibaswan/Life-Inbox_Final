@@ -6,6 +6,7 @@ from pydantic import (
     ConfigDict,
     Field,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -87,6 +88,19 @@ class InboxItem(BaseModel):
     owner_user_id: Optional[int] = None
     created_at: str
     updated_at: Optional[str]
+    match_reasons: Optional[List[str]] = None
+    outdated: Optional[dict] = None
+    capture_meta: Optional[dict] = None
+
+    @model_serializer(mode="wrap")
+    def _hide_unset_extras(self, handler):
+        # Only search results carry a reason, only cancelled plans carry "outdated", and only
+        # PDFs and images carry capture details; every other response keeps its original shape.
+        data = handler(self)
+        for key in ("match_reasons", "outdated", "capture_meta"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
 
 
 class UrlItemCreate(BaseModel):
@@ -195,6 +209,7 @@ class PersistedAnalysis(AnalysisResult):
     generated_at: str
     is_stale: bool = False
     inbox_fingerprint: Optional[str] = None
+    saved_check: Optional[dict] = None
 
 
 TaskStatus = Literal["open", "completed", "dismissed"]
@@ -210,6 +225,7 @@ class Task(BaseModel):
     timing_confirmed: bool = False
     due_on: Optional[str] = None
     due_confidence: Optional[str] = None
+    timing_anchor: Optional[str] = None
     snoozed_until: Optional[str] = None
     reminder_at: Optional[str] = None
     status: TaskStatus
@@ -345,6 +361,7 @@ class AskCitation(BaseModel):
     source_kind: str
     preview_url: Optional[str] = None
     created_at: Optional[str] = None
+    page: Optional[int] = None
     score: float
 
 
@@ -357,3 +374,99 @@ class AskResponse(BaseModel):
     mode: Literal["llm_grounded", "extractive_fallback"] = "extractive_fallback"
     time_window: Optional[dict] = None
     scoped_item_id: Optional[int] = None
+    safety_notice: Optional[str] = None
+    outdated_notice: Optional[str] = None
+
+
+# ---- Assistant ---------------------------------------------------------------------------------
+
+class AssistantTurn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user", "assistant"]
+    text: str = Field(max_length=600)
+    ref: Optional[dict] = None
+
+    @field_validator("ref")
+    @classmethod
+    def _ref_is_a_task_id(cls, value):
+        if value is None:
+            return None
+        task_id = value.get("task_id")
+        if set(value) != {"task_id"} or not isinstance(task_id, int):
+            raise ValueError("ref may only hold a task_id")
+        return value
+
+
+class AssistantRequest(BaseModel):
+    message: str = Field(min_length=2, max_length=500)
+    history: List[AssistantTurn] = Field(default_factory=list, max_length=12)
+
+
+ProposalType = Literal["create_task", "reschedule", "complete", "save_preference", "save_note", "ack"]
+
+
+class AssistantProposal(BaseModel):
+    """What the person is confirming. Only these fields are ever read; nothing else is trusted."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    type: ProposalType
+    text: Optional[str] = Field(default=None, max_length=500)
+    priority: Optional[Priority] = None
+    timing_text: Optional[str] = Field(default=None, max_length=200)
+    source_text: Optional[str] = Field(default=None, max_length=500)
+    idempotency_key: Optional[str] = Field(default=None, pattern=r"^[A-Za-z0-9_-]{8,64}$")
+    task_id: Optional[int] = None
+    due_on: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    # Chat may only remember things about you, never change app settings (AI, notifications).
+    key: Optional[str] = Field(default=None, max_length=80, pattern=r"^(daily_plan_max|note:[a-z0-9]{1,40})$")
+    value: Optional[str] = Field(default=None, max_length=200)
+    label: Optional[str] = Field(default=None, max_length=160)
+
+    @model_validator(mode="after")
+    def _needs_its_fields(self):
+        need = {
+            "create_task": ("text", "idempotency_key"),
+            "reschedule": ("task_id", "timing_text"),
+            "complete": ("task_id",),
+            "save_preference": ("key", "value", "label"),
+            "save_note": ("text",),
+            "ack": (),
+        }[self.type]
+        missing = [name for name in need if getattr(self, name) in (None, "")]
+        if missing:
+            raise ValueError(f"{self.type} needs: {', '.join(missing)}")
+        return self
+
+
+class AssistantConfirm(BaseModel):
+    proposal: AssistantProposal
+
+
+class PreferenceOut(BaseModel):
+    key: str
+    value: str
+    label: str
+    source: str
+    updated_at: str
+
+
+_HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
+
+
+class NotificationSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    heads_up: Optional[bool] = None
+    heads_up_max: Optional[int] = Field(default=None, ge=1, le=10)
+    quiet_start: Optional[str] = Field(default=None, pattern=_HHMM)
+    quiet_end: Optional[str] = Field(default=None, pattern=_HHMM)
+    browser: Optional[bool] = None
+    email: Optional[bool] = None
+    clear_quiet_hours: bool = False
+
+
+class PrivacyUpdate(BaseModel):
+    ai_enabled: bool
+

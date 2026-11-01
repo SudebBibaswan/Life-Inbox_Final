@@ -487,3 +487,4 @@ def test_summary_uses_the_model_when_available_and_falls_back_when_it_fails(env,
     monkeypatch.setattr(organizer, "summarize_with_openai", lambda text, title=None: None)
     fallback = client.post(f"/api/items/{note['id']}/summary").json()
     assert fallback["ai_description"].startswith("- ")
+

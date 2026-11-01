@@ -3,7 +3,7 @@ import json
 import os
 import re
 from contextvars import ContextVar
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -26,7 +26,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.orm import declarative_base, object_session, sessionmaker
 
 from app.capture.pipeline import (
     ANALYZABLE_STATUSES,
@@ -117,6 +117,9 @@ class InboxItemRecord(Base):
     ai_description = Column(Text, nullable=True)
     pinned = Column(Integer, nullable=False, default=0, server_default="0")
     reviewed_at = Column(Text, nullable=True)
+    outdated_by_item_id = Column(Integer, nullable=True)
+    outdated_at = Column(Text, nullable=True)
+    capture_meta = Column(Text, nullable=True)
     owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(Text, nullable=False)
     updated_at = Column(Text, nullable=True)
@@ -245,11 +248,78 @@ class TaskRecord(Base):
     timing_confirmed = Column(Integer, nullable=False, default=0)
     due_on = Column(Text, nullable=True)
     due_confidence = Column(Text, nullable=True)
+    timing_anchor = Column(Text, nullable=True)
     snoozed_until = Column(Text, nullable=True)
     reminder_at = Column(Text, nullable=True)
     status = Column(Text, nullable=False)
     dedup_key = Column(Text, nullable=False)
     owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(Text, nullable=False)
+    updated_at = Column(Text, nullable=False)
+
+
+class ReminderDeliveryRecord(Base):
+    __tablename__ = "reminder_deliveries"
+    __table_args__ = (
+        UniqueConstraint("task_id", "reminder_at", "channel", name="uq_reminder_delivery_once"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    task_id = Column(Integer, ForeignKey("tasks.id", ondelete="CASCADE"), nullable=False)
+    reminder_at = Column(Text, nullable=False)
+    channel = Column(Text, nullable=False)
+    status = Column(Text, nullable=False)
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    last_error = Column(Text, nullable=True)
+    next_attempt_at = Column(Text, nullable=True)
+    delivered_at = Column(Text, nullable=True)
+    created_at = Column(Text, nullable=False)
+
+
+class AiPayloadRecord(Base):
+    __tablename__ = "ai_payload_log"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    feature = Column(Text, nullable=False)
+    template = Column(Text, nullable=True)
+    sent_at = Column(Text, nullable=False)
+    chars = Column(Integer, nullable=False)
+    items = Column(Integer, nullable=False, default=0)
+    redactions = Column(Text, nullable=False)
+    preview = Column(Text, nullable=True)
+
+
+class RouteLogRecord(Base):
+    __tablename__ = "route_log"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    route = Column(Text, nullable=False)
+    intent = Column(Text, nullable=True)
+    ms = Column(Integer, nullable=False)
+    tokens = Column(Integer, nullable=False, default=0)
+    cost_usd = Column(Text, nullable=False, default="0")
+    created_at = Column(Text, nullable=False)
+
+
+class UserPreferenceRecord(Base):
+    __tablename__ = "user_preferences"
+    __table_args__ = (
+        UniqueConstraint("owner_user_id", "pref_key", name="uq_user_preferences_owner_key"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    pref_key = Column(Text, nullable=False)
+    pref_value = Column(Text, nullable=False)
+    label = Column(Text, nullable=False)
+    source = Column(Text, nullable=False)
     created_at = Column(Text, nullable=False)
     updated_at = Column(Text, nullable=False)
 
@@ -535,7 +605,7 @@ def init_db():
 
 
 def _item_to_dict(item: InboxItemRecord) -> dict:
-    return {
+    row = {
         "id": item.id,
         "item_type": item.item_type,
         "title": item.title,
@@ -553,6 +623,73 @@ def _item_to_dict(item: InboxItemRecord) -> dict:
         "created_at": item.created_at,
         "updated_at": item.updated_at,
     }
+    if item.outdated_by_item_id:
+        row["outdated"] = {"by_item_id": item.outdated_by_item_id, "at": item.outdated_at, "by_text": None}
+        session = object_session(item)
+        newer = session.get(InboxItemRecord, item.outdated_by_item_id) if session is not None else None
+        if newer is not None and newer.owner_user_id == item.owner_user_id:
+            text = " ".join((newer.title or newer.raw_text or "").split())
+            row["outdated"]["by_text"] = text[:80] + ("…" if len(text) > 80 else "")
+    if item.capture_meta:
+        try:
+            row["capture_meta"] = json.loads(item.capture_meta)
+        except ValueError:
+            pass
+    return row
+
+
+def _mark_cancelled_plan(session, new_item: InboxItemRecord) -> None:
+    """If this note cancels an older plan, mark that plan outdated (undo with "It's back on")."""
+    from app.attention.contradiction import cancels, find_cancelled
+
+    text = new_item.raw_text or ""
+    if not cancels(text):
+        return
+    older = session.scalars(
+        select(InboxItemRecord).where(
+            InboxItemRecord.owner_user_id == new_item.owner_user_id,
+            InboxItemRecord.id != new_item.id,
+            InboxItemRecord.created_at <= new_item.created_at,
+            InboxItemRecord.outdated_by_item_id.is_(None),
+        )
+    ).all()
+    candidates = [
+        {"id": o.id, "text": " ".join(p for p in (o.title, o.raw_text, o.extracted_text) if p)}
+        for o in older
+        if not cancels(o.raw_text or "")
+    ]
+    hit = find_cancelled(text, candidates)
+    if hit is None:
+        return
+    target = session.get(InboxItemRecord, hit["id"])
+    target.outdated_by_item_id = new_item.id
+    target.outdated_at = datetime.now(timezone.utc).isoformat()
+
+
+def clear_item_outdated(item_id: int) -> Optional[dict]:
+    """The person says the plan is back on: their word beats the automatic mark."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        item = _owned_item(session, item_id, owner_id)
+        if item is None:
+            return None
+        item.outdated_by_item_id = None
+        item.outdated_at = None
+        session.commit()
+        return _item_to_dict(item)
+
+
+def outdated_item_ids() -> set[int]:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        return set(
+            session.scalars(
+                select(InboxItemRecord.id).where(
+                    InboxItemRecord.owner_user_id == owner_id,
+                    InboxItemRecord.outdated_by_item_id.is_not(None),
+                )
+            ).all()
+        )
 
 
 def set_item_pinned(item_id: int, pinned: bool) -> Optional[dict]:
@@ -823,8 +960,28 @@ def add_item_to_db(raw_text: str) -> dict:
             created_at=now,
         )
         session.add(item)
+        session.flush()
+        _mark_cancelled_plan(session, item)
         session.commit()
         return _item_to_dict(item)
+
+
+def _text_contains(term: str):
+    columns = (
+        InboxItemRecord.raw_text,
+        InboxItemRecord.title,
+        InboxItemRecord.extracted_text,
+        InboxItemRecord.original_filename,
+    )
+    return or_(*[c.icontains(term, autoescape=True) for c in columns])
+
+
+def _searchable_text(item) -> str:
+    return " ".join(
+        part
+        for part in (item.title, item.raw_text, item.extracted_text, item.original_filename)
+        if part
+    )
 
 
 def list_items_from_db(
@@ -862,27 +1019,17 @@ def list_items_from_db(
             )
 
         search_text = (search or "").strip()
+        meaning_search = False
         if search_text:
-            statement = statement.where(
-                or_(
-                    InboxItemRecord.raw_text.icontains(
-                        search_text,
-                        autoescape=True,
-                    ),
-                    InboxItemRecord.title.icontains(
-                        search_text,
-                        autoescape=True,
-                    ),
-                    InboxItemRecord.extracted_text.icontains(
-                        search_text,
-                        autoescape=True,
-                    ),
-                    InboxItemRecord.original_filename.icontains(
-                        search_text,
-                        autoescape=True,
-                    ),
-                )
-            )
+            from app.retrieval.meaning import exact_phrase
+
+            quoted = exact_phrase(search_text)
+            if quoted:
+                statement = statement.where(_text_contains(quoted))
+            else:
+                # Meaning search is decided in Python (whole words, other forms, same-meaning
+                # words), so paging is applied after it.
+                meaning_search = True
         if item_type:
             statement = statement.where(
                 InboxItemRecord.item_type == item_type
@@ -908,7 +1055,22 @@ def list_items_from_db(
             order = (touched.desc(), InboxItemRecord.id.desc())
         else:
             order = (InboxItemRecord.id.asc(),)
-        statement = statement.order_by(InboxItemRecord.pinned.desc(), *order).offset(offset)
+        statement = statement.order_by(InboxItemRecord.pinned.desc(), *order)
+        if meaning_search:
+            from app.retrieval.meaning import explain_match, text_matches
+
+            rows = []
+            for item in session.scalars(statement).all():
+                haystack = _searchable_text(item)
+                if text_matches(search_text, haystack):
+                    row = _item_to_dict(item)
+                    reasons = explain_match(search_text, haystack)
+                    if reasons:
+                        row["match_reasons"] = reasons
+                    rows.append(row)
+            rows = rows[offset:]
+            return rows if limit is None else rows[:limit]
+        statement = statement.offset(offset)
         if limit is not None:
             statement = statement.limit(limit)
         items = session.scalars(statement).all()
@@ -958,6 +1120,7 @@ def update_item_in_db(item_id: int, raw_text: str) -> Optional[dict]:
             item.ai_description = None  # a summary of the old words would now be out of date
         item.raw_text = raw_text
         item.updated_at = datetime.now(timezone.utc).isoformat()
+        _mark_cancelled_plan(session, item)
         session.commit()
         return _item_to_dict(item)
 
@@ -997,11 +1160,15 @@ def _snapshot_item_text(session, item: "InboxItemRecord", new_text: str) -> None
         session.delete(session.get(ItemVersionRecord, version_id))
 
 
+# Typed notes and voice transcripts keep the text they replace.
+HISTORY_ITEM_TYPES = {TEXT_ITEM_TYPE, "voice"}
+
+
 def list_item_versions(item_id: int) -> Optional[list[dict]]:
     owner_id = require_owner_id()
     with SessionLocal() as session:
         item = _owned_item(session, item_id, owner_id)
-        if item is None or item.item_type != TEXT_ITEM_TYPE:
+        if item is None or item.item_type not in HISTORY_ITEM_TYPES:
             return None
         rows = session.scalars(
             select(ItemVersionRecord)
@@ -1018,7 +1185,7 @@ def restore_item_version(item_id: int, version_id: int) -> Optional[dict]:
     owner_id = require_owner_id()
     with SessionLocal() as session:
         item = _owned_item(session, item_id, owner_id)
-        if item is None or item.item_type != TEXT_ITEM_TYPE:
+        if item is None or item.item_type not in HISTORY_ITEM_TYPES:
             return None
         version = session.get(ItemVersionRecord, version_id)
         if version is None or version.item_id != item_id:
@@ -1027,6 +1194,8 @@ def restore_item_version(item_id: int, version_id: int) -> Optional[dict]:
         if (item.raw_text or "") != version.raw_text:
             item.ai_description = None
         item.raw_text = version.raw_text
+        if item.item_type == "voice":
+            item.extracted_text = version.raw_text
         item.updated_at = datetime.now(timezone.utc).isoformat()
         session.commit()
         return _item_to_dict(item)
@@ -1066,6 +1235,55 @@ def _remove_orphan_tasks(session, item_ids: list[int]) -> None:
             session.delete(task)
 
 
+def _remove_item_relations(session, item_id: int) -> None:
+    """Links to or from a deleted note go with it, whichever side it was on."""
+    for relation in session.scalars(
+        select(ItemRelationRecord).where(
+            (ItemRelationRecord.item_id_a == item_id)
+            | (ItemRelationRecord.item_id_b == item_id)
+        )
+    ).all():
+        session.delete(relation)
+
+
+def _scrub_item_from_analyses(session, owner_id: int, item_id: int) -> None:
+    """Saved dashboards quote notes; a deleted note must not survive inside them."""
+    runs = session.scalars(
+        select(AnalysisRunRecord).where(
+            AnalysisRunRecord.owner_user_id == owner_id,
+            AnalysisRunRecord.result_json.is_not(None),
+        )
+    ).all()
+    for run in runs:
+        try:
+            data = json.loads(run.result_json)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        buckets = []
+        for bucket in data.get("buckets") or []:
+            notes = [n for n in bucket.get("notes") or [] if n.get("id") != item_id]
+            if notes:
+                buckets.append({**bucket, "notes": notes})
+        if "buckets" in data:
+            data["buckets"] = buckets
+        todos = []
+        for todo in data.get("todos") or []:
+            sources = [i for i in todo.get("source_note_ids") or [] if i != item_id]
+            if sources or not (todo.get("source_note_ids") or []):
+                todos.append({**todo, "source_note_ids": sources})
+        if "todos" in data:
+            data["todos"] = todos
+        view = data.get("priority_view")
+        if isinstance(view, dict):
+            data["priority_view"] = {
+                level: [n for n in (rows or []) if n.get("id") != item_id]
+                for level, rows in view.items()
+            }
+        run.result_json = json.dumps(data, ensure_ascii=False)
+
+
 def delete_item_from_db(item_id: int) -> bool:
     owner_id = require_owner_id()
     with SessionLocal() as session:
@@ -1081,6 +1299,13 @@ def delete_item_from_db(item_id: int) -> bool:
         ).all():
             session.delete(version)
         _remove_orphan_tasks(session, [item_id])
+        _remove_item_relations(session, item_id)
+        for marked in session.scalars(
+            select(InboxItemRecord).where(InboxItemRecord.outdated_by_item_id == item_id)
+        ).all():
+            marked.outdated_by_item_id = None  # the note that cancelled it is gone
+            marked.outdated_at = None
+        _scrub_item_from_analyses(session, owner_id, item_id)
         storage_path = item.storage_path
         session.delete(item)
         session.commit()
@@ -1275,7 +1500,10 @@ def complete_analysis_run(run_id: int, result: dict) -> dict:
             if task is None:
                 from app.attention.dates import parse_timing_phrase
 
-                parsed_timing = parse_timing_phrase(todo.get("when"))
+                anchor = _today_iso()
+                parsed_timing = parse_timing_phrase(
+                    todo.get("when"), reference=date.fromisoformat(anchor)
+                )
                 task = TaskRecord(
                     text=todo["task"],
                     priority=todo["priority"],
@@ -1284,6 +1512,7 @@ def complete_analysis_run(run_id: int, result: dict) -> dict:
                     timing_confirmed=0,
                     due_on=parsed_timing.normalized_iso,
                     due_confidence=parsed_timing.confidence,
+                    timing_anchor=anchor,
                     status=TASK_OPEN,
                     dedup_key=dedup_key,
                     owner_user_id=owner_id,
@@ -1304,10 +1533,15 @@ def complete_analysis_run(run_id: int, result: dict) -> dict:
 
                 task.text = todo["task"]
                 task.priority = todo["priority"]
+                phrase_changed = (task.ai_timing_text or "") != (todo["when"] or "")
                 task.ai_timing_text = todo["when"]
                 if not task.timing_confirmed:
                     task.timing_text = todo["when"]
-                    parsed_timing = parse_timing_phrase(todo.get("when"))
+                    if phrase_changed:
+                        task.timing_anchor = _today_iso()
+                    parsed_timing = parse_timing_phrase(
+                        todo.get("when"), reference=_anchor_date(task)
+                    )
                     task.due_on = parsed_timing.normalized_iso
                     task.due_confidence = parsed_timing.confidence
                 task.dedup_key = dedup_key
@@ -1340,8 +1574,15 @@ def complete_analysis_run(run_id: int, result: dict) -> dict:
         run.mode = result["mode"]
         run.result_json = json.dumps(persisted, ensure_ascii=False)
         session.commit()
+        todos = result.get("todos") or []
+        if todos:
+            # Claim "saved" only after reading the tasks back from the database.
+            persisted["saved_check"] = verify_tasks_saved(todos)
+            run.result_json = json.dumps(persisted, ensure_ascii=False)
+            session.commit()
         return {
             **result,
+            **({"saved_check": persisted["saved_check"]} if todos else {}),
             "analysis_run_id": run_id,
             "generated_at": completed_at,
             "is_stale": False,
@@ -1473,9 +1714,25 @@ def _ensure_task_due_fields(task: TaskRecord) -> None:
 
     if task.due_on and task.due_confidence:
         return
-    parsed = parse_timing_phrase(task.timing_text)
+    parsed = parse_timing_phrase(task.timing_text, reference=_anchor_date(task))
     task.due_on = parsed.normalized_iso
     task.due_confidence = parsed.confidence
+
+
+def _today_iso() -> str:
+    from app.attention.dates import today_in_configured_tz
+
+    return today_in_configured_tz().isoformat()
+
+
+def _anchor_date(task: TaskRecord) -> date:
+    """The day the timing phrase was written; "tomorrow" means the day after this, always."""
+    for value in (task.timing_anchor, (task.created_at or "")[:10]):
+        try:
+            return date.fromisoformat(value)
+        except (TypeError, ValueError):
+            continue
+    return date.fromisoformat(_today_iso())
 
 
 def _task_to_dict(session, task: TaskRecord) -> dict:
@@ -1494,6 +1751,7 @@ def _task_to_dict(session, task: TaskRecord) -> dict:
         "timing_confirmed": bool(task.timing_confirmed),
         "due_on": task.due_on,
         "due_confidence": task.due_confidence,
+        "timing_anchor": (task.timing_anchor or (task.created_at or "")[:10]) or None,
         "snoozed_until": task.snoozed_until,
         "reminder_at": task.reminder_at,
         "status": task.status,
@@ -1565,12 +1823,15 @@ def complete_pdf_item_processing(
     raw_text: str,
     extracted_text: str,
     mime_type: Optional[str],
+    capture_meta: Optional[dict] = None,
 ) -> Optional[dict]:
     owner_id = require_owner_id()
     with SessionLocal() as session:
         item = _owned_item(session, item_id, owner_id)
         if item is None:
             return None
+        if capture_meta is not None:
+            item.capture_meta = json.dumps(capture_meta, ensure_ascii=False)
         item.title = title
         item.raw_text = raw_text
         item.extracted_text = extracted_text
@@ -1612,12 +1873,15 @@ def complete_image_item_processing(
     extracted_text: str,
     ai_description: str,
     mime_type: Optional[str],
+    capture_meta: Optional[dict] = None,
 ) -> Optional[dict]:
     owner_id = require_owner_id()
     with SessionLocal() as session:
         item = _owned_item(session, item_id, owner_id)
         if item is None:
             return None
+        if capture_meta is not None:
+            item.capture_meta = json.dumps(capture_meta, ensure_ascii=False)
         item.title = title
         item.raw_text = raw_text
         item.extracted_text = extracted_text
@@ -1665,6 +1929,9 @@ def complete_voice_item_processing(
         item = _owned_item(session, item_id, owner_id)
         if item is None:
             return None
+        if (item.extracted_text or "").strip():
+            # Re-transcribing: the transcript being replaced stays in history.
+            _snapshot_item_text(session, item, raw_text)
         item.title = title
         item.raw_text = raw_text
         item.extracted_text = extracted_text
@@ -1783,7 +2050,11 @@ def get_item_from_db(item_id: int) -> Optional[dict]:
 def confirm_task_timing(
     task_id: int,
     timing_text: Optional[str] = None,
+    *,
+    said_today: bool = False,
 ) -> Optional[dict]:
+    """Confirm (or change) when a task is due. Confirming the same words keeps the day they
+    were written; new words, or words said again today in chat (`said_today`), count from today."""
     from app.attention.dates import parse_timing_phrase
 
     owner_id = require_owner_id()
@@ -1791,9 +2062,10 @@ def confirm_task_timing(
         task = _owned_task(session, task_id, owner_id)
         if task is None:
             return None
-        if timing_text is not None:
+        if timing_text is not None and (said_today or timing_text != task.timing_text):
             task.timing_text = timing_text
-        parsed = parse_timing_phrase(task.timing_text)
+            task.timing_anchor = _today_iso()
+        parsed = parse_timing_phrase(task.timing_text, reference=_anchor_date(task))
         task.due_on = parsed.normalized_iso
         task.due_confidence = "high" if parsed.due_date else parsed.confidence
         task.timing_confirmed = 1
@@ -1843,9 +2115,16 @@ def get_attention_board() -> dict:
         "unscheduled": [],
         "snoozed": [],
         "needs_confirmation": [],
+        "outdated": [],
         "reference_date": today.isoformat(),
     }
+    stale_sources = outdated_item_ids()
     for task in list_tasks_from_db(status_filter=TASK_OPEN):
+        sources = set(task.get("source_item_ids") or [])
+        if sources and sources <= stale_sources:
+            # Every note behind this task was cancelled by a newer one: keep it out of Today.
+            board["outdated"].append({**task, "attention_bucket": "outdated"})
+            continue
         parsed = parse_timing_phrase(task.get("timing_text"))
         due = None
         if task.get("due_on"):
@@ -1958,6 +2237,47 @@ def save_calendar_receipt(
             "payload": payload,
             "created_at": receipt.created_at,
         }
+
+
+def find_calendar_receipt(draft_id: str) -> Optional[dict]:
+    """The receipt already saved for this draft, so confirming twice never acts twice."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        receipt = session.scalars(
+            select(CalendarActionReceiptRecord)
+            .join(TaskRecord, TaskRecord.id == CalendarActionReceiptRecord.task_id)
+            .where(
+                CalendarActionReceiptRecord.draft_id == draft_id,
+                TaskRecord.owner_user_id == owner_id,
+            )
+            .order_by(CalendarActionReceiptRecord.id.asc())
+            .limit(1)
+        ).first()
+        if receipt is None:
+            return None
+        return {
+            "id": receipt.id,
+            "draft_id": receipt.draft_id,
+            "task_id": receipt.task_id,
+            "provider": receipt.provider,
+            "status": receipt.status,
+            "payload": json.loads(receipt.payload_json),
+            "created_at": receipt.created_at,
+        }
+
+
+def verify_tasks_saved(todos: list[dict]) -> dict:
+    """Read the tasks back from the database; "saved" is only claimed if they are really there."""
+    owner_id = require_owner_id()
+    wanted = [t["task"] for t in todos]
+    with SessionLocal() as session:
+        stored = set(
+            session.scalars(
+                select(TaskRecord.text).where(TaskRecord.owner_user_id == owner_id)
+            ).all()
+        )
+    found = sum(1 for text in wanted if text in stored)
+    return {"checked": len(wanted), "found": found, "ok": found == len(wanted)}
 
 
 def _topic_to_dict(topic: TopicRecord, item_count: int = 0) -> dict:
@@ -2304,3 +2624,228 @@ def get_organization_dashboard() -> dict:
             "related_items": relations[:20],
             "analysis": latest,
         }
+
+
+# ---- Assistant: preferences and tasks made from chat -------------------------------------------
+
+def _pref_to_dict(row: UserPreferenceRecord) -> dict:
+    return {
+        "key": row.pref_key,
+        "value": row.pref_value,
+        "label": row.label,
+        "source": row.source,
+        "updated_at": row.updated_at,
+    }
+
+
+SETTING_KEYS = {"ai_enabled", "notifications"}
+
+
+def list_preferences(*, include_settings: bool = False) -> list[dict]:
+    """Things the person asked to be remembered. App settings (AI on/off, notifications) are
+    stored alongside but are not "about you", so they are left out unless asked for."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        rows = session.scalars(
+            select(UserPreferenceRecord)
+            .where(UserPreferenceRecord.owner_user_id == owner_id)
+            .order_by(UserPreferenceRecord.id.asc())
+        ).all()
+        return [_pref_to_dict(r) for r in rows if include_settings or r.pref_key not in SETTING_KEYS]
+
+
+def set_preference(key: str, value: str, label: str, source: str) -> dict:
+    now = datetime.now(timezone.utc).isoformat()
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        row = session.scalars(
+            select(UserPreferenceRecord).where(
+                UserPreferenceRecord.owner_user_id == owner_id,
+                UserPreferenceRecord.pref_key == key,
+            )
+        ).first()
+        if row is None:
+            row = UserPreferenceRecord(
+                owner_user_id=owner_id,
+                pref_key=key,
+                pref_value=value,
+                label=label,
+                source=source,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(row)
+        else:
+            row.pref_value, row.label, row.source, row.updated_at = value, label, source, now
+        session.commit()
+        return _pref_to_dict(row)
+
+
+def delete_preference(key: str) -> bool:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        row = session.scalars(
+            select(UserPreferenceRecord).where(
+                UserPreferenceRecord.owner_user_id == owner_id,
+                UserPreferenceRecord.pref_key == key,
+            )
+        ).first()
+        if row is None:
+            return False
+        session.delete(row)
+        session.commit()
+        return True
+
+
+def create_task_from_chat(
+    *,
+    text: str,
+    priority: str,
+    timing_text: Optional[str],
+    source_text: Optional[str],
+    idempotency_key: str,
+) -> tuple[dict, bool]:
+    """Make one task (and keep what the person said as its source note).
+
+    The same idempotency key always returns the first task, so a retry after a timeout
+    never makes a second one. Returns (task, created).
+    """
+    from app.attention.dates import parse_timing_phrase
+
+    owner_id = require_owner_id()
+    dedup = f"chat:{owner_id}:{idempotency_key}"
+    now = datetime.now(timezone.utc).isoformat()
+    with SessionLocal() as session:
+        existing = session.scalars(
+            select(TaskRecord).where(TaskRecord.dedup_key == dedup)
+        ).first()
+        if existing is not None:
+            if existing.owner_user_id != owner_id:
+                raise ValueError("Task not found")
+            return _task_to_dict(session, existing), False
+        item = None
+        if source_text:
+            item = InboxItemRecord(
+                item_type=TEXT_ITEM_TYPE,
+                raw_text=source_text,
+                processing_status=READY_STATUS,
+                owner_user_id=owner_id,
+                created_at=now,
+            )
+            session.add(item)
+            session.flush()
+        anchor = _today_iso()
+        parsed = parse_timing_phrase(timing_text, reference=date.fromisoformat(anchor))
+        task = TaskRecord(
+            text=text,
+            priority=priority,
+            timing_text=timing_text,
+            ai_timing_text=None,
+            timing_confirmed=1 if timing_text else 0,
+            due_on=parsed.normalized_iso,
+            due_confidence="high" if parsed.due_date else parsed.confidence,
+            timing_anchor=anchor,
+            status=TASK_OPEN,
+            dedup_key=dedup,
+            owner_user_id=owner_id,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(task)
+        session.flush()
+        if item is not None:
+            session.add(TaskSourceItemRecord(task_id=task.id, item_id=item.id))
+        session.commit()
+        return _task_to_dict(session, task), True
+
+
+def get_task_for_owner(task_id: int) -> Optional[dict]:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        task = _owned_task(session, task_id, owner_id)
+        return None if task is None else _task_to_dict(session, task)
+
+
+def get_preference_value(key: str, default: Optional[str] = None) -> Optional[str]:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        row = session.scalars(
+            select(UserPreferenceRecord).where(
+                UserPreferenceRecord.owner_user_id == owner_id,
+                UserPreferenceRecord.pref_key == key,
+            )
+        ).first()
+        return row.pref_value if row else default
+
+
+def log_ai_payload(*, feature: str, template: Optional[str], chars: int, items: int, redactions: dict, preview: Optional[str]) -> None:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        session.add(
+            AiPayloadRecord(
+                owner_user_id=owner_id, feature=feature, template=template,
+                sent_at=datetime.now(timezone.utc).isoformat(), chars=chars, items=items,
+                redactions=json.dumps(redactions), preview=preview,
+            )
+        )
+        session.flush()
+        old = session.scalars(
+            select(AiPayloadRecord.id)
+            .where(AiPayloadRecord.owner_user_id == owner_id)
+            .order_by(AiPayloadRecord.id.desc())
+            .offset(20)
+        ).all()
+        for row_id in old:
+            session.delete(session.get(AiPayloadRecord, row_id))
+        session.commit()
+
+
+def list_ai_payloads(limit: int = 5) -> list[dict]:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        rows = session.scalars(
+            select(AiPayloadRecord)
+            .where(AiPayloadRecord.owner_user_id == owner_id)
+            .order_by(AiPayloadRecord.id.desc())
+            .limit(limit)
+        ).all()
+        return [
+            {"feature": r.feature, "template": r.template, "sent_at": r.sent_at, "chars": r.chars,
+             "items": r.items, "hidden": json.loads(r.redactions), "preview": r.preview}
+            for r in rows
+        ]
+
+
+def log_route(*, route: str, intent: Optional[str], ms: int, tokens: int, cost_usd: float) -> None:
+    """One row per answered request. Only the current person's own numbers are ever read back."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        session.add(RouteLogRecord(
+            owner_user_id=owner_id, route=route, intent=intent, ms=ms, tokens=tokens,
+            cost_usd=f"{cost_usd:.6f}", created_at=datetime.now(timezone.utc).isoformat(),
+        ))
+        session.flush()
+        for row_id in session.scalars(
+            select(RouteLogRecord.id).where(RouteLogRecord.owner_user_id == owner_id)
+            .order_by(RouteLogRecord.id.desc()).offset(500)
+        ).all():
+            session.delete(session.get(RouteLogRecord, row_id))
+        session.commit()
+
+
+def route_summary() -> list[dict]:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        rows = session.scalars(select(RouteLogRecord).where(RouteLogRecord.owner_user_id == owner_id)).all()
+    out: dict[str, dict] = {}
+    for r in rows:
+        agg = out.setdefault(r.route, {"route": r.route, "calls": 0, "ms": 0, "tokens": 0, "cost": 0.0})
+        agg["calls"] += 1
+        agg["ms"] += r.ms
+        agg["tokens"] += r.tokens
+        agg["cost"] += float(r.cost_usd or 0)
+    return [
+        {"route": a["route"], "calls": a["calls"], "avg_ms": round(a["ms"] / a["calls"]),
+         "avg_tokens": round(a["tokens"] / a["calls"]), "total_cost_usd": round(a["cost"], 6)}
+        for a in sorted(out.values(), key=lambda a: a["route"])
+    ]

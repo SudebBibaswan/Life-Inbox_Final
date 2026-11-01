@@ -3,6 +3,8 @@ import logging
 import os
 import re
 
+from app.privacy import ai_enabled, prepare
+from app.prompts import render
 from app.schemas import AnalysisResult
 
 
@@ -201,7 +203,7 @@ def analyze_inbox_with_openai(notes: list[dict], custom_topics=()) -> dict:
             notes,
         )
 
-    if not os.getenv("OPENAI_API_KEY"):
+    if not os.getenv("OPENAI_API_KEY") or not ai_enabled():
         return validate_analysis_result(fallback_analyze(notes, custom_topics), notes)
 
     try:
@@ -217,66 +219,12 @@ def analyze_inbox_with_openai(notes: list[dict], custom_topics=()) -> dict:
             else ""
         )
 
-        prompt = f"""
-You are the organization engine for a personal Life Inbox.
-
-Analyze ALL saved notes together and turn the messy inbox into a practical dashboard.
-
-Return ONLY valid JSON in exactly this shape:
-
-{{
-  "buckets": [
-    {{
-      "name": "short useful category name",
-      "notes": [
-        {{
-          "id": 1,
-          "title": "concise title preserving the note's meaning",
-          "priority": "High",
-          "tags": ["follow-up"],
-          "rationale": "short reason this note belongs in the bucket"
-        }}
-      ]
-    }}
-  ],
-  "todos": [
-    {{
-      "task": "concrete action",
-      "priority": "High",
-      "source_note_ids": [1],
-      "when": "timing mentioned in the note, or null"
-    }}
-  ],
-  "priority_view": {{
-    "High": [
-      {{"id": 1, "title": "concise title"}}
-    ],
-    "Medium": [],
-    "Low": []
-  }}
-}}
-
-Rules:
-1. Organize the full inbox, not each note independently.
-2. Every saved note must appear in exactly one bucket.
-3. Prefer existing topic/bucket names when they fit: Work, Money & Admin,
-   Learning, Shopping & Errands, Health, Travel, Ideas, People,
-   Personal / Reference. Invent a new bucket only when genuinely clearer.{user_topics_rule}
-4. Priority must be one of High, Medium, Low.
-5. High priority means explicit urgency, a near deadline, or a clearly time-sensitive obligation.
-6. Medium means actionable but not immediately urgent.
-7. Low means reference material, someday ideas, or non-urgent items.
-8. Extract ToDos only when the note contains an explicit or strongly implied action.
-9. A note can produce multiple ToDos if it genuinely contains multiple actions.
-10. Do not invent dates, deadlines, people, facts, or actions.
-11. Preserve relative timing exactly when present, for example "tomorrow" or "this weekend".
-12. Keep titles and ToDos short and concrete. No motivational language, commentary, or prose outside the JSON.
-13. priority_view should include every note once, grouped by priority.
-14. Include a short rationale and a few useful tags for each note.
-
-Saved notes:
-{json.dumps(compact_notes, ensure_ascii=False)}
-"""
+        prompt, template = render(
+            "organize",
+            user_topics_rule=user_topics_rule,
+            notes=json.dumps(compact_notes, ensure_ascii=False),
+        )
+        prompt = prepare("organize", prompt, template=template, items=len(notes), preview=f"{len(notes)} notes to organize")
 
         response = client.responses.create(model=MODEL, input=prompt)
         result = extract_json_object(response.output_text)
@@ -299,7 +247,7 @@ def suggest_topics_with_openai(notes: list[dict], existing_names, limit: int = 4
     Returns [{"name", "item_ids"}], or None when there is no key, too little to go on, or the call
     fails (the caller then uses the local word-count suggestions). The answer is cached until the
     notes change, so opening Organize never costs a call twice."""
-    if not os.getenv("OPENAI_API_KEY") or len(notes) < 4:
+    if not os.getenv("OPENAI_API_KEY") or len(notes) < 4 or not ai_enabled():
         return None
     existing = sorted({str(n).strip() for n in existing_names if str(n).strip()}, key=str.lower)
     fingerprint = (tuple((n["id"], len(n.get("text") or "")) for n in notes), tuple(existing))
@@ -309,20 +257,13 @@ def suggest_topics_with_openai(notes: list[dict], existing_names, limit: int = 4
         from openai import OpenAI
         client = OpenAI()
         compact = [{"id": n["id"], "text": (n.get("text") or "")[:400]} for n in notes]
-        prompt = f"""
-You help someone organise a personal inbox of notes.
-
-Find up to {limit} themes that clearly run through at least 3 different notes and are NOT already
-covered by these topics: {json.dumps(existing, ensure_ascii=False)}.
-
-Return ONLY valid JSON: {{"suggestions": [{{"name": "Short topic name, 1-2 words", "note_ids": [1, 2, 3]}}]}}
-
-Rules: a theme needs 3 or more notes; names are short and plain; use only ids from the notes below;
-do not invent themes; return {{"suggestions": []}} if nothing fits.
-
-Notes:
-{json.dumps(compact, ensure_ascii=False)}
-"""
+        prompt, template = render(
+            "topic_suggest",
+            limit=str(limit),
+            existing=json.dumps(existing, ensure_ascii=False),
+            notes=json.dumps(compact, ensure_ascii=False),
+        )
+        prompt = prepare("topics", prompt, template=template, items=len(compact), preview=f"{len(compact)} short note excerpts")
         response = client.responses.create(model=MODEL, input=prompt)
         data = extract_json_object(response.output_text)
         valid_ids = {n["id"] for n in notes}
@@ -385,23 +326,13 @@ def summarize_locally(text: str, max_points: int = 3) -> str:
 
 def summarize_with_openai(text: str, title: str | None = None) -> str | None:
     """Three short bullets from the model, or None if there is no key or the call fails."""
-    if not os.getenv("OPENAI_API_KEY"):
+    if not os.getenv("OPENAI_API_KEY") or not ai_enabled():
         return None
     try:
         from openai import OpenAI
         client = OpenAI()
-        prompt = f"""
-Summarize the text below as 2 to 4 short bullet points for someone who has not read it.
-
-Rules: each bullet starts with "- " and is under 170 characters; plain words, no commentary;
-use only what the text says, never add facts; keep any date, deadline, amount or name that matters.
-Return only the bullets.
-
-Title: {title or "(none)"}
-
-Text:
-{text[:12000]}
-"""
+        prompt, template = render("summary", title=title or "(none)", text=text[:12000])
+        prompt = prepare("summary", prompt, template=template, items=1, preview=f"1 note: {(title or text)[:80]}")
         response = client.responses.create(model=MODEL, input=prompt)
         lines = [ln.strip() for ln in response.output_text.splitlines() if ln.strip().startswith("-")]
         cleaned = [ln[:200] for ln in lines][:4]

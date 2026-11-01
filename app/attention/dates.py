@@ -39,6 +39,12 @@ _MDY = re.compile(
     r"dec(?:ember)?)\s+(\d{1,2})(?:,?\s*(20\d{2}))?\b",
     re.I,
 )
+# "15 March", "3rd Nov 2026": day first, the way most people outside the US write it.
+_DMY = re.compile(
+    r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b(?:,?\s*(20\d{2}))?",
+    re.I,
+)
 _IN_DAYS = re.compile(r"\bin\s+(\d+)\s+days?\b", re.I)
 _WEEKDAY = re.compile(
     r"\b(next\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
@@ -166,10 +172,14 @@ def parse_timing_phrase(
         )
 
     mdy = _MDY.search(original)
-    if mdy:
-        month = _MONTHS[mdy.group(1).lower()]
-        day = int(mdy.group(2))
-        year = int(mdy.group(3)) if mdy.group(3) else ref.year
+    dmy = None if mdy else _DMY.search(original)
+    if mdy or dmy:
+        month_name, day_text, year_text = (
+            (mdy.group(1), mdy.group(2), mdy.group(3)) if mdy else (dmy.group(2), dmy.group(1), dmy.group(3))
+        )
+        month = _MONTHS[month_name.lower()]
+        day = int(day_text)
+        year = int(year_text) if year_text else ref.year
         try:
             due = date(year, month, day)
         except ValueError:
@@ -181,9 +191,9 @@ def parse_timing_phrase(
                 normalized_iso=None,
                 note="Could not parse calendar date.",
             )
-        if mdy.group(3) is None and due < ref:
+        if year_text is None and due < ref:
             due = date(year + 1, month, day)
-        confidence = "high" if mdy.group(3) else "medium"
+        confidence = "high" if year_text else "medium"
         return ParsedTiming(
             original_phrase=original,
             due_date=due,

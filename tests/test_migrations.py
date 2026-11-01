@@ -57,6 +57,9 @@ def test_upgrade_creates_inbox_items_in_empty_database(tmp_path, monkeypatch):
             "ai_description",
             "pinned",
             "reviewed_at",
+            "outdated_by_item_id",
+            "outdated_at",
+            "capture_meta",
             "owner_user_id",
             "created_at",
             "updated_at",
@@ -105,6 +108,7 @@ def test_upgrade_creates_inbox_items_in_empty_database(tmp_path, monkeypatch):
             "timing_confirmed",
             "due_on",
             "due_confidence",
+            "timing_anchor",
             "snoozed_until",
             "reminder_at",
             "status",
@@ -134,7 +138,7 @@ def test_upgrade_creates_inbox_items_in_empty_database(tmp_path, monkeypatch):
                 text("SELECT version_num FROM alembic_version")
             )
             topic_count = connection.scalar(text("SELECT COUNT(*) FROM topics"))
-        assert revision == "0016_item_versions"
+        assert revision == "0022_route_log"
         assert topic_count >= 9
     finally:
         engine.dispose()
@@ -235,7 +239,7 @@ def test_upgrade_adopts_legacy_database_without_changing_notes(
             for note_id, note_text, created_at in existing_notes
         ]
         assert next_id == 10
-        assert revision == "0016_item_versions"
+        assert revision == "0022_route_log"
     finally:
         engine.dispose()
 
@@ -321,7 +325,7 @@ def test_upgrade_consolidates_tasks_that_share_a_source(tmp_path, monkeypatch):
             )
         ]
         assert [tuple(link) for link in links] == [(1, 1)]
-        assert revision == "0016_item_versions"
+        assert revision == "0022_route_log"
 
         # Milestone 2 drops the one-task-per-source unique index so one
         # inbox item may source multiple durable tasks.
@@ -453,7 +457,7 @@ def test_topic_uniqueness_is_per_owner_and_keeps_existing_rows(
         assert "UNIQUE (name)" not in create_sql
         assert [tuple(row) for row in migrated] == [tuple(row) for row in before]
         assert sequence >= max(row.id for row in before)
-        assert revision == "0016_item_versions"
+        assert revision == "0022_route_log"
 
         with engine.begin() as connection:
             connection.execute(

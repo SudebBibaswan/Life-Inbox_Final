@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import re
 import logging
 import os
 from pathlib import Path
@@ -234,6 +235,87 @@ def _fallback_description(
     }
 
 
+_DATE = re.compile(
+    r"\b(?:\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?(?:\s+\d{4})?"
+    r"|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}(?:,?\s+\d{4})?"
+    r"|\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b",
+    re.I,
+)
+_TIME = re.compile(r"\b\d{1,2}(?::\d{2})?\s?(?:am|pm)\b|\b(?:[01]\d|2[0-3]):[0-5]\d\b", re.I)
+_MONEY = re.compile(r"(?:₹|Rs\.?|\$|€|INR)\s?\d[\d,]*(?:\.\d+)?", re.I)
+
+
+def image_facts(ocr_text: str) -> dict:
+    """Dates, times and amounts read from the text, exactly as written (nothing is guessed)."""
+    return {
+        "dates": list(dict.fromkeys(m.group(0).strip() for m in _DATE.finditer(ocr_text or "")))[:5],
+        "times": list(dict.fromkeys(m.group(0).strip() for m in _TIME.finditer(ocr_text or "")))[:5],
+        "amounts": list(dict.fromkeys(m.group(0).strip() for m in _MONEY.finditer(ocr_text or "")))[:5],
+    }
+
+
+def understand_image(
+    data: bytes,
+    *,
+    original_filename: str,
+    mime_type: str,
+    ocr: dict,
+    fallback: dict,
+) -> dict:
+    """What the image shows, and what is uncertain, kept apart from the text read from it.
+
+    The picture is only sent to a vision model when someone has turned that on
+    (LIFE_INBOX_ENABLE_VISION=1) and a key is set. Otherwise it is described locally.
+    """
+    facts = image_facts(ocr["text"])
+    doubts: list[str] = []
+    if not ocr["text"]:
+        doubts.append(
+            "No text could be read from this image."
+            + (" OCR isn't set up." if not ocr["available"] else "")
+        )
+    for date_text in facts["dates"]:
+        if not re.search(r"\d{4}|\d{1,2}[/-]\d{1,2}[/-]\d{2}", date_text):
+            doubts.append(f"“{date_text}” has no year, so the date is left unconfirmed.")
+            break
+
+    shows, source = fallback["description"], "local"
+    vision_on = os.getenv("LIFE_INBOX_ENABLE_VISION", "").strip().lower() in {"1", "true", "yes"}
+    from app.privacy import ai_enabled, prepare
+
+    if vision_on and os.getenv("OPENAI_API_KEY", "").strip() and ai_enabled():
+        try:
+            import base64
+
+            from app.organizer import extract_json_object
+            from app.prompts import render
+
+            prompt, template = render("image_describe", ocr_text=(ocr["text"] or "(none)")[:1500])
+            prompt = prepare("image", prompt, template=template, items=1, preview=f"1 image: {original_filename}")
+            from openai import OpenAI
+
+            image_url = f"data:{mime_type};base64,{base64.b64encode(data).decode()}"
+            response = OpenAI().responses.create(
+                model=os.getenv("OPENAI_VISION_MODEL", os.getenv("OPENAI_MODEL", "gpt-5-mini")),
+                input=[{"role": "user", "content": [
+                    {"type": "input_text", "text": prompt},
+                    {"type": "input_image", "image_url": image_url},
+                ]}],
+            )
+            parsed = extract_json_object(getattr(response, "output_text", "") or "")
+            if isinstance(parsed, dict) and isinstance(parsed.get("shows"), str) and parsed["shows"].strip():
+                shows, source = parsed["shows"].strip()[:400], "vision"
+                for item in (parsed.get("uncertain") or [])[:4]:
+                    if isinstance(item, str) and item.strip():
+                        doubts.append(item.strip()[:160])
+        except Exception:
+            logger.info("Vision description unavailable; using the local description.")
+    elif ocr["text"]:
+        bits = [f"date {d}" for d in facts["dates"][:2]] + [f"time {t}" for t in facts["times"][:2]]
+        shows = "An image with readable text" + (f" mentioning {', '.join(bits)}." if bits else ".")
+    return {"shows": shows, "source": source, "doubts": doubts, "facts": facts}
+
+
 def process_image_bytes(
     data: bytes,
     *,
@@ -252,7 +334,10 @@ def process_image_bytes(
     )
     title = _title_from_filename(original_filename)
     ocr_text = ocr["text"]
-    ai_description = description["description"]
+    understood = understand_image(
+        data, original_filename=original_filename, mime_type=mime_type, ocr=ocr, fallback=description
+    )
+    ai_description = understood["shows"] if understood["source"] == "vision" else description["description"]
 
     # Searchable combined body: facts first, then clearly labeled inference.
     raw_parts = []
@@ -272,4 +357,12 @@ def process_image_bytes(
         "ocr_available": ocr["available"],
         "ocr_note": ocr.get("note"),
         "description_inferred": True,
+        "capture_meta": {
+            "kind": "image",
+            "text_found": ocr_text,
+            "shows": understood["shows"],
+            "shows_source": understood["source"],
+            "doubts": understood["doubts"],
+            "facts": understood["facts"],
+        },
     }

@@ -51,7 +51,7 @@ Local defaults when variables are unset: SQLite at `sqlite:///./data/life_inbox.
 
 On your own laptop, at `127.0.0.1` only, an unset `LIFE_INBOX_SESSION_SECRET` may use the built-in local default. If the app is reachable by another person, or it is deployed, set a private `LIFE_INBOX_SESSION_SECRET` and do not commit it.
 
-Image OCR needs the Tesseract binary and `pytesseract`, which are not in `requirements.txt`. Image descriptions stay on the local fallback; the vision path does not call OpenAI. Whisper runs only when `OPENAI_API_KEY` is set (`OPENAI_TRANSCRIPTION_MODEL`, default `whisper-1`).
+Image and scanned-PDF OCR need the Tesseract program on the computer (`brew install tesseract` on a Mac); the Python side, `pytesseract`, is in `requirements.txt`. Without Tesseract the app still works and says OCR isn't set up. Image descriptions use the local fallback. A vision model sees an image only when `LIFE_INBOX_ENABLE_VISION=1` and `OPENAI_API_KEY` are both set (off by default; mock it in tests). Scanned PDFs are read page by page through the same OCR. Whisper runs only when `OPENAI_API_KEY` is set (`OPENAI_TRANSCRIPTION_MODEL`, default `whisper-1`).
 
 ## 5. Data and AI safety
 

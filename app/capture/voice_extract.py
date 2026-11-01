@@ -146,7 +146,16 @@ def transcribe_audio(
             "note": "Transcription disabled via LIFE_INBOX_DISABLE_TRANSCRIPTION.",
         }
 
+    from app.privacy import ai_enabled, prepare
+
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    if api_key and not ai_enabled():
+        return {
+            "text": "",
+            "provider": "off",
+            "available": False,
+            "note": "AI is switched off in your settings, so this wasn't transcribed. You can type the transcript.",
+        }
     if not api_key:
         return {
             "text": "",
@@ -161,6 +170,7 @@ def transcribe_audio(
     try:
         from openai import OpenAI
 
+        prepare("voice", "", items=1, preview=f"1 voice recording: {original_filename}")
         client = OpenAI()
         model = _transcription_model()
         safe_name = _normalize_filename(original_filename)

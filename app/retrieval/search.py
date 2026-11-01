@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from app.retrieval.documents import TextPassage, _tokenize, load_passages
+from app.retrieval.meaning import stem, variants
 
 
 @dataclass
@@ -55,7 +56,14 @@ def _keyword_score(query_tokens: list[str], passage: TextPassage) -> float:
     if not query_tokens:
         return 0.0
     hay = f"{passage.title} {passage.passage}".lower()
-    hits = sum(1 for token in query_tokens if token in hay)
+    words = set(_tokenize(hay))
+    stems = {stem(w) for w in words}
+    hits = 0.0
+    for token in query_tokens:
+        if token in hay:
+            hits += 1.0
+        elif any(v in words or stem(v) in stems for v in variants(token)[1:]):
+            hits += 0.85  # same meaning or another form of the word
     return hits / len(query_tokens)
 
 
@@ -88,6 +96,8 @@ def search_passages(
     query_vec: Counter[str] = Counter()
     for token in query_tokens:
         query_vec[token] += 1.0
+        for alt in variants(token)[1:]:
+            query_vec[alt] += 0.6
 
     ranked: list[RankedPassage] = []
     for passage, vec in zip(passages, vectors):
