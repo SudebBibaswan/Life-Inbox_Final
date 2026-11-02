@@ -565,7 +565,11 @@ function renderCaptureTask() {
   const fields = document.getElementById('capTaskFields');
   if (!toggle || !fields) return;
   toggle.setAttribute('aria-pressed', String(captureTask.on));
-  fields.hidden = !captureTask.on;
+  // The options open smoothly under the box when it is ticked (the box keeps its width), and fold away again.
+  fields.hidden = false;
+  const reveal = document.getElementById('capTaskReveal');
+  if (reveal) reveal.classList.toggle('open', captureTask.on);
+  fields.inert = !captureTask.on;
   if (fields.refresh) fields.refresh();
 }
 
@@ -951,7 +955,8 @@ const ACTION_ICONS = {
   'Edit': 'pencil', 'Edit transcript': 'pencil', 'Edit OCR text': 'pencil',
   'Delete': 'trash', 'Retry': 'refresh', 'Save': 'check', 'Save transcript': 'check', 'Save OCR text': 'check',
   'Cancel': 'x', 'Dismiss': 'x', 'Reopen': 'undo', 'Snooze 1 day': 'clock',
-  'Confirm date': 'calendar-check', 'Preview calendar': 'calendar', 'Confirm (mock only)': 'check'
+  'Confirm date': 'calendar-check', 'Preview calendar': 'calendar', 'Confirm (mock only)': 'check',
+  'Save as a note': 'note'
 };
 
 function actionButton(label, className, onClick) {
@@ -1546,7 +1551,7 @@ function openNoteSheet(note, origin) {
   overlay.addEventListener('mousedown', e => { if (e.target === overlay) closeNoteSheet(); });
   close.addEventListener('click', () => closeNoteSheet());
   // Capture phase: decided before the editor (if one is open on top) handles the same Escape.
-  noteSheet.onKey = e => { if (e.key === 'Escape' && !document.querySelector('.editor-dialog, .img-viewer')) closeNoteSheet(); };
+  noteSheet.onKey = e => { if (e.key === 'Escape' && !document.querySelector('.editor-dialog, .img-viewer, .pick-layer')) closeNoteSheet(); };
   document.addEventListener('keydown', noteSheet.onKey, true);
   close.focus({preventScroll: true});
 }
@@ -2320,13 +2325,22 @@ function closeReminderMenu() {
   if (!openReminderMenuEl) return;
   const el = openReminderMenuEl;
   openReminderMenuEl = null;
-  el.classList.add('out');
-  setTimeout(() => el.remove(), 220);
+  let gone = false;
+  const done = () => { if (!gone) { gone = true; el.remove(); } };
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!reduced && el.animate) {
+    el.animate([{opacity: 1}, {opacity: 0}], {duration: 180, easing: 'ease-in', fill: 'forwards'});
+    const sheet = el.querySelector('.pick-sheet');
+    if (sheet) sheet.animate([{transform: 'none'}, {transform: 'scale(0.96) translateY(6px)'}], {duration: 180, easing: 'ease-in', fill: 'forwards'});
+    setTimeout(done, 200);
+  } else {
+    done();
+  }
+  if (el.returnFocus && el.returnFocus.isConnected) el.returnFocus.focus({preventScroll: true});
 }
-document.addEventListener('click', event => {
-  if (openReminderMenuEl && !openReminderMenuEl.contains(event.target) && !event.target.closest('.remind-btn')) closeReminderMenu();
-});
-document.addEventListener('keydown', event => { if (event.key === 'Escape') closeReminderMenu(); });
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && openReminderMenuEl) { event.stopImmediatePropagation(); closeReminderMenu(); }
+}, true);
 
 async function saveReminder(task, value, button) {
   try {
@@ -2350,14 +2364,15 @@ async function saveReminder(task, value, button) {
 }
 
 // A small calendar and time stepper that match the app (the browser's own picker cannot be styled)
-function buildDateTimePicker(onResize, {dateOnly = false} = {}) {
+function buildDateTimePicker(onResize, {dateOnly = false, initial = null} = {}) {
   const now = new Date();
-  const start = new Date(now.getTime() + 3600000);
+  let start = new Date(now.getTime() + 3600000);
   start.setMinutes(0, 0, 0);
+  if (initial && !Number.isNaN(initial.getTime()) && initial >= new Date(now.getFullYear(), now.getMonth(), now.getDate())) start = initial;
   let picked = new Date(start.getFullYear(), start.getMonth(), start.getDate());
   let view = new Date(picked.getFullYear(), picked.getMonth(), 1);
   let hour = start.getHours();
-  let minute = 0;
+  let minute = Math.round(start.getMinutes() / 5) * 5 % 60;
   const el = document.createElement('div');
   el.className = 'dtp';
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -2412,90 +2427,93 @@ function buildDateTimePicker(onResize, {dateOnly = false} = {}) {
   };
 }
 
-// options (all optional) let a capture reuse this menu before its task exists:
+// The date and reminder picker opens like the note editor: it grows from the button into a small sheet
+// in the middle of the screen, over a soft blur. Quick choices on top, a calendar under them.
+// options (all optional) let a capture or a suggested task reuse it before its task exists:
 // title, presets, dateOnly (a due date, no time), setLabel, removeLabel, onChoose(value)
 function openReminderMenu(task, button, options = {}) {
-  if (openReminderMenuEl) {
-    const same = openReminderMenuEl.originButton === button;
-    closeReminderMenu();
-    if (same) return;
-  }
+  closeReminderMenu();
   const dateOnly = Boolean(options.dateOnly);
   const asValue = date => (dateOnly ? localIsoDay(date) : date.toISOString());
-  const menu = document.createElement('div');
-  menu.className = 'remind-menu';
-  menu.setAttribute('role', 'menu');
-  menu.originButton = button;
+  const title = options.title || 'Remind me';
+  const layer = document.createElement('div');
+  layer.className = 'pick-layer';
+  layer.returnFocus = button;
+  layer.innerHTML = `
+    <div class="pick-sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}">
+      <div class="pick-head"><h3>${esc(title)}</h3>
+        <button type="button" class="ghost pick-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button></div>
+      <div class="pick-presets"></div>
+      <button type="button" class="ghost pick-more" aria-expanded="false"><span>${dateOnly ? 'Pick a day' : 'Pick a day and time'}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg></button>
+      <div class="pick-reveal"><div class="pick-reveal-inner"><div class="pick-cal"></div><div class="pick-set-row"></div></div></div>
+      <div class="pick-foot"></div>
+    </div>`;
+  const sheet = layer.querySelector('.pick-sheet');
   const choose = async value => {
     closeReminderMenu();
     if (options.onChoose) options.onChoose(value);
     else await saveReminder(task, value, button);
   };
-  const head = document.createElement('div');
-  head.className = 'rm-head';
-  head.textContent = options.title || 'Remind me';
-  menu.append(head);
+  const presets = layer.querySelector('.pick-presets');
   (options.presets || reminderPresets()).forEach(preset => {
     const item = document.createElement('button');
     item.type = 'button';
-    item.className = 'rm-item';
-    item.innerHTML = '<span class="rm-label"></span><small class="rm-when"></small>';
-    item.querySelector('.rm-label').textContent = preset.label;
-    item.querySelector('.rm-when').textContent = dateOnly
+    item.className = 'ghost pick-preset';
+    item.innerHTML = '<b></b><small></small>';
+    item.querySelector('b').textContent = preset.label;
+    item.querySelector('small').textContent = dateOnly
       ? preset.date.toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'})
       : reminderWhen(preset.date.toISOString());
     item.addEventListener('click', () => choose(asValue(preset.date)));
-    menu.append(item);
+    presets.append(item);
   });
-  let place = () => {};
-  const picker = buildDateTimePicker(() => place(), {dateOnly});
-  const custom = document.createElement('div');
-  custom.className = 'rm-custom';
-  const toggle = document.createElement('button');
-  toggle.type = 'button';
-  toggle.className = 'rm-toggle';
-  toggle.setAttribute('aria-expanded', 'false');
-  toggle.innerHTML = `<span>${dateOnly ? 'Pick a date' : 'Pick a date and time'}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>`;
-  const panel = document.createElement('div');
-  panel.className = 'rm-panel';
-  const inner = document.createElement('div');
-  inner.className = 'rm-panel-inner';
-  const set = document.createElement('button');
-  set.type = 'button';
-  set.className = 'rm-set';
-  set.textContent = options.setLabel || 'Set reminder';
-  set.addEventListener('click', () => choose(asValue(picker.value())));
-  inner.append(picker.el, set);
-  panel.append(inner);
-  toggle.addEventListener('click', () => {
-    const open = !panel.classList.contains('open');
-    panel.classList.toggle('open', open);
-    toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-    place();
+  const current = task && task.reminder_at;
+  const initial = current ? (dateOnly ? new Date(`${String(current).slice(0, 10)}T09:00:00`) : reminderDate(current)) : null;
+  const picker = buildDateTimePicker(null, {dateOnly, initial});
+  layer.querySelector('.pick-cal').append(picker.el);
+  // The calendar stays folded until asked for, so the sheet opens small
+  const more = layer.querySelector('.pick-more'), reveal = layer.querySelector('.pick-reveal');
+  reveal.inert = true;
+  more.addEventListener('click', () => {
+    const open = !reveal.classList.contains('open');
+    reveal.classList.toggle('open', open);
+    reveal.inert = !open;
+    more.setAttribute('aria-expanded', String(open));
   });
-  custom.append(toggle, panel);
-  menu.append(custom);
-  if (task.reminder_at) {
+  const foot = layer.querySelector('.pick-foot');
+  if (current) {
     const remove = document.createElement('button');
     remove.type = 'button';
-    remove.className = 'rm-item rm-remove';
-    remove.innerHTML = '<span class="rm-label"></span>';
-    remove.querySelector('.rm-label').textContent = options.removeLabel || 'Remove reminder';
+    remove.className = 'ghost pick-clear';
+    remove.textContent = options.removeLabel || 'Remove reminder';
     remove.addEventListener('click', () => choose(null));
-    menu.append(remove);
+    foot.append(remove);
   }
-  document.body.append(menu);
-  place = () => {
-    const rect = button.getBoundingClientRect();
-    const width = menu.offsetWidth;
-    menu.style.left = `${Math.max(12, Math.min(rect.left, window.innerWidth - width - 12))}px`;
-    const below = rect.bottom + 8;
-    const height = menu.offsetHeight;
-    const flip = below + height > window.innerHeight && rect.top - height - 8 >= 12;
-    menu.style.top = `${flip ? rect.top - height - 8 : Math.max(12, Math.min(below, window.innerHeight - height - 12))}px`;
-  };
-  place();
-  openReminderMenuEl = menu;
+  const set = document.createElement('button');
+  set.type = 'button';
+  set.className = 'btn-shiny pick-set';
+  set.textContent = options.setLabel || 'Set reminder';
+  set.addEventListener('click', () => choose(asValue(picker.value())));
+  layer.querySelector('.pick-set-row').append(set);
+  foot.hidden = !foot.children.length;
+  layer.querySelector('.pick-close').addEventListener('click', closeReminderMenu);
+  layer.addEventListener('mousedown', event => { if (event.target === layer) closeReminderMenu(); });
+  layer.addEventListener('click', event => event.stopPropagation());
+  document.body.append(layer);
+  openReminderMenuEl = layer;
+
+  // Grow from the button to the centre (transforms only), as the note sheet does
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!reduced && sheet.animate && button) {
+    const from = button.getBoundingClientRect(), to = sheet.getBoundingClientRect();
+    const dx = from.left + from.width / 2 - (to.left + to.width / 2), dy = from.top + from.height / 2 - (to.top + to.height / 2);
+    layer.animate([{opacity: 0}, {opacity: 1}], {duration: 220, easing: 'ease-out'});
+    sheet.animate([
+      {transform: `translate(${dx}px, ${dy}px) scale(0.6)`, opacity: 0},
+      {transform: 'none', opacity: 1}
+    ], {duration: 380, easing: 'cubic-bezier(0.16, 1, 0.3, 1)'});
+  }
+  (presets.querySelector('button') || set).focus({preventScroll: true});
 }
 
 const REMINDER_FIRED_KEY = 'lifeInboxReminderFired';
@@ -3625,11 +3643,66 @@ async function loadDashboard() {
   }
 }
 
-function fillAskExample(text) {
-  const input = document.getElementById('askQuestion');
-  input.value = text;
-  input.focus();
+// ---- Ask's opening screen: "Hi <name>", and questions worth asking, made from what you saved.
+// Only questions it answers well are offered: your plan for today (or what is due this week), how you
+// are doing overall, what you planned with someone you mention, and one thing to tell it ("Remind me to …"), which it always
+// asks about before doing.
+const TRY_ICONS = {
+  today: '<path d="M12 4v2M12 18v2M4 12h2M18 12h2M6.3 6.3l1.4 1.4M16.3 16.3l1.4 1.4M6.3 17.7l1.4-1.4M16.3 7.7l1.4-1.4"/><circle cx="12" cy="12" r="3.2"/>',
+  week: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/>',
+  person: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c1.2-3.6 3.9-5.5 7-5.5s5.8 1.9 7 5.5"/>',
+  remind: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  saved: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  overall: '<path d="M4 19h16"/><path d="M7 15v-3M12 15V8M17 15v-5"/>'
+};
+
+async function loadAskWelcome() {
+  const list = document.getElementById('askTry');
+  if (!list) return;
+  const get = url => fetch(url).then(r => (r.ok ? r.json() : null)).catch(() => null);
+  const [me, tasks, graph] = await Promise.all([get('/api/auth/me'), get('/api/tasks?status=open'), get('/api/graph')]);
+  const name = String((me && me.display_name) || '').trim();
+  const first = name && name !== 'Local Owner' ? name.split(/\s+/)[0] : '';
+  document.getElementById('t-ask').textContent = first ? `Hi ${first}` : 'Hi there';
+
+  const open = tasks || [];
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const inWeek = open.some(t => {
+    if (!t.due_on) return false;
+    const days = Math.round((new Date(`${String(t.due_on).slice(0, 10)}T00:00:00`) - today) / 86400000);
+    return days >= 0 && days <= 7;
+  });
+  const degree = {};
+  for (const e of (graph && graph.edges) || []) { degree[e.to] = (degree[e.to] || 0) + 1; degree[e.from] = (degree[e.from] || 0) + 1; }
+  const person = ((graph && graph.nodes) || []).filter(n => n.kind === 'person').sort((a, b) => (degree[b.id] || 0) - (degree[a.id] || 0))[0];
+
+  const picks = [];
+  if (open.length) picks.push(['today', 'What should I do today?']);
+  else if (inWeek) picks.push(['week', 'What’s due this week?']);
+  if (open.length) picks.push(['overall', 'How am I doing overall?']);
+  if (person) picks.push(['person', `What did I plan with ${person.label}?`]);
+  picks.push(['remind', person ? `Remind me to call ${person.label} tomorrow` : 'Remind me to call the bank tomorrow']);
+  if (picks.length < 4) picks.push(['saved', 'What did I save this week?']);
+  list.innerHTML = picks.slice(0, 4).map(([icon, text]) => `
+    <button type="button" class="ghost ask-try-row" data-q="${esc(text)}">
+      <svg class="atr-ic" viewBox="0 0 24 24" aria-hidden="true">${TRY_ICONS[icon]}</svg><span>${esc(text)}</span>
+      <svg class="atr-go" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+    </button>`).join('');
 }
+document.getElementById('askTry')?.addEventListener('click', event => {
+  const row = event.target.closest('.ask-try-row');
+  if (!row) return;
+  const input = document.getElementById('askQuestion');
+  input.value = row.dataset.q;
+  document.getElementById('askForm').requestSubmit();
+});
+loadAskWelcome();
+// The composer lives at the bottom of the screen. Views animate in with a transform, which would pin a
+// fixed element to the view instead of the screen, so it sits directly in <body> and shows on Ask only.
+(function dockAskComposer() {
+  const dock = document.querySelector('#view-ask .ask-dock');
+  if (dock) document.body.append(dock);
+})();
 
 const KIND_NAMES = {text: 'Note', url: 'Link', pdf: 'PDF', image: 'Image', voice: 'Voice'};
 
@@ -3694,30 +3767,48 @@ function rememberTurn(role, text, ref) {
 
 // A conversation: each question and its reply stay on screen, newest at the bottom, just above
 // the input. "New chat" starts over (and forgets what "that" meant).
-const CHAT_TURNS_SHOWN = 8;
+const CHAT_TURNS_SHOWN = 40;
 function chatTurnShell(message) {
   const root = document.getElementById('askOutput');
-  root.querySelector('.ask-empty')?.remove();
   while (root.querySelectorAll('.chat-turn').length >= CHAT_TURNS_SHOWN) root.querySelector('.chat-turn').remove();
   const turn = document.createElement('div');
   turn.className = 'chat-turn';
   turn.innerHTML = `<div class="chat-you-row"><p class="chat-you">${esc(message)}</p></div><div class="chat-reply"><p class="chat-intent" hidden></p><div class="chat-body"><p class="mini-label chat-thinking">Thinking…</p></div></div>`;
   root.append(turn);
   document.getElementById('view-ask').classList.add('has-chat');
-  document.getElementById('askBar').hidden = false;
-  turn.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+  scrollChatToEnd();
   return turn.querySelector('.chat-body');
+}
+
+// On a wide screen Ask is laid out like a chat app: the page itself never scrolls, only the
+// conversation column does (the chats sidebar stays put). On a narrow screen the page scrolls as usual.
+function askScroller() {
+  const main = document.getElementById('askMain');
+  return main && /(auto|scroll)/.test(getComputedStyle(main).overflowY) ? main : null;
+}
+
+// The newest turn sits just above the composer at the bottom of the screen.
+function scrollChatToEnd() {
+  requestAnimationFrame(() => {
+    const column = askScroller();
+    if (column) column.scrollTo({top: column.scrollHeight, behavior: 'smooth'});
+    else window.scrollTo({top: document.documentElement.scrollHeight, behavior: 'smooth'});
+  });
 }
 
 function startNewChat() {
   chatHistory.length = 0;
-  const root = document.getElementById('askOutput');
-  root.innerHTML = ASK_EMPTY_HTML;
+  currentChatId = null;
+  markActiveChat();
+  showChatsPanel(false);
+  document.getElementById('askOutput').innerHTML = '';
   document.getElementById('view-ask').classList.remove('has-chat');
-  document.getElementById('askBar').hidden = true;
+  const column = askScroller();
+  if (column) column.scrollTo({top: 0, behavior: 'smooth'});
+  else window.scrollTo({top: 0, behavior: 'smooth'});
+  loadAskWelcome();
   document.getElementById('askQuestion').focus();
 }
-const ASK_EMPTY_HTML = document.querySelector('#askOutput .ask-empty')?.outerHTML || '';
 document.getElementById('askNew')?.addEventListener('click', startNewChat);
 
 // What it understood, in a few quiet words above the reply ("Change a plan · “that” = …").
@@ -3745,7 +3836,7 @@ function chatAnswerHtml(a) {
     </details>` : ''}`;
 }
 
-function renderChatReply(body, message, data) {
+function renderChatReply(body, message, data, past = {}) {
   rememberTurn('assistant', data.reply, data.resolved && data.resolved.that ? {task_id: data.resolved.that.task_id} : null);
   showIntent(body, data);
   if (data.mode === 'answer') {
@@ -3779,11 +3870,19 @@ function renderChatReply(body, message, data) {
     const yes = actionButton(CONFIRM_LABELS[p.type] || 'Yes', 'btn-shiny', async () => {
       if (await confirmProposal(send(), actions)) settle();
     });
-    const no = actionButton('Not now', 'secondary', () => { settle(); actions.innerHTML = '<span class="mini-label">Okay, nothing changed.</span>'; });
+    const no = actionButton('Not now', 'ghost chat-dismiss', () => {
+      settle();
+      actions.innerHTML = '<span class="mini-label">Okay, nothing changed.</span>';
+      keepOutcome(body, 'Okay, nothing changed.');
+    });
     actions.append(yes, no);
+    if (past.outcome) { settle(); actions.innerHTML = `<span class="mini-label">${esc(past.outcome)}</span>`; return; }
   }
+  // Three weights: the main choice shines, the other real choice is a quiet button, "not now" is just text
   (data.options || []).forEach((option, i) => {
-    const button = actionButton(option.label, i === 0 && option.proposal ? 'btn-shiny' : 'secondary', () => {
+    const dismiss = (option.proposal && option.proposal.type === 'ack') || /^not now$/i.test(option.label);
+    const look = dismiss ? 'ghost chat-dismiss' : i === 0 && option.proposal ? 'btn-shiny' : 'secondary';
+    const button = actionButton(option.label, look, () => {
       actions.querySelectorAll('button').forEach(b => { b.disabled = true; });
       if (option.proposal) return confirmProposal(option.proposal, actions);
       // "Which task?": the picked task becomes "that", then the same request runs again
@@ -3823,6 +3922,7 @@ async function confirmProposal(proposal, actions) {
     const checked = done.saved_check && done.saved_check.ok;
     const extra = done.task && proposal.type === 'create_task' ? taskSummary(done.task) : '';
     actions.innerHTML = `<span class="mini-label">${esc(done.reply)}${checked && proposal.type !== 'ack' ? ' ✓' : ''}${extra ? ` · ${esc(extra)}` : ''}</span>`;
+    keepOutcome(actions.closest('.chat-body'), actions.textContent.trim());
     rememberTurn('assistant', done.reply, done.ref || null);
     if (done.task) { loadTasks({quiet: true}); loadAttention({quiet: true}); }
     return true;
@@ -3833,10 +3933,269 @@ async function confirmProposal(proposal, actions) {
   }
 }
 
+// ---- Chat history: every conversation is kept (privately, on the server) so it can be opened again,
+// searched, renamed or deleted from the sidebar. A chat starts with your first question.
+let currentChatId = null;
+const CHAT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>';
+const PENCIL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
+const MORE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/></svg>';
+const TRASH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
+
+async function ensureChat() {
+  if (!currentChatId) {
+    const chat = await fetchJson('/api/chats', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'}, 'chat');
+    currentChatId = chat.id;
+  }
+  return currentChatId;
+}
+
+// Keeping history never gets in the way of answering: a failed save is simply skipped.
+async function keepMessage(role, text, data) {
+  try {
+    const id = await ensureChat();
+    return await fetchJson(`/api/chats/${id}/messages`, {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({role, text: String(text).slice(0, 4000), data: data || null})
+    }, 'chat');
+  } catch { return null; }
+}
+
+async function keepReply(body, text, data) {
+  const kept = await keepMessage('assistant', text, data);
+  if (kept && body) {
+    body.dataset.msgId = String(kept.id);
+    body.dataset.chatId = String(currentChatId);
+    if (body.dataset.pendingOutcome) keepOutcome(body, body.dataset.pendingOutcome);
+  }
+  loadChatList();
+}
+
+function keepOutcome(body, outcome) {
+  if (!body || !outcome) return;
+  if (!body.dataset.msgId) { body.dataset.pendingOutcome = outcome; return; }  // saved once the reply is kept
+  fetch(`/api/chats/${body.dataset.chatId}/messages/${body.dataset.msgId}/outcome`, {
+    method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({outcome: outcome.slice(0, 400)})
+  }).catch(() => {});
+}
+
+function chatWhen(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  return d >= today ? d.toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : d.toLocaleDateString([], {day: 'numeric', month: 'short'});
+}
+
+async function loadChatList() {
+  const list = document.getElementById('chatList');
+  if (!list) return;
+  const q = document.getElementById('chatSearch').value.trim();
+  let chats;
+  try { chats = await fetchJson(`/api/chats${q ? `?q=${encodeURIComponent(q)}` : ''}`, undefined, 'chats'); } catch { return; }
+  if (!chats.length) {
+    list.innerHTML = `<p class="chat-empty">${q ? `No chats match “${esc(q)}”.` : 'Your chats will show up here.'}</p>`;
+    return;
+  }
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const week = new Date(today.getTime() - 6 * 86400000);
+  const groups = [['Today', []], ['Previous 7 days', []], ['Earlier', []]];
+  for (const c of chats) {
+    const d = new Date(c.updated_at);
+    groups[d >= today ? 0 : d >= week ? 1 : 2][1].push(c);
+  }
+  list.innerHTML = groups.filter(([, rows]) => rows.length).map(([label, rows]) => `
+    <p class="chat-group">${label}</p>
+    ${rows.map(c => `
+      <div class="chat-row${c.id === currentChatId ? ' is-active' : ''}" data-id="${Number(c.id)}">
+        <button type="button" class="ghost chat-open" aria-label="Open chat: ${esc(c.title)}">
+          <span class="cr-ic">${CHAT_ICON}</span>
+          <span class="cr-text"><span class="cr-top"><b class="cr-title">${esc(c.title)}</b><time>${esc(chatWhen(c.updated_at))}</time></span>
+          ${c.preview ? `<span class="cr-prev">${esc(c.preview)}</span>` : ''}</span>
+        </button>
+        <button type="button" class="ghost cr-more" data-act="menu" aria-label="Chat options" aria-haspopup="menu" title="Options">${MORE_ICON}</button>
+      </div>`).join('')}`).join('');
+}
+
+function markActiveChat() {
+  document.querySelectorAll('#chatList .chat-row').forEach(r => r.classList.toggle('is-active', Number(r.dataset.id) === currentChatId));
+}
+
+async function openChat(id) {
+  let chat;
+  try { chat = await fetchJson(`/api/chats/${id}`, undefined, 'Unable to open that chat.'); } catch (err) { setStatus('askStatus', err.message, true); return; }
+  chatHistory.length = 0;
+  currentChatId = chat.id;
+  markActiveChat();
+  showChatsPanel(false);
+  const root = document.getElementById('askOutput');
+  root.innerHTML = '';
+  let body = null, asked = '';
+  for (const m of chat.messages) {
+    if (m.role === 'user') {
+      body = chatTurnShell(m.text);
+      asked = m.text;
+      rememberTurn('user', m.text);
+    } else if (body) {
+      showSavedReply(body, asked, m);
+      body = null;
+    }
+  }
+  if (body) body.innerHTML = '<p class="mini-label">No answer was kept for this one.</p>';
+  if (!chat.messages.length) document.getElementById('view-ask').classList.remove('has-chat');
+  scrollChatToEnd();
+}
+
+function showSavedReply(body, asked, m) {
+  body.dataset.msgId = String(m.id);
+  body.dataset.chatId = String(currentChatId);
+  const data = m.data;
+  if (data && data.scoped) { body.innerHTML = askResponseHtml(data.ask); return; }
+  if (data && data.mode) { renderChatReply(body, asked, data, {outcome: m.outcome}); return; }
+  body.innerHTML = `<p class="answer-text">${esc(m.text)}</p>`;
+  rememberTurn('assistant', m.text);
+}
+
+function showChatsPanel(open) {
+  const view = document.getElementById('view-ask');
+  view?.classList.toggle('show-chats', open);
+  document.getElementById('askChatsToggle')?.setAttribute('aria-expanded', String(open));
+}
+
+(function wireChatSidebar() {
+  const list = document.getElementById('chatList');
+  if (!list) return;
+  document.getElementById('askSideNew').addEventListener('click', startNewChat);
+  document.getElementById('askChatsToggle')?.addEventListener('click', () => {
+    showChatsPanel(!document.getElementById('view-ask').classList.contains('show-chats'));
+  });
+  let searchTimer;
+  document.getElementById('chatSearch').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(loadChatList, 220);
+  });
+  list.addEventListener('click', async event => {
+    const row = event.target.closest('.chat-row');
+    if (!row) return;
+    const id = Number(row.dataset.id);
+    const act = event.target.closest('[data-act]')?.dataset.act;
+    if (act === 'menu') return openChatMenu(row, id, event.target.closest('.cr-more'));
+    if (act === 'confirm-delete') {
+      try { await fetchJson(`/api/chats/${id}`, {method: 'DELETE'}, 'Unable to delete that chat.'); } catch (err) { setStatus('askStatus', err.message, true); return; }
+      if (id === currentChatId) startNewChat();
+      row.classList.add('leaving');
+      setTimeout(loadChatList, 220);
+      return;
+    }
+    if (act === 'cancel-delete') return loadChatList();
+    if (event.target.closest('.chat-open') && !row.querySelector('.cr-rename')) openChat(id);
+  });
+  loadChatList();
+})();
+
+// A chat's options (rename, delete) live in one small menu, so the row itself stays clean.
+let chatMenuEl = null;
+function closeChatMenu() {
+  if (!chatMenuEl) return;
+  chatMenuEl.remove();
+  chatMenuEl = null;
+  document.querySelectorAll('#chatList .chat-row.menu-open').forEach(r => r.classList.remove('menu-open'));
+}
+function openChatMenu(row, id, button) {
+  const same = chatMenuEl && chatMenuEl.dataset.id === String(id);
+  closeChatMenu();
+  if (same || !button) return;
+  const menu = document.createElement('div');
+  menu.className = 'chat-menu';
+  menu.setAttribute('role', 'menu');
+  menu.dataset.id = String(id);
+  menu.innerHTML = `
+    <button type="button" role="menuitem" class="ghost cm-item" data-act="rename">${PENCIL_ICON}<span>Rename</span></button>
+    <button type="button" role="menuitem" class="ghost cm-item cm-danger" data-act="delete">${TRASH_ICON}<span>Delete</span></button>`;
+  document.body.append(menu);
+  const r = button.getBoundingClientRect();
+  menu.style.top = `${Math.round(r.bottom + 6)}px`;
+  menu.style.left = `${Math.round(Math.max(12, Math.min(r.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - 12)))}px`;
+  row.classList.add('menu-open');
+  menu.addEventListener('click', event => {
+    const act = event.target.closest('[data-act]')?.dataset.act;
+    closeChatMenu();
+    if (act === 'rename') renameChatRow(row, id);
+    if (act === 'delete') confirmDeleteChat(row, id);
+  });
+  chatMenuEl = menu;
+  menu.querySelector('.cm-item').focus();
+}
+document.addEventListener('click', event => {
+  if (chatMenuEl && !chatMenuEl.contains(event.target) && !event.target.closest('.cr-more')) closeChatMenu();
+});
+document.addEventListener('keydown', event => { if (event.key === 'Escape' && chatMenuEl) closeChatMenu(); });
+document.getElementById('chatList')?.addEventListener('scroll', closeChatMenu, {passive: true});
+window.addEventListener('resize', closeChatMenu);
+
+function renameChatRow(row, id) {
+  const title = row.querySelector('.cr-title');
+  if (!title || row.querySelector('.cr-rename')) return;
+  const input = document.createElement('input');
+  input.className = 'cr-rename';
+  input.maxLength = 80;
+  input.value = title.textContent;
+  input.setAttribute('aria-label', 'Chat name');
+  title.replaceWith(input);
+  input.focus();
+  input.select();
+  let done = false;
+  const finish = async save => {
+    if (done) return;
+    done = true;
+    const name = input.value.trim();
+    if (save && name && name !== title.textContent) {
+      try {
+        await fetchJson(`/api/chats/${id}`, {method: 'PATCH', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({title: name})}, 'Unable to rename.');
+      } catch (err) { setStatus('askStatus', err.message, true); }
+    }
+    loadChatList();
+  };
+  input.addEventListener('click', e => e.stopPropagation());
+  input.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); }
+  });
+  input.addEventListener('blur', () => finish(true));
+}
+
+function confirmDeleteChat(row, id) {
+  row.classList.add('is-confirming');
+  row.innerHTML = `<span class="cr-confirm">Delete this chat?</span>
+    <button type="button" class="ghost cr-del" data-act="confirm-delete">Delete</button>
+    <button type="button" class="ghost cr-keep" data-act="cancel-delete">Cancel</button>`;
+  row.dataset.id = String(id);
+  row.querySelector('.cr-keep').focus();
+}
+
+// The composer sits under the conversation column, not under the chats sidebar.
+function syncAskDock() {
+  const dock = document.querySelector('.ask-dock');
+  const main = document.getElementById('askMain');
+  if (!dock || !main || document.documentElement.dataset.view !== 'ask') return;
+  if (askScroller()) {
+    // the layout fills the screen below the navbar, so the page has nothing to scroll
+    if (window.scrollY) window.scrollTo({top: 0, behavior: 'instant'});
+    const layout = document.querySelector('.ask-layout');
+    layout.style.setProperty('--ask-top', `${Math.round(layout.getBoundingClientRect().top)}px`);
+  }
+  const r = main.getBoundingClientRect();
+  if (!r.width) return;
+  dock.style.left = `${Math.max(0, r.left)}px`;
+  dock.style.right = `${Math.max(0, window.innerWidth - r.right)}px`;
+}
+window.addEventListener('resize', syncAskDock);
+window.addEventListener('hashchange', () => requestAnimationFrame(() => { syncAskDock(); if (location.hash === '#ask') loadChatList(); }));
+setTimeout(syncAskDock, 300);
+
 async function sendToAssistant(message) {
   const body = chatTurnShell(message);
   const history = chatHistory.slice(-6);
   rememberTurn('user', message);
+  const keptQuestion = keepMessage('user', message);
   try {
     const response = await fetch('/api/assistant', {
       method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({message, history})
@@ -3844,9 +4203,10 @@ async function sendToAssistant(message) {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.detail || 'Unable to answer that.');
     renderChatReply(body, message, data);
-    body.closest('.chat-turn').scrollIntoView({block: 'nearest', behavior: 'smooth'});
-    document.getElementById('askQuestion').scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    scrollChatToEnd();
     setStatus('askStatus', '');
+    await keptQuestion;
+    keepReply(body, data.reply || (data.answer && data.answer.answer) || 'Answered.', data);
   } catch (err) {
     body.innerHTML = `<p class="mini-label">${esc(err.message)}</p>`;
   }
@@ -3865,6 +4225,7 @@ async function askInbox(event) {
   }
   input.value = '';
   const body = chatTurnShell(question);
+  const keptQuestion = keepMessage('user', question);
   setButtonBusy('askButton', true, 'Thinking…', 'Ask');
   try {
     const data = await fetchJson(
@@ -3877,7 +4238,10 @@ async function askInbox(event) {
       'Unable to answer from your inbox.'
     );
     renderAskResponse(body, data);
+    scrollChatToEnd();
     setStatus('askStatus', '');
+    await keptQuestion;
+    keepReply(body, data.answer || 'Answered.', {scoped: true, ask: data});
   } catch {
     body.innerHTML = '<p class="mini-label">Couldn’t answer that from your inbox. Please try again.</p>';
   } finally {

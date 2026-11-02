@@ -588,6 +588,11 @@ def test_non_local_without_session_fails_closed(app_env, monkeypatch):
         ("POST", "/api/items/1/back-on", None),
         ("POST", "/api/items/1/transcribe", None),
         ("GET", "/api/auth/me", None),
+        ("GET", "/api/chats", None),
+        ("POST", "/api/chats", {"title": "anonymous"}),
+        ("GET", "/api/chats/1", None),
+        ("POST", "/api/chats/1/messages", {"role": "user", "text": "anonymous write"}),
+        ("DELETE", "/api/chats/1", None),
     ]:
         response = anon.request(method, path, json=body)
         assert response.status_code == 401, (method, path, response.text)

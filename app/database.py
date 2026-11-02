@@ -311,6 +311,38 @@ class RouteLogRecord(Base):
     created_at = Column(Text, nullable=False)
 
 
+class ChatRecord(Base):
+    """One Ask conversation. Its messages belong to it; both are private to their owner."""
+
+    __tablename__ = "chats"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
+    title = Column(Text, nullable=False, default="")
+    created_at = Column(Text, nullable=False)
+    updated_at = Column(Text, nullable=False)
+
+
+class ChatMessageRecord(Base):
+    """What was said in a chat: the person's words, or the reply as it was shown (data_json),
+    plus what became of a suggestion in it (outcome, such as "Added Call Rahul.")."""
+
+    __tablename__ = "chat_messages"
+    __table_args__ = (
+        CheckConstraint("role IN ('user', 'assistant')", name="ck_chat_messages_role"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    chat_id = Column(Integer, ForeignKey("chats.id", ondelete="CASCADE"), nullable=False)
+    role = Column(Text, nullable=False)
+    text = Column(Text, nullable=False)
+    data_json = Column(Text, nullable=True)
+    outcome = Column(Text, nullable=True)
+    created_at = Column(Text, nullable=False)
+
+
 class UserPreferenceRecord(Base):
     __tablename__ = "user_preferences"
     __table_args__ = (
@@ -2991,3 +3023,127 @@ def route_summary() -> list[dict]:
          "avg_tokens": round(a["tokens"] / a["calls"]), "total_cost_usd": round(a["cost"], 6)}
         for a in sorted(out.values(), key=lambda a: a["route"])
     ]
+
+
+# ---------- Ask conversations (chat history) ----------
+CHAT_TITLE_MAX = 80
+CHAT_DATA_MAX = 60_000  # a reply as shown, with its sources; anything bigger is kept without them
+
+
+def _chat_title(text: str) -> str:
+    line = " ".join(str(text or "").split())
+    return line if len(line) <= CHAT_TITLE_MAX else line[: CHAT_TITLE_MAX - 1].rsplit(" ", 1)[0] + "…"
+
+
+def _owned_chat(session, chat_id: int, owner_id: int) -> Optional["ChatRecord"]:
+    chat = session.get(ChatRecord, chat_id)
+    if chat is None or chat.owner_user_id != owner_id:
+        return None
+    return chat
+
+
+def _chat_summary(session, chat: "ChatRecord") -> dict:
+    last = session.scalars(
+        select(ChatMessageRecord).where(ChatMessageRecord.chat_id == chat.id, ChatMessageRecord.role == "assistant")
+        .order_by(ChatMessageRecord.id.desc()).limit(1)
+    ).first()
+    return {"id": chat.id, "title": chat.title or "New chat", "preview": " ".join((last.text if last else "").split())[:120],
+            "created_at": chat.created_at, "updated_at": chat.updated_at}
+
+
+def list_chats(query: Optional[str] = None, limit: int = 100) -> list[dict]:
+    """This person's chats, latest first. A search matches the title or anything said in the chat."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        statement = select(ChatRecord).where(ChatRecord.owner_user_id == owner_id)
+        words = (query or "").strip()
+        if words:
+            like = f"%{words}%"
+            said = select(ChatMessageRecord.chat_id).where(ChatMessageRecord.text.ilike(like))
+            statement = statement.where(or_(ChatRecord.title.ilike(like), ChatRecord.id.in_(said)))
+        chats = session.scalars(statement.order_by(ChatRecord.updated_at.desc(), ChatRecord.id.desc()).limit(limit)).all()
+        return [_chat_summary(session, chat) for chat in chats]
+
+
+def create_chat(title: Optional[str] = None) -> dict:
+    owner_id = require_owner_id()
+    now = datetime.now(timezone.utc).isoformat()
+    with SessionLocal() as session:
+        chat = ChatRecord(owner_user_id=owner_id, title=_chat_title(title or ""), created_at=now, updated_at=now)
+        session.add(chat)
+        session.commit()
+        return _chat_summary(session, chat)
+
+
+def get_chat(chat_id: int) -> Optional[dict]:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        chat = _owned_chat(session, chat_id, owner_id)
+        if chat is None:
+            return None
+        messages = session.scalars(
+            select(ChatMessageRecord).where(ChatMessageRecord.chat_id == chat.id).order_by(ChatMessageRecord.id.asc())
+        ).all()
+        return {
+            **_chat_summary(session, chat),
+            "messages": [
+                {"id": m.id, "role": m.role, "text": m.text, "data": json.loads(m.data_json) if m.data_json else None,
+                 "outcome": m.outcome, "created_at": m.created_at}
+                for m in messages
+            ],
+        }
+
+
+def add_chat_message(chat_id: int, *, role: str, text: str, data: Optional[dict] = None) -> Optional[dict]:
+    """Keep one message. The chat takes its title from the first thing the person asked."""
+    owner_id = require_owner_id()
+    now = datetime.now(timezone.utc).isoformat()
+    with SessionLocal() as session:
+        chat = _owned_chat(session, chat_id, owner_id)
+        if chat is None:
+            return None
+        data_json = json.dumps(data, ensure_ascii=False) if data is not None else None
+        if data_json and len(data_json) > CHAT_DATA_MAX:
+            data_json = None  # too big to keep as shown; the words are still kept
+        message = ChatMessageRecord(chat_id=chat.id, role=role, text=text, data_json=data_json, created_at=now)
+        session.add(message)
+        if role == "user" and not chat.title:
+            chat.title = _chat_title(text)
+        chat.updated_at = now
+        session.commit()
+        return {"id": message.id, "role": role, "text": text, "created_at": now}
+
+
+def set_chat_message_outcome(chat_id: int, message_id: int, outcome: str) -> bool:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        chat = _owned_chat(session, chat_id, owner_id)
+        message = session.get(ChatMessageRecord, message_id)
+        if chat is None or message is None or message.chat_id != chat.id:
+            return False
+        message.outcome = outcome
+        session.commit()
+        return True
+
+
+def rename_chat(chat_id: int, title: str) -> Optional[dict]:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        chat = _owned_chat(session, chat_id, owner_id)
+        if chat is None:
+            return None
+        chat.title = _chat_title(title)
+        session.commit()
+        return _chat_summary(session, chat)
+
+
+def delete_chat(chat_id: int) -> bool:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        chat = _owned_chat(session, chat_id, owner_id)
+        if chat is None:
+            return False
+        session.query(ChatMessageRecord).filter(ChatMessageRecord.chat_id == chat.id).delete()
+        session.delete(chat)
+        session.commit()
+        return True

@@ -37,11 +37,15 @@ INTENT_LABELS = {
     "other": "Note to self",
     "greeting": "Hello",
     "plan_day": "Plan my day",
+    "overall_status": "Overall status",
     "blockers": "What's holding it up",
     "explain": "Why",
 }
 _PLAN_DAY = re.compile(
-    r"\b(plan (?:my|the|out my) day|plan (?:for )?today|today'?s plan|what should i (?:do|work on) today|my day plan)\b", re.I
+    r"\b(plan (?:my|the|out my) day|plan (?:for )?today|today'?s plan|what should i (?:do|work on) today|my day plan|what'?s due|what is due|due this week|due today|due tomorrow|tasks? (?:due|pending|open)|open tasks?|pending tasks?|what(?:'s| is) on my schedule|schedule tomorrow|schedule today)\b", re.I
+)
+_OVERALL = re.compile(
+    r"\b(how am i doing(?: overall)?|overall status|my overall status|how'?s it going|inbox status|general status)\b", re.I
 )
 _STOPPING = re.compile(
     r"\b(?:stopping|blocking|holding up|delaying|preventing|in the way of)\b\s*(?:me from\s+)?(?P<topic>.+?)\s*\??\s*$", re.I
@@ -65,8 +69,18 @@ _PREFERENCE = re.compile(
     r"\b(keep my (?:daily )?plan|limit my|cap my|from now on|always|never|i prefer|remember that i)\b", re.I
 )
 _CREATE = re.compile(
-    r"^\s*(?:please\s+)?(?:(?:create|add|make|new)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:task|todo|to-do|reminder)"
-    r"\s*(?:to|for|called)?\s*[:\-–]?\s*|remind me to\s+)(?P<text>.+)$",
+    r"^\s*(?:please\s+)?"
+    r"(?:"
+      r"(?:(?:create|add|make|new)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:task|todo|to-do|reminder|item)?\s*(?:to|for|called)?\s*[:\-–]?\s*)"
+      r"|(?:(?:task|todo|to-do|reminder)\s*[:\-–]\s*)"
+      r"|(?:remind me(?:\s+to)?\s+)"
+      r"|(?:remember to\s+)"
+      r"|(?:don'?t forget to\s+)"
+    r")(?P<text>.+)$",
+    re.I,
+)
+_ACTION_START = re.compile(
+    r"^\s*(?:please\s+)?(?:buy|call|email|phone|message|text|pay|book|clean|submit|send|schedule|order|pick up|meet|finish|complete|read|study|fix|check|write|update|renew|prepare|go to|visit)\b",
     re.I,
 )
 _CHANGE = re.compile(r"\b(move|push|shift|reschedule|postpone|delay|change)\b", re.I)
@@ -83,9 +97,9 @@ _QUESTION = re.compile(
 )
 _PRONOUN = re.compile(r"\b(that|it|this|the task|them)\b", re.I)
 _TIMING = re.compile(
-    r"\b(?:by|on|before|for|due|until|to)?\s*"
+    r"\b(?:by|on|before|for|due|until|to|at)?\s*"
     r"(tomorrow|today|tonight|next\s+(?:week|month)|this\s+weekend|(?:next\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day"
-    r"|in\s+\d+\s+days?|\d{4}-\d{2}-\d{2})\b",
+    r"|in\s+\d+\s+days?|\d{4}-\d{2}-\d{2}|\d{1,2}(?::\d{2})?\s*(?:am|pm))\b",
     re.I,
 )
 
@@ -129,6 +143,8 @@ def detect_intent(message: str) -> Optional[str]:
         return "greeting"
     if _DELETE.search(m):
         return "delete_request"
+    if _OVERALL.search(m):
+        return "overall_status"
     if _PLAN_DAY.search(m):
         return "plan_day"
     if _STOPPING.search(m) and re.match(r"^\s*(what|who|why|which|how)", m, re.I):
@@ -136,6 +152,8 @@ def detect_intent(message: str) -> Optional[str]:
     if _WHY.match(m):
         return "explain"
     if _CREATE.match(m):
+        return "create_task"
+    if _ACTION_START.search(m) and not _QUESTION.search(m):
         return "create_task"
     if _PREFERENCE.search(m):
         return "preference"
@@ -281,13 +299,15 @@ def _handle(kind, message, history, preferences, open_tasks, route) -> dict:
     if kind == "greeting":
         return _reply(kind, "info", HELP)
 
-    if kind in ("plan_day", "blockers", "explain"):
+    if kind in ("plan_day", "overall_status", "blockers", "explain"):
         from app import database as db
-        from app.assistant_insight import plan_my_day, whats_stopping, why_suggesting
+        from app.assistant_insight import overall_summary, plan_my_day, whats_stopping, why_suggesting
         from app.attention.dates import today_in_configured_tz
 
         items, tasks = db.list_items_from_db(limit=None), db.list_tasks_from_db("all")
-        if kind == "plan_day":
+        if kind == "overall_status":
+            answer = overall_summary(message, items, tasks, today_in_configured_tz())
+        elif kind == "plan_day":
             answer = plan_my_day(message, items, tasks, preferences, today_in_configured_tz())
         elif kind == "blockers":
             answer = whats_stopping(message, _STOPPING.search(message).group("topic"), items, tasks)
@@ -386,9 +406,11 @@ def _handle(kind, message, history, preferences, open_tasks, route) -> dict:
         out["_route"] = route_out
         return out
 
+    text, timing = split_timing(message)
     return _reply(
-        kind, "clarify", "I wasn't sure what to do with that. Want me to save it as a note?",
+        kind, "clarify", "Would you like to add this as a task or save it as a note?",
         options=[
+            {"label": "Add as a task", "proposal": _task_proposal(text, timing, message)},
             {"label": "Save as a note", "proposal": {"type": "save_note", "text": message[:500]}},
             {"label": "Not now", "proposal": {"type": "ack", "text": "Okay, nothing saved."}},
         ],

@@ -243,7 +243,7 @@ _INTENTS = [
     ("I should probably call Rahul about the trip", "tentative_plan"),
     ("I need to renew my passport", "tentative_plan"),
     ("What did Rohan recommend?", "memory_question"),
-    ("Which bills are due this week?", "memory_question"),
+    ("Which bills are due this week?", "plan_day"),  # what is due comes from your tasks, not a note search
     ("Keep my daily plan to three tasks", "preference"),
     ("Delete all my records", "delete_request"),
     ("banana bread saturday", "other"),

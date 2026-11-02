@@ -290,6 +290,26 @@ class ProposalDecision(BaseModel):
     task_ids: List[int] = Field(min_length=1, max_length=50)
 
 
+class ChatCreate(BaseModel):
+    title: Optional[str] = Field(default=None, max_length=200)
+
+
+class ChatMessageIn(BaseModel):
+    """One message to keep in a chat: the person's words, or the reply exactly as it was shown."""
+
+    role: Literal["user", "assistant"]
+    text: str = Field(min_length=1, max_length=4000)
+    data: Optional[dict] = None
+
+
+class ChatRename(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+class ChatOutcome(BaseModel):
+    outcome: str = Field(min_length=1, max_length=400)
+
+
 class CalendarPreviewRequest(BaseModel):
     task_id: int
     title: Optional[str] = Field(default=None, max_length=200)

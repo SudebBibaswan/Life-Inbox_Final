@@ -56,7 +56,7 @@ def _mentions(item: dict, tokens: list[str]) -> bool:
     )
 
 
-# ---- Plan my day -----------------------------------------------------------------------------------
+# ---- Plan my day / schedule ------------------------------------------------------------------------
 
 def plan_my_day(question: str, items: list[dict], tasks: list[dict], preferences: list[dict], today: date) -> dict:
     cap: Optional[int] = None
@@ -69,18 +69,61 @@ def plan_my_day(question: str, items: list[dict], tasks: list[dict], preferences
     plan = build_heads_up(items, tasks, today=today, daily_max=cap)["plan"]
     rows = plan["tasks"]
     if not rows:
-        return _answer(question, "Nothing is open right now. Enjoy the quiet.", "plan", [])
+        return _answer(question, "Nothing is open right now. You're all caught up!", "plan", [])
     lines = []
     for n, t in enumerate(rows, start=1):
         due = ""
         if t.get("due_on"):
-            d = datetime.fromisoformat(t["due_on"][:10]).date()
-            due = " (overdue)" if d < today else " (today)" if d == today else f" (due {d.day} {d.strftime('%b')})"
+            try:
+                d = datetime.fromisoformat(str(t["due_on"])[:10]).date()
+                due = " (overdue)" if d < today else " (today)" if d == today else f" (due {d.day} {d.strftime('%b')})"
+            except ValueError:
+                due = f" ({t['due_on']})"
         lines.append(f"{n}. {t['text']}{due}")
-    head = f"Your plan for today, {len(rows)} task{'s' if len(rows) > 1 else ''}"
+    q_lower = question.lower()
+    if "week" in q_lower:
+        head = f"Here is what's due this week ({len(rows)} task{'s' if len(rows) > 1 else ''})"
+    elif "tomorrow" in q_lower:
+        head = f"Your schedule and upcoming tasks ({len(rows)} task{'s' if len(rows) > 1 else ''})"
+    elif "pending" in q_lower or "task" in q_lower:
+        head = f"Here are your pending tasks ({len(rows)} open)"
+    else:
+        head = f"Your plan for today, {len(rows)} task{'s' if len(rows) > 1 else ''}"
     if cap:
         head += f" (your rule: {cap} a day{f', {plan['held_back']} kept for later' if plan['held_back'] else ''})"
     return _answer(question, head + ":\n" + "\n".join(lines), "plan", [])
+
+
+# ---- Overall status --------------------------------------------------------------------------------
+
+def overall_summary(question: str, items: list[dict], tasks: list[dict], today: date) -> dict:
+    open_tasks = [t for t in tasks if t.get("status") == "open"]
+    completed_tasks = [t for t in tasks if t.get("status") == "completed"]
+    overdue = []
+    due_today = []
+    for t in open_tasks:
+        if t.get("due_on"):
+            try:
+                d = datetime.fromisoformat(str(t["due_on"])[:10]).date()
+                if d < today:
+                    overdue.append(t)
+                elif d == today:
+                    due_today.append(t)
+            except ValueError:
+                pass
+    lines = [
+        f"• {len(open_tasks)} open task{'s' if len(open_tasks) != 1 else ''} ({len(due_today)} due today, {len(overdue)} overdue)",
+        f"• {len(completed_tasks)} completed task{'s' if len(completed_tasks) != 1 else ''}",
+        f"• {len(items)} item{'s' if len(items) != 1 else ''} saved in your library",
+    ]
+    summary = "Here is your overall status:\n" + "\n".join(lines)
+    if overdue:
+        summary += f"\n\nPriority: You have {len(overdue)} overdue task{'s' if len(overdue) != 1 else ''} that may need attention."
+    elif due_today:
+        summary += f"\n\nYou're on track! Focus on the {len(due_today)} task{'s' if len(due_today) != 1 else ''} due today."
+    else:
+        summary += "\n\nYou're completely caught up! No urgent deadlines right now."
+    return _answer(question, summary, "overview", [])
 
 
 # ---- What's stopping X? ----------------------------------------------------------------------------

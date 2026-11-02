@@ -308,24 +308,20 @@
     }
   }
 
-  // ---------- 03 Ask: a conversation, as on the Ask page. A question is typed into the field at the bottom,
-  // "Ask" is pressed and it rises into the thread as your bubble; a few quiet words say what it understood and
-  // the answer writes itself with its sources. Then a second message: the thread scrolls up, it suggests a task,
-  // "Create task" is pressed and it is added. ----------
+  // ---------- 03 Ask: tell it something to do. The sentence is typed into the field at the bottom, "Ask" is
+  // pressed and it rises into the thread as your bubble; it understands a plan, suggests the task, and
+  // "Create task" is pressed. ----------
   function buildAsk(run) {
     const P = run.P;
-    const TW = 580;
-    const b = data.buckets[0];
     // a short, plain to-do reads best as "I should …"; it is a fresh suggestion, so a past date shows as no date
     const doable = function (t) { return /^(call|book|buy|send|pay|renew|order)\b/i.test(t.text) && t.text.length <= 40; };
     const task = data.tasks.find(doable) || SAMPLE.tasks.find(doable);
     const taskText = task.text.replace(/[.!]+$/, '');
-    const q1 = 'What’s in my ' + b.name + ' notes?';
-    const q2 = 'I should ' + taskText.charAt(0).toLowerCase() + taskText.slice(1) + '.';
+    const said = 'I should ' + taskText.charAt(0).toLowerCase() + taskText.slice(1) + '.';
     const fieldTop = run.top + run.h - 58;
 
-    // the field, with a placeholder and the two questions laid over each other
-    const field = make('t-field t-afield', '<i class="t-fring"></i><span class="t-qs"><span class="t-ph">Ask or tell it anything…</span><span class="t-q"></span><span class="t-q"></span></span><button type="button" class="btn-shiny t-abtn" tabindex="-1">Ask</button>');
+    // the field, with its placeholder and the sentence laid over each other
+    const field = make('t-field t-afield', '<i class="t-fring"></i><span class="t-qs"><span class="t-ph">Ask or tell it anything…</span><span class="t-q"></span></span><button type="button" class="btn-shiny t-abtn" tabindex="-1">Ask</button>');
     run.scene.append(field);
     const fieldAt = function (dy, z, rx) { return at(0, fieldTop + 29 + dy, z, rx, 0, 0); };
     play(run, field, [
@@ -333,146 +329,73 @@
       {offset: P.M(0), opacity: 1, transform: fieldAt(0, 0, 0)},
       {offset: 1, opacity: 1, transform: fieldAt(0, 0, 0)}
     ]);
-    const qs = field.querySelectorAll('.t-q');
     // the field glows while it is being typed in
     play(run, field.querySelector('.t-fring'), [
-      {offset: 0, opacity: 0}, {offset: P.M(0.02), opacity: 1}, {offset: P.M(0.22), opacity: 1}, {offset: P.M(0.25), opacity: 0},
-      {offset: P.M(0.5), opacity: 0}, {offset: P.M(0.52), opacity: 1}, {offset: P.M(0.64), opacity: 1}, {offset: P.M(0.67), opacity: 0}, {offset: 1, opacity: 0}
+      {offset: 0, opacity: 0}, {offset: P.M(0.03), opacity: 1}, {offset: P.M(0.3), opacity: 1}, {offset: P.M(0.34), opacity: 0}, {offset: 1, opacity: 0}
     ]);
     play(run, field.querySelector('.t-ph'), [
-      {offset: 0, opacity: 1}, {offset: P.M(0.03), opacity: 1}, {offset: P.M(0.05), opacity: 0}, {offset: P.M(0.27), opacity: 0},
-      {offset: P.M(0.3), opacity: 1}, {offset: P.M(0.5), opacity: 1}, {offset: P.M(0.52), opacity: 0}, {offset: P.M(0.69), opacity: 0},
-      {offset: P.M(0.72), opacity: 1}, {offset: 1, opacity: 1}
+      {offset: 0, opacity: 1}, {offset: P.M(0.04), opacity: 1}, {offset: P.M(0.06), opacity: 0},
+      {offset: P.M(0.35), opacity: 0}, {offset: P.M(0.39), opacity: 1}, {offset: 1, opacity: 1}
     ]);
-    typeInto(run, qs[0], q1, 0.04, 0.22, 0.25);
-    typeInto(run, qs[1], q2, 0.52, 0.64, 0.67);
-    // "Ask" is pressed, twice
+    typeInto(run, field.querySelector('.t-q'), said, 0.05, 0.29, 0.33);
+    // "Ask" is pressed
     play(run, field.querySelector('.t-abtn'), [
-      {offset: 0, transform: 'scale(1)'}, {offset: P.M(0.225), transform: 'scale(1)', easing: 'ease-out'}, {offset: P.M(0.24), transform: 'scale(0.9)', easing: 'ease-out'},
-      {offset: P.M(0.26), transform: 'scale(1)'}, {offset: P.M(0.645), transform: 'scale(1)', easing: 'ease-out'}, {offset: P.M(0.66), transform: 'scale(0.9)', easing: 'ease-out'},
-      {offset: P.M(0.68), transform: 'scale(1)'}, {offset: 1, transform: 'scale(1)'}
+      {offset: 0, transform: 'scale(1)'}, {offset: P.M(0.3), transform: 'scale(1)', easing: 'ease-out'},
+      {offset: P.M(0.315), transform: 'scale(0.9)', easing: 'ease-out'}, {offset: P.M(0.335), transform: 'scale(1)'}, {offset: 1, transform: 'scale(1)'}
     ]);
 
-    // One row of the thread: it fades up into place at `inAt`, and (for the first turn) scrolls away at `outAt`.
-    function row(cls, html, y, inAt, outAt, lift) {
+    // One row of the thread: it fades up into place at `inAt` and stays.
+    function row(cls, html, y, inAt) {
       const node = make('t-arow ' + cls, html);
       run.scene.append(node);
-      const frames = [
+      play(run, node, [
         {offset: 0, opacity: 0, transform: at(0, y + 10, 0, 0, 0, 0)},
         {offset: P.M(inAt), opacity: 0, transform: at(0, y + 10, 0, 0, 0, 0), easing: GLIDE},
-        {offset: P.M(inAt + 0.04), opacity: 1, transform: at(0, y, 0, 0, 0, 0)}
-      ];
-      if (outAt) {
-        frames.push({offset: P.M(outAt), opacity: 1, transform: at(0, y, 0, 0, 0, 0), easing: SWING});
-        frames.push({offset: P.M(outAt + 0.05), opacity: 0, transform: at(0, y - lift, 0, 0, 0, 0)});
-        frames.push({offset: 1, opacity: 0, transform: at(0, y - lift, 0, 0, 0, 0)});
-      } else {
-        frames.push({offset: 1, opacity: 1, transform: at(0, y, 0, 0, 0, 0)});
-      }
-      play(run, node, frames);
+        {offset: P.M(inAt + 0.05), opacity: 1, transform: at(0, y, 0, 0, 0, 0)},
+        {offset: 1, opacity: 1, transform: at(0, y, 0, 0, 0, 0)}
+      ]);
       return node;
     }
+
     // your message leaves the field and rises into the thread as a bubble
-    function bubble(text, y, sentAt, outAt, lift) {
-      const node = make('t-arow t-ayou', '<span class="t-bubble"></span>');
-      node.querySelector('.t-bubble').textContent = text;
-      run.scene.append(node);
-      const frames = [
-        {offset: 0, opacity: 0, transform: at(0, fieldTop + 6, 0, 0, 0, 0, 0.96)},
-        {offset: P.M(sentAt), opacity: 0, transform: at(0, fieldTop + 6, 0, 0, 0, 0, 0.96), easing: GLIDE},
-        {offset: P.M(sentAt + 0.015), opacity: 1, transform: at(0, fieldTop - 8, 0, 0, 0, 0, 0.98), easing: GLIDE},
-        {offset: P.M(sentAt + 0.06), opacity: 1, transform: at(0, y, 0, 0, 0, 0, 1)}
-      ];
-      if (outAt) {
-        frames.push({offset: P.M(outAt), opacity: 1, transform: at(0, y, 0, 0, 0, 0, 1), easing: SWING});
-        frames.push({offset: P.M(outAt + 0.05), opacity: 0, transform: at(0, y - lift, 0, 0, 0, 0, 1)});
-        frames.push({offset: 1, opacity: 0, transform: at(0, y - lift, 0, 0, 0, 0, 1)});
-      } else {
-        frames.push({offset: 1, opacity: 1, transform: at(0, y, 0, 0, 0, 0, 1)});
-      }
-      play(run, node, frames);
-      return node;
-    }
-
-    // ---- turn 1: a question about your notes ----
-    const LIFT = 150;
-    let y = run.top;
-    const you1 = bubble(q1, y, 0.24, 0.665, LIFT);
-    y += you1.offsetHeight + 16;
-    const think = row('t-athink', '<span><i></i><i></i><i></i></span>', y, 0.28, 0, 0);
-    play(run, think.firstChild, [{offset: 0, opacity: 1}, {offset: P.M(0.31), opacity: 1}, {offset: P.M(0.32), opacity: 0}, {offset: 1, opacity: 0}]);
-    row('t-aintent', '<i></i>Memory question', y, 0.315, 0.665, LIFT);
-    y += 26;
-    const ans = row('t-aans', '<p></p>', y, 0.33, 0.665, LIFT);
-    const para = ans.querySelector('p');
-    const parts = [{t: b.count + ' notes in ' + b.name + '. Including '}, {t: '“' + clip(b.titles[0], 34) + '”', mark: true}];
-    if (b.titles[1]) { parts.push({t: ' and '}); parts.push({t: '“' + clip(b.titles[1], 34) + '”', mark: true}); }
-    parts.push({t: '.'});
-    const words = [];
-    parts.forEach(function (part) {
-      const host = part.mark ? document.createElement('span') : para;
-      if (part.mark) { host.className = 't-mark'; para.append(host); }
-      part.t.split(/(\s+)/).forEach(function (piece) {
-        if (!piece) return;
-        if (/^\s+$/.test(piece)) { host.append(document.createTextNode(' ')); return; }
-        const sp = document.createElement('span');
-        sp.className = 't-w';
-        sp.textContent = piece;
-        host.append(sp);
-        words.push(sp);
-      });
-    });
-    words.forEach(function (w, k) {
-      const w0 = 0.34 + k * (0.1 / words.length);
-      play(run, w, [
-        {offset: 0, opacity: 0, transform: 'translateY(6px)'}, {offset: P.M(w0), opacity: 0, transform: 'translateY(6px)'},
-        {offset: P.M(w0 + 0.025), opacity: 1, transform: 'translateY(0px)'}, {offset: 1, opacity: 1, transform: 'translateY(0px)'}
-      ]);
-    });
-    y += ans.offsetHeight + 12;
-    // the notes it came from: a quiet "Sources" label, then each note with its kind's colour
-    const srcs = row('t-asrcs', '<span class="t-slabel">Sources</span>', y, 0.45, 0.665, LIFT);
-    b.titles.slice(0, 2).forEach(function (t, j) {
-      const hit = data.items.find(function (it) { return it.title && (it.title.indexOf(t.slice(0, 12)) === 0 || t.indexOf(it.title.slice(0, 12)) === 0); });
-      const chip = make('t-schip', '<i class="t-dot"></i><span></span>');
-      chip.style.setProperty('--c', (KIND[hit ? hit.kind : 'text'] || KIND.text)[1]);
-      chip.querySelector('span').textContent = clip(t, 26);
-      srcs.append(chip);
-      play(run, chip, [
-        {offset: 0, opacity: 0, transform: 'translateY(8px) scale(0.96)'}, {offset: P.M(0.45 + j * 0.03), opacity: 0, transform: 'translateY(8px) scale(0.96)', easing: GLIDE},
-        {offset: P.M(0.49 + j * 0.03), opacity: 1, transform: 'translateY(0px) scale(1)'}, {offset: 1, opacity: 1, transform: 'translateY(0px) scale(1)'}
-      ]);
-    });
-
-    // ---- turn 2: something to do. The thread scrolls up and a task is suggested ----
-    y = run.top;
-    const you2 = bubble(q2, y, 0.665, 0, 0);
-    y += you2.offsetHeight + 16;
-    const think2 = row('t-athink', '<span><i></i><i></i><i></i></span>', y, 0.71, 0, 0);
-    play(run, think2.firstChild, [{offset: 0, opacity: 1}, {offset: P.M(0.74), opacity: 1}, {offset: P.M(0.75), opacity: 0}, {offset: 1, opacity: 0}]);
-    row('t-aintent', '<i></i>Tentative plan', y, 0.745, 0, 0);
+    let y = run.top + 12;
+    const you = make('t-arow t-ayou', '<span class="t-bubble"></span>');
+    you.querySelector('.t-bubble').textContent = said;
+    run.scene.append(you);
+    play(run, you, [
+      {offset: 0, opacity: 0, transform: at(0, fieldTop + 6, 0, 0, 0, 0, 0.96)},
+      {offset: P.M(0.33), opacity: 0, transform: at(0, fieldTop + 6, 0, 0, 0, 0, 0.96), easing: GLIDE},
+      {offset: P.M(0.35), opacity: 1, transform: at(0, fieldTop - 8, 0, 0, 0, 0, 0.98), easing: GLIDE},
+      {offset: P.M(0.42), opacity: 1, transform: at(0, y, 0, 0, 0, 0, 1)},
+      {offset: 1, opacity: 1, transform: at(0, y, 0, 0, 0, 0, 1)}
+    ]);
+    y += you.offsetHeight + 16;
+    // a moment of thought, then what it understood
+    const think = row('t-athink', '<span><i></i><i></i><i></i></span>', y, 0.42);
+    play(run, think.firstChild, [{offset: 0, opacity: 1}, {offset: P.M(0.48), opacity: 1}, {offset: P.M(0.5), opacity: 0}, {offset: 1, opacity: 0}]);
+    row('t-aintent', '<i></i>Tentative plan', y, 0.49);
     y += 28;
+
+    // the suggested task swings up, "Create task" is pressed, and the buttons give way to the confirmation
     const due = dueLabel(task)[0] === 'Overdue' ? 'No date' : dueLabel(task)[0];
     const card = row('t-asugg', '<div class="t-scard"><small>Suggested task</small><strong></strong><span class="t-smeta"></span>' +
-      '<div class="t-sacts"><button type="button" class="btn-shiny t-sbtn" tabindex="-1">Create task</button><button type="button" class="secondary t-sno" tabindex="-1">Not now</button></div><div class="t-sdone">✓ Added to Tasks</div></div>', y, 0.755, 0, 0);
+      '<div class="t-sacts"><button type="button" class="btn-shiny t-sbtn" tabindex="-1">Create task</button><button type="button" class="secondary t-sno" tabindex="-1">Not now</button></div><div class="t-sdone">✓ Added to Tasks</div></div>', y, 0.53);
     card.querySelector('strong').textContent = taskText;
     card.querySelector('.t-smeta').textContent = due + ' · ' + task.priority;
-    const box = card.querySelector('.t-scard');
-    play(run, box, [
-      {offset: 0, transform: 'perspective(900px) rotateX(-28deg)', easing: GLIDE}, {offset: P.M(0.755), transform: 'perspective(900px) rotateX(-28deg)', easing: GLIDE},
-      {offset: P.M(0.81), transform: 'perspective(900px) rotateX(0deg)'}, {offset: 1, transform: 'perspective(900px) rotateX(0deg)'}
+    play(run, card.querySelector('.t-scard'), [
+      {offset: 0, transform: 'perspective(900px) rotateX(-28deg)', easing: GLIDE}, {offset: P.M(0.53), transform: 'perspective(900px) rotateX(-28deg)', easing: GLIDE},
+      {offset: P.M(0.62), transform: 'perspective(900px) rotateX(0deg)'}, {offset: 1, transform: 'perspective(900px) rotateX(0deg)'}
     ]);
-    // "Create task" is pressed, and the buttons give way to the confirmation
     play(run, card.querySelector('.t-sbtn'), [
-      {offset: 0, transform: 'scale(1)'}, {offset: P.M(0.83), transform: 'scale(1)', easing: 'ease-out'},
-      {offset: P.M(0.845), transform: 'scale(0.92)', easing: 'ease-out'}, {offset: P.M(0.86), transform: 'scale(1)'}, {offset: 1, transform: 'scale(1)'}
+      {offset: 0, transform: 'scale(1)'}, {offset: P.M(0.7), transform: 'scale(1)', easing: 'ease-out'},
+      {offset: P.M(0.72), transform: 'scale(0.92)', easing: 'ease-out'}, {offset: P.M(0.74), transform: 'scale(1)'}, {offset: 1, transform: 'scale(1)'}
     ]);
     play(run, card.querySelector('.t-sacts'), [
-      {offset: 0, opacity: 1}, {offset: P.M(0.865), opacity: 1}, {offset: P.M(0.88), opacity: 0}, {offset: 1, opacity: 0}
+      {offset: 0, opacity: 1}, {offset: P.M(0.75), opacity: 1}, {offset: P.M(0.77), opacity: 0}, {offset: 1, opacity: 0}
     ]);
     play(run, card.querySelector('.t-sdone'), [
-      {offset: 0, opacity: 0, transform: 'translateY(6px)'}, {offset: P.M(0.875), opacity: 0, transform: 'translateY(6px)', easing: GLIDE},
-      {offset: P.M(0.9), opacity: 1, transform: 'translateY(0px)'}, {offset: 1, opacity: 1, transform: 'translateY(0px)'}
+      {offset: 0, opacity: 0, transform: 'translateY(6px)'}, {offset: P.M(0.76), opacity: 0, transform: 'translateY(6px)', easing: GLIDE},
+      {offset: P.M(0.8), opacity: 1, transform: 'translateY(0px)'}, {offset: 1, opacity: 1, transform: 'translateY(0px)'}
     ]);
   }
 

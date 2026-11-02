@@ -82,6 +82,13 @@ from app.database import (
     set_task_reminder_in_db,
     create_task_for_item,
     list_task_proposals,
+    add_chat_message,
+    create_chat,
+    delete_chat,
+    get_chat,
+    list_chats,
+    rename_chat,
+    set_chat_message_outcome,
     resolve_task_proposals,
     set_task_status,
     snooze_task_in_db,
@@ -132,6 +139,10 @@ from app.schemas import (
     TaskReminderRequest,
     CaptureTaskRequest,
     ProposalDecision,
+    ChatCreate,
+    ChatMessageIn,
+    ChatOutcome,
+    ChatRename,
     TaskSnoozeRequest,
     TaskTimingConfirm,
     Topic,
@@ -1336,6 +1347,55 @@ def snooze_task(task_id: int, payload: TaskSnoozeRequest):
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found.")
     return task
+
+
+# ---- Ask conversations: kept per person, opened again from the sidebar, renamed or deleted ----
+@app.get("/api/chats")
+def chats(q: Optional[str] = Query(None, max_length=120)):
+    return list_chats(q)
+
+
+@app.post("/api/chats")
+def new_chat(payload: ChatCreate):
+    return create_chat(payload.title)
+
+
+@app.get("/api/chats/{chat_id}")
+def open_chat(chat_id: int):
+    chat = get_chat(chat_id)
+    if chat is None:
+        raise HTTPException(status_code=404, detail="Chat not found.")
+    return chat
+
+
+@app.post("/api/chats/{chat_id}/messages")
+def keep_chat_message(chat_id: int, payload: ChatMessageIn):
+    message = add_chat_message(chat_id, role=payload.role, text=payload.text.strip(), data=payload.data)
+    if message is None:
+        raise HTTPException(status_code=404, detail="Chat not found.")
+    return message
+
+
+@app.put("/api/chats/{chat_id}/messages/{message_id}/outcome", status_code=204)
+def keep_chat_outcome(chat_id: int, message_id: int, payload: ChatOutcome):
+    if not set_chat_message_outcome(chat_id, message_id, payload.outcome.strip()):
+        raise HTTPException(status_code=404, detail="Message not found.")
+    return Response(status_code=204)
+
+
+@app.patch("/api/chats/{chat_id}")
+def rename_a_chat(chat_id: int, payload: ChatRename):
+    chat = rename_chat(chat_id, payload.title)
+    if chat is None:
+        raise HTTPException(status_code=404, detail="Chat not found.")
+    return chat
+
+
+@app.delete("/api/chats/{chat_id}", status_code=204)
+def delete_a_chat(chat_id: int):
+    if not delete_chat(chat_id):
+        raise HTTPException(status_code=404, detail="Chat not found.")
+    return Response(status_code=204)
 
 
 @app.get("/api/proposals")
