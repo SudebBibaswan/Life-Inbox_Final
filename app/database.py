@@ -81,6 +81,10 @@ TASK_OPEN = "open"
 TASK_COMPLETED = "completed"
 TASK_DISMISSED = "dismissed"
 TASK_STATUSES = {TASK_OPEN, TASK_COMPLETED, TASK_DISMISSED}
+# Tasks Organize found wait as proposals; the person adds them (open) or says no (declined).
+# Neither shows in task lists. A declined one stays, so the same task is never proposed again.
+TASK_PROPOSED = "proposed"
+TASK_DECLINED = "declined"
 DEFAULT_OWNER_EMAIL = "local@life-inbox.local"
 
 
@@ -233,7 +237,7 @@ class TaskRecord(Base):
             name="ck_tasks_priority",
         ),
         CheckConstraint(
-            "status IN ('open', 'completed', 'dismissed')",
+            "status IN ('open', 'completed', 'dismissed', 'proposed', 'declined')",
             name="ck_tasks_status",
         ),
         UniqueConstraint("dedup_key"),
@@ -362,6 +366,7 @@ DEFAULT_TOPIC_NAMES = (
     "Learning",
     "Shopping & Errands",
     "Health",
+    "Food & Cooking",
     "Travel",
     "Ideas",
     "People",
@@ -1341,6 +1346,7 @@ def list_notes_from_db() -> list[dict]:
                 "id": item["id"],
                 "text": text,
                 "created_at": item["created_at"],
+                "updated_at": item.get("updated_at"),
             }
         )
     return notes
@@ -1446,10 +1452,15 @@ def complete_analysis_run(run_id: int, result: dict) -> dict:
                 if item is not None and insight.user_title is None:
                     item.title = analyzed_item["title"]
 
+        person_made = _items_with_capture_tasks(session, owner_id)
+        considered = []
         for todo in result["todos"]:
             source_item_ids = sorted(set(todo["source_note_ids"]))
             if not source_item_ids:
                 continue
+            if person_made & set(source_item_ids):
+                continue  # the person already set up the task for this note while saving it
+            considered.append(todo)
             for item_id in source_item_ids:
                 if _owned_item(session, item_id, owner_id) is None:
                     raise ValueError(
@@ -1513,7 +1524,7 @@ def complete_analysis_run(run_id: int, result: dict) -> dict:
                     due_on=parsed_timing.normalized_iso,
                     due_confidence=parsed_timing.confidence,
                     timing_anchor=anchor,
-                    status=TASK_OPEN,
+                    status=TASK_PROPOSED,  # waits on Organize until the person adds it
                     dedup_key=dedup_key,
                     owner_user_id=owner_id,
                     created_at=completed_at,
@@ -1574,7 +1585,7 @@ def complete_analysis_run(run_id: int, result: dict) -> dict:
         run.mode = result["mode"]
         run.result_json = json.dumps(persisted, ensure_ascii=False)
         session.commit()
-        todos = result.get("todos") or []
+        todos = considered
         if todos:
             # Claim "saved" only after reading the tasks back from the database.
             persisted["saved_check"] = verify_tasks_saved(todos)
@@ -1756,9 +1767,43 @@ def _task_to_dict(session, task: TaskRecord) -> dict:
         "reminder_at": task.reminder_at,
         "status": task.status,
         "source_item_ids": list(source_item_ids),
+        "sources": _source_labels(session, task.owner_user_id, list(source_item_ids)),
         "created_at": task.created_at,
         "updated_at": task.updated_at,
     }
+
+
+_KIND_FALLBACK = {"text": "Note", "url": "Saved link", "pdf": "PDF", "image": "Image", "voice": "Voice note"}
+
+
+def _short(text: str, limit: int = 60) -> str:
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rsplit(" ", 1)[0].rstrip(" ,.;:-")
+    return f"{cut}…"
+
+
+def _source_label(item: "InboxItemRecord") -> str:
+    """What a person would call this note: its first line (its title), never an internal number."""
+    for value in (item.title, (item.raw_text or "").split("[AI description")[0]):
+        lines = [ln.strip() for ln in (value or "").splitlines() if ln.strip()]
+        if lines and not lines[0].startswith("["):
+            if item.item_type == "text" or value is item.title:
+                return _short(lines[0].rstrip("…").rstrip(".").strip() or lines[0])
+    name = (item.original_filename or "").rsplit(".", 1)[0].replace("-", " ").replace("_", " ").strip()
+    return (name[:1].upper() + name[1:]) if name else _KIND_FALLBACK.get(item.item_type, "Note")
+
+
+def _source_labels(session, owner_id, item_ids: list[int]) -> list[dict]:
+    if not item_ids:
+        return []
+    rows = session.scalars(
+        select(InboxItemRecord).where(
+            InboxItemRecord.id.in_(item_ids), InboxItemRecord.owner_user_id == owner_id
+        )
+    ).all()
+    by_id = {r.id: r for r in rows}
+    return [{"id": i, "label": _source_label(by_id[i]), "kind": by_id[i].item_type} for i in item_ids if i in by_id]
 
 
 def list_tasks_from_db(status_filter: str = TASK_OPEN) -> list[dict]:
@@ -1774,6 +1819,8 @@ def list_tasks_from_db(status_filter: str = TASK_OPEN) -> list[dict]:
         )
         if status_filter != "all":
             statement = statement.where(TaskRecord.status == status_filter)
+        else:
+            statement = statement.where(TaskRecord.status.in_(TASK_STATUSES))
         tasks = session.scalars(statement).all()
         return [_task_to_dict(session, task) for task in tasks]
 
@@ -2757,6 +2804,101 @@ def create_task_from_chat(
             session.add(TaskSourceItemRecord(task_id=task.id, item_id=item.id))
         session.commit()
         return _task_to_dict(session, task), True
+
+
+def create_task_for_item(
+    item_id: int,
+    *,
+    text: Optional[str],
+    priority: str,
+    due_on: Optional[str],
+    reminder_at: Optional[str],
+) -> Optional[dict]:
+    """The task the person set up while saving this capture (their date, priority, reminder).
+
+    One per capture: saving the same settings again returns the same task. None when the
+    item is not this owner's. Organize leaves notes with such a task alone, so it is never
+    made twice."""
+    owner_id = require_owner_id()
+    dedup = f"capture:{owner_id}:{item_id}"
+    now = datetime.now(timezone.utc).isoformat()
+    with SessionLocal() as session:
+        item = _owned_item(session, item_id, owner_id)
+        if item is None:
+            return None
+        task = session.scalars(select(TaskRecord).where(TaskRecord.dedup_key == dedup)).first()
+        if task is None:
+            task = TaskRecord(
+                text=(text or "").strip()[:200] or _source_label(item),
+                status=TASK_OPEN,
+                dedup_key=dedup,
+                owner_user_id=owner_id,
+                created_at=now,
+            )
+            session.add(task)
+        task.priority = priority
+        task.timing_text = due_on
+        task.ai_timing_text = None
+        task.timing_confirmed = 1 if due_on else 0
+        task.due_on = due_on
+        task.due_confidence = "high" if due_on else None
+        task.timing_anchor = _today_iso()
+        task.reminder_at = reminder_at
+        task.updated_at = now
+        session.flush()
+        if session.get(TaskSourceItemRecord, (task.id, item.id)) is None:
+            session.add(TaskSourceItemRecord(task_id=task.id, item_id=item.id))
+        session.commit()
+        return _task_to_dict(session, task)
+
+
+def list_task_proposals() -> list[dict]:
+    """Tasks Organize found, waiting for a yes, grouped by the note they came from."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        tasks = session.scalars(
+            select(TaskRecord)
+            .where(TaskRecord.owner_user_id == owner_id, TaskRecord.status == TASK_PROPOSED)
+            .order_by(TaskRecord.id.asc())
+        ).all()
+        groups: dict[tuple, dict] = {}
+        for task in tasks:
+            data = _task_to_dict(session, task)
+            key = tuple(data["source_item_ids"])
+            if key not in groups:
+                groups[key] = {"item_ids": list(key), "sources": data["sources"], "tasks": []}
+            groups[key]["tasks"].append(data)
+        return list(groups.values())
+
+
+def resolve_task_proposals(task_ids: list[int], *, accept: bool) -> list[dict]:
+    """Add the chosen proposals as open tasks, or decline them. Only this owner's proposals
+    change; anything else in the list (another person's, already decided) is left alone."""
+    owner_id = require_owner_id()
+    now = datetime.now(timezone.utc).isoformat()
+    with SessionLocal() as session:
+        tasks = session.scalars(
+            select(TaskRecord).where(
+                TaskRecord.id.in_(set(task_ids)),
+                TaskRecord.owner_user_id == owner_id,
+                TaskRecord.status == TASK_PROPOSED,
+            )
+        ).all()
+        for task in tasks:
+            task.status = TASK_OPEN if accept else TASK_DECLINED
+            task.updated_at = now
+        session.commit()
+        return [_task_to_dict(session, task) for task in tasks]
+
+
+def _items_with_capture_tasks(session, owner_id: int) -> set[int]:
+    return set(
+        session.scalars(
+            select(TaskSourceItemRecord.item_id)
+            .join(TaskRecord, TaskRecord.id == TaskSourceItemRecord.task_id)
+            .where(TaskRecord.owner_user_id == owner_id, TaskRecord.dedup_key.like("capture:%"))
+        )
+    )
 
 
 def get_task_for_owner(task_id: int) -> Optional[dict]:

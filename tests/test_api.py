@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
+from tests.analysis_helpers import analyze_and_add
 
 
 def analysis_without_metadata(data):
@@ -509,7 +510,7 @@ def test_latest_analysis_is_empty_before_first_success(client):
 
 
 def test_analyze_empty_inbox(client):
-    response = client.post("/api/analyze")
+    response = analyze_and_add(client)
 
     assert response.status_code == 200
     data = response.json()
@@ -528,7 +529,7 @@ def test_analyze_uses_deterministic_fallback_without_openai_key(client):
     note_text = "Call the team tomorrow"
     create_response = client.post("/api/notes", json={"text": note_text})
 
-    response = client.post("/api/analyze")
+    response = analyze_and_add(client)
 
     assert create_response.status_code == 200
     assert response.status_code == 200
@@ -575,7 +576,7 @@ def test_successful_analysis_persists_run_and_item_insight(client):
         json={"raw_text": "Call the team tomorrow"},
     ).json()
 
-    analysis = client.post("/api/analyze").json()
+    analysis = analyze_and_add(client).json()
 
     database = sys.modules["app.database"]
     with database.SessionLocal() as session:
@@ -607,7 +608,7 @@ def test_analysis_creates_open_task_with_source_link(client):
         json={"raw_text": "Call the team tomorrow"},
     ).json()
 
-    client.post("/api/analyze")
+    analyze_and_add(client)
     response = client.get("/api/tasks")
 
     assert response.status_code == 200
@@ -629,7 +630,7 @@ def test_task_statuses_survive_reload_and_reanalysis_without_duplicates(client):
         "/api/items",
         json={"raw_text": "Call the team tomorrow"},
     )
-    client.post("/api/analyze")
+    analyze_and_add(client)
     task = client.get("/api/tasks").json()[0]
 
     completed = client.post(
@@ -640,7 +641,7 @@ def test_task_statuses_survive_reload_and_reanalysis_without_duplicates(client):
     assert client.get("/api/tasks").json() == []
     assert client.get("/api/tasks?status=completed").json() == [completed]
 
-    client.post("/api/analyze")
+    analyze_and_add(client)
     all_tasks = client.get("/api/tasks?status=all").json()
     assert len(all_tasks) == 1
     assert all_tasks[0]["id"] == task["id"]
@@ -659,7 +660,7 @@ def test_task_statuses_survive_reload_and_reanalysis_without_duplicates(client):
     assert client.get("/api/tasks").json() == []
     assert client.get("/api/tasks?status=dismissed").json() == [dismissed]
 
-    client.post("/api/analyze")
+    analyze_and_add(client)
     final_tasks = client.get("/api/tasks?status=all").json()
     assert len(final_tasks) == 1
     assert final_tasks[0]["id"] == task["id"]
@@ -722,11 +723,11 @@ def test_reanalysis_updates_task_by_source_without_changing_status(
 
     monkeypatch.setattr(main, "analyze_inbox_with_openai", analyze)
 
-    client.post("/api/analyze")
+    analyze_and_add(client)
     original = client.get("/api/tasks").json()[0]
     client.post(f"/api/tasks/{original['id']}/complete")
 
-    client.post("/api/analyze")
+    analyze_and_add(client)
     tasks = client.get("/api/tasks?status=all").json()
 
     assert len(tasks) == 1
@@ -787,7 +788,7 @@ def test_generated_task_preserves_multiple_source_links(client, monkeypatch):
         },
     )
 
-    response = client.post("/api/analyze")
+    response = analyze_and_add(client)
 
     assert response.status_code == 200
     task = client.get("/api/tasks").json()[0]
@@ -819,7 +820,7 @@ def test_failed_analysis_keeps_previous_success(client, monkeypatch):
         "/api/items",
         json={"raw_text": "Call the team tomorrow"},
     )
-    previous = client.post("/api/analyze").json()
+    previous = analyze_and_add(client).json()
     main = sys.modules["app.main"]
 
     def fail_analysis(_notes, *_topics):
@@ -827,7 +828,7 @@ def test_failed_analysis_keeps_previous_success(client, monkeypatch):
 
     monkeypatch.setattr(main, "analyze_inbox_with_openai", fail_analysis)
 
-    failed_response = client.post("/api/analyze")
+    failed_response = analyze_and_add(client)
 
     assert failed_response.status_code == 500
     assert client.get("/api/analyze/latest").json() == previous
@@ -862,7 +863,7 @@ def test_invalid_analysis_result_is_not_saved(client, monkeypatch):
         },
     )
 
-    response = client.post("/api/analyze")
+    response = analyze_and_add(client)
 
     assert response.status_code == 500
     assert client.get("/api/analyze/latest").status_code == 204
@@ -954,7 +955,7 @@ def test_analyze_returns_friendly_error(client, monkeypatch):
 
     monkeypatch.setattr(main, "analyze_inbox_with_openai", fail_to_analyze)
 
-    response = client.post("/api/analyze")
+    response = analyze_and_add(client)
 
     assert response.status_code == 500
     assert response.json() == {
@@ -1096,7 +1097,7 @@ def test_item_list_supports_offset_and_raised_limit(client):
 
 def test_analysis_marked_stale_after_inbox_changes(client):
     client.post("/api/items", json={"raw_text": "Call the dentist tomorrow"})
-    first = client.post("/api/analyze").json()
+    first = analyze_and_add(client).json()
     assert first["is_stale"] is False
     assert first["inbox_fingerprint"]
 
@@ -1115,7 +1116,7 @@ def test_deleting_item_removes_orphan_task(client):
         "/api/items",
         json={"raw_text": "Call the team tomorrow"},
     ).json()
-    client.post("/api/analyze")
+    analyze_and_add(client)
     assert len(client.get("/api/tasks").json()) == 1
 
     delete_response = client.delete(f"/api/items/{created['id']}")
@@ -1138,7 +1139,7 @@ def test_topics_and_dashboard_after_analysis(client):
         "/api/items",
         json={"raw_text": "Call the dentist tomorrow please"},
     )
-    analysis = client.post("/api/analyze").json()
+    analysis = analyze_and_add(client).json()
     assert analysis["analysis_run_id"]
 
     topics = client.get("/api/topics").json()
@@ -1166,7 +1167,7 @@ def test_user_insight_overrides_survive_reanalysis(client):
         "/api/items",
         json={"raw_text": "Call the team tomorrow"},
     ).json()
-    client.post("/api/analyze")
+    analyze_and_add(client)
     topics = client.get("/api/topics").json()
     topic_id = next(topic["id"] for topic in topics if topic["name"] == "Work")
 
@@ -1183,7 +1184,7 @@ def test_user_insight_overrides_survive_reanalysis(client):
     assert override["effective_priority"] == "Low"
     assert override["has_user_overrides"] is True
 
-    client.post("/api/analyze")
+    analyze_and_add(client)
     refreshed = client.get(f"/api/items/{item['id']}/insight").json()
     assert refreshed["user_title"] == "Team sync call"
     assert refreshed["effective_title"] == "Team sync call"
@@ -1201,7 +1202,7 @@ def test_one_source_can_create_multiple_tasks(client):
             )
         },
     )
-    client.post("/api/analyze")
+    analyze_and_add(client)
     tasks = client.get("/api/tasks").json()
     assert len(tasks) >= 2
     assert all(task["source_item_ids"] == [1] for task in tasks)
@@ -1247,7 +1248,7 @@ def test_confirm_task_timing_is_preserved_on_reanalysis(client, monkeypatch):
         }
 
     monkeypatch.setattr(main, "analyze_inbox_with_openai", analyze)
-    client.post("/api/analyze")
+    analyze_and_add(client)
     task = client.get("/api/tasks").json()[0]
     confirmed = client.post(
         f"/api/tasks/{task['id']}/confirm-timing",
@@ -1257,7 +1258,7 @@ def test_confirm_task_timing_is_preserved_on_reanalysis(client, monkeypatch):
     assert confirmed["timing_confirmed"] is True
     assert confirmed["ai_timing_text"] == "tomorrow"
 
-    client.post("/api/analyze")
+    analyze_and_add(client)
     again = client.get("/api/tasks?status=all").json()[0]
     assert again["id"] == task["id"]
     assert again["timing_text"] == "Friday morning"
@@ -1271,7 +1272,7 @@ def test_dismiss_relation_is_reversible_action(client):
         "/api/items",
         json={"raw_text": "Renew the car insurance soon"},
     )
-    client.post("/api/analyze")
+    analyze_and_add(client)
     relations = client.get("/api/relations").json()
     assert relations
     dismissed = client.post(
@@ -1377,7 +1378,7 @@ def test_analyze_includes_ready_url_items(client, monkeypatch):
     ).json()
     assert url_item["processing_status"] == "ready"
 
-    analysis = client.post("/api/analyze").json()
+    analysis = analyze_and_add(client).json()
     ids = {
         note["id"]
         for bucket in analysis["buckets"]
@@ -1464,7 +1465,7 @@ def test_analyze_includes_ready_pdf_items(client):
     ).json()
     assert pdf_item["processing_status"] == "ready"
 
-    analysis = client.post("/api/analyze").json()
+    analysis = analyze_and_add(client).json()
     ids = {
         note["id"]
         for bucket in analysis["buckets"]
@@ -1594,7 +1595,7 @@ def test_analyze_includes_ready_image_items(client, monkeypatch):
     image_item = next(i for i in image_item if i["item_type"] == "image")
     assert image_item["processing_status"] == "ready"
 
-    analysis = client.post("/api/analyze").json()
+    analysis = analyze_and_add(client).json()
     ids = {
         note["id"]
         for bucket in analysis["buckets"]
@@ -1690,7 +1691,7 @@ def test_voice_transcript_is_editable_and_analyzable(client, monkeypatch):
     assert updated["extracted_text"].startswith("Remember to call")
     assert "dentist" in updated["raw_text"]
 
-    analysis = client.post("/api/analyze").json()
+    analysis = analyze_and_add(client).json()
     ids = {
         note["id"]
         for bucket in analysis["buckets"]
@@ -1901,7 +1902,7 @@ def test_attention_board_buckets_and_briefing(client):
         "/api/items",
         json={"raw_text": "Pay the electricity bill tomorrow and renew insurance next Monday"},
     )
-    analysis = client.post("/api/analyze").json()
+    analysis = analyze_and_add(client).json()
     assert analysis["todos"]
 
     board = client.get("/api/attention").json()
@@ -1925,7 +1926,7 @@ def test_snooze_and_calendar_preview_confirm_mock(client, monkeypatch):
         "/api/items",
         json={"raw_text": "Submit tax filing tomorrow morning"},
     )
-    client.post("/api/analyze")
+    analyze_and_add(client)
     tasks = client.get("/api/tasks").json()
     assert tasks
     task = tasks[0]
@@ -1984,7 +1985,7 @@ def test_google_calendar_confirm_is_blocked(client, monkeypatch):
         "/api/items",
         json={"raw_text": "Need to schedule dentist appointment on 2026-11-15"},
     )
-    analysis = client.post("/api/analyze").json()
+    analysis = analyze_and_add(client).json()
     tasks = client.get("/api/tasks").json()
     if not tasks:
         # Fallback organizer may omit todos for short notes; seed via timing confirm path
@@ -1993,7 +1994,7 @@ def test_google_calendar_confirm_is_blocked(client, monkeypatch):
             "/api/items",
             json={"raw_text": "TODO: Book dentist appointment for 2026-11-15"},
         )
-        client.post("/api/analyze")
+        analyze_and_add(client)
         tasks = client.get("/api/tasks").json()
     assert tasks, analysis
     task = tasks[0]
@@ -2187,7 +2188,7 @@ def test_second_owner_seeds_own_default_topics_on_migrated_database(
                 }
 
             monkeypatch.setattr(main, "analyze_inbox_with_openai", analyze)
-            analysis = client.post("/api/analyze")
+            analysis = analyze_and_add(client)
             assert analysis.status_code == 200, analysis.text
 
             insight = client.get(f"/api/items/{item['id']}/insight").json()
@@ -2299,7 +2300,7 @@ def test_tomorrow_keeps_the_day_it_was_written_even_when_confirmed_later(client,
     note = client.post(
         "/api/items", json={"raw_text": "Book train tickets tomorrow"}
     ).json()
-    client.post("/api/analyze")
+    analyze_and_add(client)
     tasks = client.get("/api/tasks").json()
     assert tasks, "analysis should create a task"
     task = next(t for t in tasks if "ticket" in t["text"].lower())
@@ -2333,7 +2334,7 @@ def test_deleting_a_note_leaves_no_derived_data_behind(client):
         json={"raw_text": "Book Jaipur train tickets tomorrow. Plan the Jaipur hotel stay."},
     ).json()
     client.put(f"/api/items/{gone['id']}", json={"raw_text": "Book Jaipur train tickets tomorrow. Plan the Jaipur hotel."})
-    client.post("/api/analyze")
+    analyze_and_add(client)
     assert client.get("/api/tasks").json()
 
     assert client.delete(f"/api/items/{gone['id']}").status_code == 204
@@ -2371,7 +2372,7 @@ def test_deleting_a_note_leaves_no_derived_data_behind(client):
 def test_analysis_reports_that_tasks_were_really_saved(client):
     # P7: "saved" is only claimed after the tasks are read back from the database.
     client.post("/api/items", json={"raw_text": "Renew car insurance before Friday"})
-    result = client.post("/api/analyze").json()
+    result = analyze_and_add(client).json()
     check = result["saved_check"]
     assert check["checked"] == len(result["todos"])
     assert check["ok"] is True and check["found"] == check["checked"]
@@ -2380,9 +2381,9 @@ def test_analysis_reports_that_tasks_were_really_saved(client):
 def test_running_analysis_twice_does_not_duplicate_tasks(client):
     # P8: a retry finds the first save instead of making a second task.
     client.post("/api/items", json={"raw_text": "Renew car insurance before Friday"})
-    client.post("/api/analyze")
+    analyze_and_add(client)
     first = client.get("/api/tasks?status=all").json()
-    client.post("/api/analyze")
+    analyze_and_add(client)
     second = client.get("/api/tasks?status=all").json()
     assert first and len(second) == len(first)
 
@@ -2395,7 +2396,7 @@ def test_confirming_the_same_calendar_draft_twice_acts_once(client):
         "/api/items",
         json={"raw_text": "Submit tax filing tomorrow morning"},
     )
-    client.post("/api/analyze")
+    analyze_and_add(client)
     task = client.get("/api/tasks").json()[0]
     client.post(f"/api/tasks/{task['id']}/confirm-timing", json={"timing_text": "2026-12-01"})
     preview = client.post("/api/calendar/preview", json={"task_id": task["id"]}).json()

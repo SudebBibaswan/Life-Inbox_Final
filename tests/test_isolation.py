@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from tests.image_fixtures import make_png_bytes
 from tests.pdf_fixtures import make_text_pdf
 from tests.voice_fixtures import make_wav_bytes
+from tests.analysis_helpers import analyze_and_add
 
 
 SENTINEL_A = "USER_A_PRIVATE_ALPHA_9917"
@@ -94,7 +95,7 @@ def _seed_user(client: TestClient, sentinel: str, token: str) -> dict:
         files={"file": (f"{sentinel}.wav", make_wav_bytes(), "audio/wav")},
     ).json()
 
-    analysis = client.post("/api/analyze")
+    analysis = analyze_and_add(client)
     assert analysis.status_code == 200, analysis.text
 
     insight = client.patch(
@@ -392,7 +393,7 @@ def test_relation_refresh_never_links_owners(two_users):
     a_relations_before = a.client.get("/api/relations", params={"include_dismissed": True}).json()
 
     # Both inboxes hold near-identical text; B re-analyzing must not touch A.
-    assert b.client.post("/api/analyze").status_code == 200
+    assert analyze_and_add(b.client).status_code == 200
     assert _cross_owner_relation_count(database) == 0
     assert (
         a.client.get("/api/relations", params={"include_dismissed": True}).json()
@@ -436,7 +437,7 @@ def test_relation_refresh_never_links_owners(two_users):
         for cross_id in cross_ids:
             assert viewer.client.post(f"/api/relations/{cross_id}/dismiss").status_code == 404
 
-    assert a.client.post("/api/analyze").status_code == 200
+    assert analyze_and_add(a.client).status_code == 200
     assert _cross_owner_relation_count(database) == 0
 
     a_after = a.client.get("/api/relations", params={"include_dismissed": True}).json()
@@ -464,7 +465,7 @@ def test_analysis_runs_are_independent(app_env):
         assert b_dashboard[section] == [], section
     assert all(topic["item_count"] == 0 for topic in b_dashboard["topics"])
 
-    b_run = b_client.post("/api/analyze")
+    b_run = analyze_and_add(b_client)
     assert b_run.status_code == 200
     _assert_no_leak(b_run, LEAK_A, "B analyze")
     assert b_run.json()["analysis_run_id"] != a_seed["analysis_run_id"]

@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from app.attention.graph import build_graph
 from app.attention.headsup import build_heads_up
+from tests.analysis_helpers import analyze_and_add
 
 _MODULES = ("app.main", "app.database", "app.auth", "app.config", "app.assistant", "app.retrieval.ask")
 
@@ -72,7 +73,7 @@ def test_ordinary_notes_are_never_marked(client):
 
 def test_outdated_plans_leave_today(client):
     plan = client.post("/api/items", json={"raw_text": "Book Jaipur train tickets tomorrow for the trip with Rahul"}).json()
-    client.post("/api/analyze")
+    analyze_and_add(client)
     tasks = client.get("/api/tasks").json()
     assert any(plan["id"] in t["source_item_ids"] for t in tasks)
     client.post("/api/items", json={"raw_text": "The Jaipur trip with Rahul is cancelled"})

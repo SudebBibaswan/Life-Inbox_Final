@@ -151,14 +151,12 @@ def detect_intent(message: str) -> Optional[str]:
 
 
 def _classify_with_small_model(message: str) -> str:
-    from openai import OpenAI
-
+    from app import llm
     from app.privacy import prepare
 
     prompt, template = render("intent_classify", message=message[:500])
     prompt = prepare("assistant", prompt, template=template, items=1, preview=message)
-    response = OpenAI().responses.create(model=os.getenv("OPENAI_MODEL", "gpt-5-mini"), input=prompt)
-    parsed = extract_json_object(getattr(response, "output_text", "") or "")
+    parsed = extract_json_object(llm.complete(prompt, timeout=30))
     kind = parsed.get("intent") if isinstance(parsed, dict) else None
     return kind if kind in INTENT_LABELS and kind != "delete_request" else "other"
 
@@ -240,9 +238,9 @@ def handle_message(message: str, history: list[dict], *, preferences: list[dict]
     route = {"name": "rules", "reason": "Plain wording the rules understand. No model used."}
 
     kind = detect_intent(message)
-    from app.privacy import ai_enabled
+    from app import llm
 
-    if kind is None and os.getenv("OPENAI_API_KEY", "").strip() and ai_enabled():
+    if kind is None and llm.available():
         try:
             kind = _classify_with_small_model(message)
             route = {"name": "small_model", "reason": "Wording the rules could not place."}
@@ -411,6 +409,8 @@ def apply_proposal(proposal: dict) -> dict:
             timing_text=proposal.get("timing_text"), source_text=proposal.get("source_text"),
             idempotency_key=proposal["idempotency_key"],
         )
+        if created and proposal.get("reminder_at"):
+            db.set_task_reminder_in_db(task["id"], proposal["reminder_at"])
         back = db.get_task_for_owner(task["id"])
         return {
             "status": "done", "already_done": not created, "task": back,

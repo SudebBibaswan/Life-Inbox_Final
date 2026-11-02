@@ -85,6 +85,9 @@ def main() -> int:
 
         # --- organize, then make dates and reminders believable ------------------------------
         c.post("/api/analyze")
+        found = [t["id"] for g in c.get("/api/proposals").json() for t in g["tasks"]]
+        if found:  # Organize proposes; the sample data says yes to all of it
+            c.post("/api/proposals/accept", json={"task_ids": found})
         tasks = {t["text"]: t for t in c.get("/api/tasks?status=all").json()}
 
         def task_like(word: str):

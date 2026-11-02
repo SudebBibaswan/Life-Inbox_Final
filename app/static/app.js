@@ -431,7 +431,7 @@ async function addNote() {
   setStatus('noteStatus', 'Saving your note…');
 
   try {
-    await fetchJson(
+    const item = await fetchJson(
       '/api/items',
       {
         method: 'POST',
@@ -451,6 +451,7 @@ async function addNote() {
       'Your note was saved, but the list could not refresh. Reload to try again.'
     );
     await loadLatestAnalysis();
+    afterCapture(item);
   } catch {
     setStatus(
       'noteStatus',
@@ -464,6 +465,171 @@ async function addNote() {
     saveButton.setAttribute('aria-busy', 'false');
     if (!saveButton.classList.contains('ok')) saveButton.textContent = 'Save note';
   }
+}
+
+// ---- "Also make it a task": the person's own priority, due date and reminder, for any capture ----
+const captureTask = {on: false, priority: 'Medium', due: null, remind: null};
+
+function localIsoDay(date) {
+  const pad = n => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function dueDayLabel(iso) {
+  const [y, m, d] = iso.split('-').map(Number);
+  const day = new Date(y, m - 1, d);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const diff = Math.round((day - today) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Tomorrow';
+  return day.toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'});
+}
+
+function duePresets() {
+  const day = offset => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + offset); return d; };
+  const now = new Date();
+  const toSaturday = (6 - now.getDay() + 7) % 7;
+  const toMonday = ((8 - now.getDay()) % 7) || 7;
+  const presets = [{label: 'Today', date: day(0)}, {label: 'Tomorrow', date: day(1)}];
+  if (toSaturday > 1) presets.push({label: 'This weekend', date: day(toSaturday)});
+  presets.push({label: 'Next week', date: day(toMonday)});
+  return presets;
+}
+
+function dueButtonText(due) {
+  const day = due ? dueDayLabel(due) : '';
+  return day ? `Due ${/^(Today|Tomorrow)$/.test(day) ? day.toLowerCase() : day}` : 'Due date';
+}
+
+// Priority, due date and reminder controls for a task that is about to be made: the same component on
+// Capture ("Also make it a task") and on Ask's suggested task. `state` holds {priority, due, remind};
+// the returned element has .refresh() for when the state is changed from outside.
+const PRIORITIES = ['Low', 'Medium', 'High'];
+function taskOptionsRow(state, host) {
+  const wrap = host || document.createElement('div');
+  wrap.classList.add('ct-fields');
+  wrap.innerHTML = `
+    <div class="ct-prio" role="radiogroup" aria-label="Priority"><i class="ct-thumb" aria-hidden="true"></i>${PRIORITIES.map(level =>
+      `<button type="button" class="ghost ct-p" role="radio" data-p="${level}" aria-checked="false"><i class="ct-dot ct-${level.toLowerCase()}" aria-hidden="true"></i>${level}</button>`).join('')}</div>
+    <button type="button" class="ghost ct-pick" data-icon="calendar" data-kind="due"><span class="ct-val"></span><span class="ct-x" aria-hidden="true" title="Clear"></span></button>
+    <button type="button" class="ghost ct-pick" data-icon="clock" data-kind="remind"><span class="ct-val"></span><span class="ct-x" aria-hidden="true" title="Clear"></span></button>`;
+  const [dueBtn, remindBtn] = wrap.querySelectorAll('.ct-pick');
+  const render = () => {
+    wrap.querySelector('.ct-prio').style.setProperty('--i', String(Math.max(0, PRIORITIES.indexOf(state.priority))));
+    wrap.querySelectorAll('.ct-p').forEach(b => b.setAttribute('aria-checked', String(b.dataset.p === state.priority)));
+    dueBtn.querySelector('.ct-val').textContent = dueButtonText(state.due);
+    dueBtn.classList.toggle('is-set', Boolean(state.due));
+    dueBtn.setAttribute('aria-label', state.due ? `${dueButtonText(state.due)}. Change or clear the date` : 'Pick a due date');
+    remindBtn.querySelector('.ct-val').textContent = state.remind ? reminderWhen(state.remind) : 'Remind me';
+    remindBtn.classList.toggle('is-set', Boolean(state.remind));
+    remindBtn.setAttribute('aria-label', state.remind ? `Reminder ${reminderWhen(state.remind)}. Change or clear it` : 'Set a reminder');
+  };
+  wrap.querySelector('.ct-prio').addEventListener('click', event => {
+    const button = event.target.closest('.ct-p');
+    if (!button) return;
+    state.priority = button.dataset.p;
+    render();
+  });
+  dueBtn.addEventListener('click', event => {
+    event.stopPropagation();
+    if (event.target.closest('.ct-x')) { state.due = null; state.dueChanged = true; closeReminderMenu(); render(); return; }
+    openReminderMenu({reminder_at: state.due}, dueBtn, {
+      title: 'Due', presets: duePresets(), dateOnly: true, setLabel: 'Set date', removeLabel: 'No due date',
+      onChoose: value => { state.due = value; state.dueChanged = true; render(); }
+    });
+  });
+  remindBtn.addEventListener('click', event => {
+    event.stopPropagation();
+    if (event.target.closest('.ct-x')) { state.remind = null; closeReminderMenu(); render(); return; }
+    openReminderMenu({reminder_at: state.remind}, remindBtn, {
+      onChoose: value => {
+        state.remind = value;
+        render();
+        if (value && 'Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+      }
+    });
+  });
+  wrap.refresh = render;
+  render();
+  return wrap;
+}
+
+function placeCaptureTask() {
+  const row = document.getElementById('capTask');
+  const foot = document.querySelector('.composer .mode-panel.is-active .composer-foot');
+  if (row && foot && row.nextElementSibling !== foot) foot.before(row);
+}
+
+function renderCaptureTask() {
+  const toggle = document.getElementById('capTaskToggle');
+  const fields = document.getElementById('capTaskFields');
+  if (!toggle || !fields) return;
+  toggle.setAttribute('aria-pressed', String(captureTask.on));
+  fields.hidden = !captureTask.on;
+  if (fields.refresh) fields.refresh();
+}
+
+function resetCaptureTask() {
+  Object.assign(captureTask, {on: false, priority: 'Medium', due: null, remind: null});
+  renderCaptureTask();
+}
+
+(function wireCaptureTask() {
+  const row = document.getElementById('capTask');
+  if (!row) return;
+  placeCaptureTask();
+  document.querySelectorAll('.composer .mode').forEach(m => m.addEventListener('click', () => requestAnimationFrame(placeCaptureTask)));
+  taskOptionsRow(captureTask, document.getElementById('capTaskFields'));
+  document.getElementById('capTaskToggle').addEventListener('click', () => {
+    captureTask.on = !captureTask.on;
+    renderCaptureTask();
+  });
+  renderCaptureTask();
+})();
+
+// After anything is saved: make the task the person set up, then sort the new capture into its topic.
+async function afterCapture(item, {organize = true} = {}) {
+  if (!item || !item.id) return;
+  if (captureTask.on) {
+    const body = {priority: captureTask.priority, due_on: captureTask.due, reminder_at: captureTask.remind};
+    try {
+      const task = await fetchJson(`/api/items/${item.id}/task`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+      }, 'Unable to make the task.');
+      resetCaptureTask();
+      if (window.lifeInboxToast) {
+        window.lifeInboxToast(`Task added: ${task.text}`, 'success', {actionLabel: 'View', onAction: () => { location.hash = '#tasks'; }});
+      }
+      loadTasks({quiet: true});
+      loadAttention({quiet: true});
+    } catch {
+      setStatus('noteStatus', 'Saved, but the task could not be made. You can add it from Tasks.', true);
+    }
+  }
+  if (organize) organizeQuietly();
+}
+
+// Organize in the background so a new capture lands in its topic without pressing Analyze.
+// Only new or edited notes are sent to a model, so this stays cheap.
+let quietOrganizeRunning = false;
+let quietOrganizeAgain = false;
+async function organizeQuietly() {
+  if (quietOrganizeRunning || isAnalyzingInbox) { quietOrganizeAgain = true; return; }
+  quietOrganizeRunning = true;
+  try {
+    const before = new Set(proposalIds);
+    await fetchJson('/api/analyze?only_new=true', {method: 'POST'}, 'organize');
+    await loadLatestAnalysis();
+    await loadProposals();
+    const found = [...proposalIds].filter(id => !before.has(id)).length;
+    if (found && window.lifeInboxToast) {
+      window.lifeInboxToast(`Found ${found} task${found === 1 ? '' : 's'} in your note.`, 'success', {
+        actionLabel: 'Review', duration: 9000, onAction: () => { location.hash = '#organize'; }
+      });
+    }
+  } catch { /* the capture is saved; Organize can still be run by hand */ }
+  quietOrganizeRunning = false;
+  if (quietOrganizeAgain) { quietOrganizeAgain = false; organizeQuietly(); }
 }
 
 async function addPdf() {
@@ -496,6 +662,7 @@ async function addPdf() {
     await loadNotes();
     await loadLatestAnalysis();
     await loadDashboard();
+    afterCapture(item);
   } catch {
     setStatus('noteStatus', 'We could not upload that PDF.', true);
   } finally {
@@ -533,6 +700,7 @@ async function addImage() {
     await loadNotes();
     await loadLatestAnalysis();
     await loadDashboard();
+    afterCapture(item);
   } catch {
     setStatus('noteStatus', 'We could not upload that image.', true);
   } finally {
@@ -560,14 +728,14 @@ async function addVoice() {
 // After a transcribed voice note, look for tasks in it and say how many were found
 async function tasksFromVoice() {
   try {
-    const before = new Set((await fetchJson('/api/tasks?status=all', undefined, 'tasks')).map(t => t.id));
-    await fetchJson('/api/analyze', {method: 'POST'}, 'analyze');
-    const fresh = (await fetchJson('/api/tasks?status=all', undefined, 'tasks')).filter(t => !before.has(t.id));
-    await loadTasks({quiet: true});
-    loadAttention({quiet: true});
+    const before = new Set(proposalIds);
+    await fetchJson('/api/analyze?only_new=true', {method: 'POST'}, 'analyze');
+    loadLatestAnalysis();
+    await loadProposals();
+    const fresh = [...proposalIds].filter(id => !before.has(id));
     if (fresh.length && window.lifeInboxToast) {
       window.lifeInboxToast(`Found ${fresh.length} task${fresh.length === 1 ? '' : 's'} in your voice note.`, 'success', {
-        actionLabel: 'Review', duration: 9000, onAction: () => { location.hash = '#tasks'; }
+        actionLabel: 'Review', duration: 9000, onAction: () => { location.hash = '#organize'; }
       });
     }
   } catch { /* the note itself is saved; tasks can still be made from Organize */ }
@@ -597,7 +765,9 @@ async function uploadVoiceFile(file, statusMessage) {
     await loadNotes();
     await loadLatestAnalysis();
     await loadDashboard();
-    if (item.processing_status === 'ready' && item.extracted_text) tasksFromVoice();
+    const transcribed = item.processing_status === 'ready' && item.extracted_text;
+    await afterCapture(item, {organize: !transcribed});
+    if (transcribed) tasksFromVoice();
   } catch {
     setStatus('noteStatus', 'We could not upload that voice note.', true);
   } finally {
@@ -762,6 +932,7 @@ async function addUrl() {
     await loadNotes();
     await loadLatestAnalysis();
     await loadDashboard();
+    afterCapture(item);
   } catch {
     setStatus('noteStatus', 'We could not save that URL.', true);
   } finally {
@@ -1224,6 +1395,14 @@ function clusterRowTitle(n) {
   return /^\[voice note/i.test(String(n.title || '').trim()) ? 'Voice note' : n.title;
 }
 
+// A cluster row: a note's own title on its line and a short preview under it, never run together
+// into one sentence ("Reading list Rohan recommended…"). A note without a title shows its text.
+function clusterRowHtml(n) {
+  const {title, body} = splitNoteText(String(clusterRowTitle(n) || ''));
+  if (title && body) return `<b class="rt-head">${esc(title)}</b><span class="rt-body">${esc(body)}</span>`;
+  return `<span class="rt-body rt-only">${esc(body || title)}</span>`;
+}
+
 function hostOf(url) {
   try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; }
 }
@@ -1250,6 +1429,7 @@ function sourceLine(label, href, action) {
 
 // ---- Library tiles: one size, only what helps you find a note. Open one to see everything. ----
 const TILE_KIND = {text: 'Note', url: 'Link', pdf: 'PDF', image: 'Image', voice: 'Voice'};
+const KIND_ICON = {text: 'note', url: 'link', pdf: 'file', image: 'image', voice: 'mic'};
 
 function tileDay(iso) {
   const d = new Date(iso);
@@ -1296,14 +1476,17 @@ function renderNoteTile(note) {
   const tag = failed ? 'Needs a retry' : busy ? 'Processing' : note.outdated ? 'Outdated' : '';
   const hasTitle = Boolean(c.title);
   tile.innerHTML = `
-    <div class="tile-top"><span class="note-kind"><i class="dot" aria-hidden="true"></i>${esc(TILE_KIND[note.item_type] || 'Item')}</span>${note.pinned ? `<span class="tile-pin" aria-label="Pinned">${PIN_ICON}</span>` : ''}</div>
-    ${c.thumb ? `<img class="tile-thumb" loading="lazy" src="${esc(c.thumb)}" alt="" />` : ''}
+    <div class="tile-top"><span class="note-kind kind-${esc(note.item_type || 'text')}"><i class="kind-ic" data-icon="${KIND_ICON[note.item_type] || 'note'}" aria-hidden="true"></i>${esc(TILE_KIND[note.item_type] || 'Item')}</span>${note.pinned ? `<span class="tile-pin" aria-label="Pinned">${PIN_ICON}</span>` : ''}${c.thumb ? `<button type="button" class="ghost tile-thumb" data-image-id="${Number(note.id)}" aria-label="View image: ${esc(c.title || 'image')}"><img loading="lazy" decoding="async" src="${esc(c.thumb)}" alt="" /></button>` : ''}</div>
     ${hasTitle ? `<h3 class="tile-title">${esc(c.title)}</h3>` : ''}
     ${c.line ? `<div class="tile-line">${esc(c.line)}</div>` : ''}
     ${c.body ? `<p class="tile-body${hasTitle ? '' : ' no-title'}">${esc(c.body.slice(0, 220))}</p>` : ''}
     <div class="tile-foot"><span>${esc(tileDay(note.created_at))}</span>${tag ? `<span class="tile-tag">${esc(tag)}</span>` : note.match_reasons && note.match_reasons.length ? `<span class="tile-tag">Matched by meaning</span>` : ''}</div>`;
   const open = () => openNoteSheet(note, tile);
-  tile.addEventListener('click', open);
+  tile.addEventListener('click', e => {
+    const pic = e.target.closest('.tile-thumb');
+    if (pic) { e.stopPropagation(); openImageViewer(Number(pic.dataset.imageId), pic); return; }
+    open();
+  });
   tile.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
   return tile;
 }
@@ -1311,8 +1494,12 @@ function renderNoteTile(note) {
 // ---- Opening a note: it grows out of its tile into the full card (read it, edit it, delete it) ----
 let noteSheet = null;
 
-function openNoteSheet(note, tile) {
+// Opens from anywhere (a Library tile, a cluster row, a task's source): it grows from what was clicked.
+function openNoteSheet(note, origin) {
   if (noteSheet) return;
+  const tile = origin && origin.classList && origin.classList.contains('note-tile')
+    ? origin
+    : document.querySelector(`#notes .note-tile[data-note-id="${Number(note.id)}"]`);
   const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const overlay = document.createElement('div');
   overlay.className = 'note-sheet';
@@ -1336,7 +1523,7 @@ function openNoteSheet(note, tile) {
 
   // Grow from the tile's place to the centre; fade the backdrop. (Transforms only, so it stays smooth.)
   if (!reduced) {
-    const from = tile.getBoundingClientRect(), to = panel.getBoundingClientRect();
+    const from = (origin || panel).getBoundingClientRect(), to = panel.getBoundingClientRect();
     const dx = from.left + from.width / 2 - (to.left + to.width / 2), dy = from.top + from.height / 2 - (to.top + to.height / 2);
     const sx = Math.min(1, from.width / to.width), sy = Math.min(1, from.height / to.height);
     overlay.animate([{opacity: 0}, {opacity: 1}], {duration: 260, easing: 'ease-out'});
@@ -1350,7 +1537,7 @@ function openNoteSheet(note, tile) {
   const watch = new MutationObserver(() => {
     const root = panel.querySelector('.note');
     if (!root) { closeNoteSheet({gone: true}); return; }
-    tile.style.display = root.classList.contains('note-out') || root.style.display === 'none' ? 'none' : '';
+    if (tile) tile.style.display = root.classList.contains('note-out') || root.style.display === 'none' ? 'none' : '';
     if (root.classList.contains('note-out')) closeNoteSheet({gone: true});
   });
   watch.observe(panel, {childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'style']});
@@ -1359,9 +1546,96 @@ function openNoteSheet(note, tile) {
   overlay.addEventListener('mousedown', e => { if (e.target === overlay) closeNoteSheet(); });
   close.addEventListener('click', () => closeNoteSheet());
   // Capture phase: decided before the editor (if one is open on top) handles the same Escape.
-  noteSheet.onKey = e => { if (e.key === 'Escape' && !document.querySelector('.editor-dialog')) closeNoteSheet(); };
+  noteSheet.onKey = e => { if (e.key === 'Escape' && !document.querySelector('.editor-dialog, .img-viewer')) closeNoteSheet(); };
   document.addEventListener('keydown', noteSheet.onKey, true);
   close.focus({preventScroll: true});
+}
+
+// ---- Image viewer: the real uploaded image, at its own shape. ←/→ step through the images in
+// the Library, Escape or a click outside closes it, and the page behind stays still.
+let imageViewer = null;
+
+function libraryImages() {
+  return (itemPagination.loadedItems || []).filter(n => n.item_type === 'image' && n.storage_path);
+}
+
+function openImageViewer(id, origin) {
+  if (imageViewer) return;
+  let list = libraryImages();
+  if (!list.some(n => n.id === id)) list = [{id, title: 'Image'}];
+  let index = Math.max(0, list.findIndex(n => n.id === id));
+  const overlay = document.createElement('div');
+  overlay.className = 'img-viewer';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.innerHTML = `
+    <figure class="iv-frame"><img class="iv-img" alt="" /><figcaption class="iv-cap"></figcaption></figure>
+    <button type="button" class="iv-btn iv-close secondary" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+    ${list.length > 1 ? `<button type="button" class="iv-btn iv-prev secondary" aria-label="Previous image"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+    <button type="button" class="iv-btn iv-next secondary" aria-label="Next image"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button>` : ''}`;
+  const img = overlay.querySelector('.iv-img');
+  const cap = overlay.querySelector('.iv-cap');
+  const show = i => {
+    index = (i + list.length) % list.length;
+    const item = list[index];
+    const name = item.title && !String(item.title).startsWith('[') ? item.title : prettyFileName(item.original_filename) || 'Image';
+    img.src = `/api/items/${item.id}/file`;
+    img.alt = name;
+    cap.textContent = list.length > 1 ? `${name} · ${index + 1} of ${list.length}` : name;
+    overlay.setAttribute('aria-label', name);
+  };
+  const close = () => {
+    if (!imageViewer) return;
+    document.removeEventListener('keydown', onKey, true);
+    imageViewer = null;
+    if (!noteSheet) document.documentElement.classList.remove('sheet-open');
+    const done = () => overlay.remove();
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) done();
+    else {
+      overlay.animate([{opacity: 1}, {opacity: 0}], {duration: 180, easing: 'ease-in', fill: 'forwards'}).finished.then(done, done);
+      setTimeout(done, 240);  // a hidden tab can pause animations; never leave the overlay behind
+    }
+    if (origin && origin.focus) origin.focus({preventScroll: true});
+  };
+  const onKey = e => {
+    if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    else if (e.key === 'ArrowRight' && list.length > 1) show(index + 1);
+    else if (e.key === 'ArrowLeft' && list.length > 1) show(index - 1);
+  };
+  overlay.addEventListener('click', e => {
+    if (e.target.closest('.iv-close')) close();
+    else if (e.target.closest('.iv-next')) show(index + 1);
+    else if (e.target.closest('.iv-prev')) show(index - 1);
+    else if (!e.target.closest('.iv-img')) close();
+  });
+  document.addEventListener('keydown', onKey, true);
+  show(index);
+  document.body.append(overlay);
+  document.documentElement.classList.add('sheet-open');
+  imageViewer = {close};
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    overlay.animate([{opacity: 0}, {opacity: 1}], {duration: 220, easing: 'ease-out'});
+    overlay.querySelector('.iv-frame').animate([{transform: 'scale(0.96)'}, {transform: 'none'}], {duration: 320, easing: 'cubic-bezier(0.16, 1, 0.3, 1)'});
+  }
+  overlay.querySelector('.iv-close').focus({preventScroll: true});
+}
+
+// Any image link in a note card opens the viewer (a modifier-click still opens the file in a tab).
+document.addEventListener('click', e => {
+  const link = e.target.closest('a.thumb-link[data-image-id]');
+  if (!link || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+  e.preventDefault();
+  openImageViewer(Number(link.dataset.imageId), link);
+});
+
+async function openNoteById(id, origin) {
+  try {
+    const r = await fetch(`/api/items/${Number(id)}`);
+    if (!r.ok) throw new Error();
+    openNoteSheet(await r.json(), origin);
+  } catch {
+    setStatus('noteStatus', 'That note is no longer here.', true);
+  }
 }
 
 async function closeNoteSheet({gone = false} = {}) {
@@ -1370,15 +1644,17 @@ async function closeNoteSheet({gone = false} = {}) {
   noteSheet = null;
   watch.disconnect();
   document.removeEventListener('keydown', onKey, true);
-  document.documentElement.classList.remove('sheet-open');
+  if (!imageViewer) document.documentElement.classList.remove('sheet-open');
   const panel = overlay.querySelector('.note-sheet-panel');
   const finish = () => overlay.remove();
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) finish();
   else {
     overlay.animate([{opacity: 1}, {opacity: 0}], {duration: 200, easing: 'ease-in', fill: 'forwards'});
     panel.animate([{transform: 'none', opacity: 1}, {transform: 'scale(0.97)', opacity: 0}], {duration: 200, easing: 'ease-in', fill: 'forwards'}).finished.then(finish, finish);
+    setTimeout(finish, 260);  // a hidden tab can pause animations; never leave the overlay behind
   }
-  if (gone) return;
+  clusterNoteCache.delete(Number(note.id));
+  if (gone || !tile) return;
   // Bring the tile up to date with whatever was changed inside (edit, pin, summary, retry).
   try {
     const r = await fetch(`/api/items/${note.id}`);
@@ -1420,7 +1696,7 @@ function renderNote(note) {
     const ai = (note.ai_description || '').trim();
     const title = cardTitle(note, ocr, 'Image');
     const thumb = note.storage_path
-      ? `<a class="thumb-link" href="/api/items/${note.id}/file" target="_blank" rel="noopener"><img class="capture-thumb" src="/api/items/${note.id}/file?variant=thumb" alt="${esc(title)}" /></a>`
+      ? `<a class="thumb-link" href="/api/items/${note.id}/file" target="_blank" rel="noopener" data-image-id="${Number(note.id)}"><img class="capture-thumb" src="/api/items/${note.id}/file" alt="${esc(title)}" decoding="async" /></a>`
       : '';
     text.innerHTML = [
       `<strong>${esc(title)}</strong>`,
@@ -1488,7 +1764,7 @@ function renderNote(note) {
   const edited = note.updated_at && note.updated_at !== note.created_at;
   const stamp = edited ? note.updated_at : note.created_at;
   time.title = `${edited ? 'Updated' : 'Saved'} ${timeAgo(stamp)}${edited ? ` · first saved ${exactMoment(note.created_at)}` : ''}`;
-  time.textContent = `${edited ? 'Updated' : 'Saved'} ${exactMoment(stamp)} · #${note.id}`;
+  time.textContent = `${edited ? 'Updated' : 'Saved'} ${exactMoment(stamp)}`;
 
   const actions = document.createElement('div');
   actions.className = 'note-actions';
@@ -2074,7 +2350,7 @@ async function saveReminder(task, value, button) {
 }
 
 // A small calendar and time stepper that match the app (the browser's own picker cannot be styled)
-function buildDateTimePicker(onResize) {
+function buildDateTimePicker(onResize, {dateOnly = false} = {}) {
   const now = new Date();
   const start = new Date(now.getTime() + 3600000);
   start.setMinutes(0, 0, 0);
@@ -2109,11 +2385,11 @@ function buildDateTimePicker(onResize) {
       </div>
       <div class="dtp-week">${['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(d => `<span>${d}</span>`).join('')}</div>
       <div class="dtp-grid">${cells.join('')}</div>
-      <div class="dtp-time">
+      ${dateOnly ? '' : `<div class="dtp-time">
         <div class="dtp-step"><button type="button" data-step="hour:-1" aria-label="Earlier hour">−</button><b>${pad(hour)}</b><button type="button" data-step="hour:1" aria-label="Later hour">+</button></div>
         <span class="dtp-colon">:</span>
         <div class="dtp-step"><button type="button" data-step="minute:-5" aria-label="Earlier minute">−</button><b>${pad(minute)}</b><button type="button" data-step="minute:5" aria-label="Later minute">+</button></div>
-      </div>`;
+      </div>`}`;
   }
   el.addEventListener('click', event => {
     const target = event.target.closest('button');
@@ -2136,35 +2412,50 @@ function buildDateTimePicker(onResize) {
   };
 }
 
-function openReminderMenu(task, button) {
-  if (openReminderMenuEl) { closeReminderMenu(); return; }
+// options (all optional) let a capture reuse this menu before its task exists:
+// title, presets, dateOnly (a due date, no time), setLabel, removeLabel, onChoose(value)
+function openReminderMenu(task, button, options = {}) {
+  if (openReminderMenuEl) {
+    const same = openReminderMenuEl.originButton === button;
+    closeReminderMenu();
+    if (same) return;
+  }
+  const dateOnly = Boolean(options.dateOnly);
+  const asValue = date => (dateOnly ? localIsoDay(date) : date.toISOString());
   const menu = document.createElement('div');
   menu.className = 'remind-menu';
   menu.setAttribute('role', 'menu');
-  const choose = async value => { closeReminderMenu(); await saveReminder(task, value, button); };
+  menu.originButton = button;
+  const choose = async value => {
+    closeReminderMenu();
+    if (options.onChoose) options.onChoose(value);
+    else await saveReminder(task, value, button);
+  };
   const head = document.createElement('div');
   head.className = 'rm-head';
-  head.textContent = 'Remind me';
+  head.textContent = options.title || 'Remind me';
   menu.append(head);
-  reminderPresets().forEach(preset => {
+  (options.presets || reminderPresets()).forEach(preset => {
     const item = document.createElement('button');
     item.type = 'button';
     item.className = 'rm-item';
     item.innerHTML = '<span class="rm-label"></span><small class="rm-when"></small>';
     item.querySelector('.rm-label').textContent = preset.label;
-    item.querySelector('.rm-when').textContent = reminderWhen(preset.date.toISOString());
-    item.addEventListener('click', () => choose(preset.date.toISOString()));
+    item.querySelector('.rm-when').textContent = dateOnly
+      ? preset.date.toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'})
+      : reminderWhen(preset.date.toISOString());
+    item.addEventListener('click', () => choose(asValue(preset.date)));
     menu.append(item);
   });
   let place = () => {};
-  const picker = buildDateTimePicker(() => place());
+  const picker = buildDateTimePicker(() => place(), {dateOnly});
   const custom = document.createElement('div');
   custom.className = 'rm-custom';
   const toggle = document.createElement('button');
   toggle.type = 'button';
   toggle.className = 'rm-toggle';
   toggle.setAttribute('aria-expanded', 'false');
-  toggle.innerHTML = '<span>Pick a date and time</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>';
+  toggle.innerHTML = `<span>${dateOnly ? 'Pick a date' : 'Pick a date and time'}</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10l5 5 5-5"/></svg>`;
   const panel = document.createElement('div');
   panel.className = 'rm-panel';
   const inner = document.createElement('div');
@@ -2172,8 +2463,8 @@ function openReminderMenu(task, button) {
   const set = document.createElement('button');
   set.type = 'button';
   set.className = 'rm-set';
-  set.textContent = 'Set reminder';
-  set.addEventListener('click', () => choose(picker.value().toISOString()));
+  set.textContent = options.setLabel || 'Set reminder';
+  set.addEventListener('click', () => choose(asValue(picker.value())));
   inner.append(picker.el, set);
   panel.append(inner);
   toggle.addEventListener('click', () => {
@@ -2188,7 +2479,8 @@ function openReminderMenu(task, button) {
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'rm-item rm-remove';
-    remove.innerHTML = '<span class="rm-label">Remove reminder</span>';
+    remove.innerHTML = '<span class="rm-label"></span>';
+    remove.querySelector('.rm-label').textContent = options.removeLabel || 'Remove reminder';
     remove.addEventListener('click', () => choose(null));
     menu.append(remove);
   }
@@ -2281,11 +2573,22 @@ function renderTask(task) {
   head.append(title, prio);
   body.append(head);
 
-  if (task.source_item_ids && task.source_item_ids.length) {
+  // Where the task came from, by the note's own name; a tap opens that note.
+  const sourceList = task.sources || [];
+  if (sourceList.length) {
     const sources = document.createElement('p');
-    sources.className = 'task-desc';
-    const ids = task.source_item_ids.map(itemId => `#${itemId}`).join(', ');
-    sources.textContent = `From ${task.source_item_ids.length === 1 ? 'note' : 'notes'} ${ids}`;
+    sources.className = 'task-desc task-source';
+    sources.append('From: ');
+    sourceList.slice(0, 2).forEach((src, i) => {
+      if (i) sources.append(', ');
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'ghost source-link';
+      link.textContent = src.label;
+      link.addEventListener('click', e => { e.stopPropagation(); openNoteById(src.id, link); });
+      sources.append(link);
+    });
+    if (sourceList.length > 2) sources.append(` and ${sourceList.length - 2} more`);
     body.append(sources);
   }
 
@@ -2528,6 +2831,80 @@ function toggleExpand(button, selector) {
   button.setAttribute('aria-expanded', open ? 'true' : 'false');
 }
 
+// A card's height eases between its closed and open size (one element, a quarter second).
+function easeHeight(el, change) {
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const from = el.getBoundingClientRect().height;
+  change();
+  if (reduced) return;
+  const to = el.getBoundingClientRect().height;
+  if (Math.abs(to - from) < 2) return;
+  el.style.overflow = 'hidden';
+  const anim = el.animate([{height: `${from}px`}, {height: `${to}px`}], {duration: 260, easing: 'cubic-bezier(0.16, 1, 0.3, 1)'});
+  const done = () => { el.style.overflow = ''; };
+  anim.finished.then(done, done);
+}
+
+function toggleCluster(button) {
+  const box = button.closest('.cluster');
+  easeHeight(box, () => {
+    const open = box.classList.toggle('open');
+    button.textContent = open ? 'Show less' : button.dataset.label;
+    button.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (!open) box.querySelectorAll('.c-row.extra.is-open').forEach(row => closeClusterRow(row));
+  });
+}
+
+function closeClusterRow(row) {
+  const text = row.querySelector('.row-text');
+  if (text.dataset.short !== undefined) text.innerHTML = text.dataset.short;
+  row.classList.remove('is-open');
+  row.querySelector('.row-open').setAttribute('aria-expanded', 'false');
+  row.querySelector('.row-more').hidden = true;
+}
+
+// A row opens in place: the whole note, and a way into it. Loaded once, kept while the page lives.
+const clusterNoteCache = new Map();
+document.addEventListener('click', async e => {
+  const opener = e.target.closest('.c-row .row-open');
+  if (!opener) return;
+  const row = opener.closest('.c-row');
+  const box = row.closest('.cluster');
+  const more = row.querySelector('.row-more');
+  if (row.classList.contains('is-open')) { easeHeight(box, () => closeClusterRow(row)); return; }
+  const id = Number(row.dataset.noteId);
+  let note = clusterNoteCache.get(id);
+  if (!note) {
+    try {
+      const r = await fetch(`/api/items/${id}`);
+      if (!r.ok) throw new Error();
+      note = await r.json();
+      clusterNoteCache.set(id, note);
+    } catch {
+      more.innerHTML = '<p class="row-full">This note is no longer here.</p>';
+    }
+  }
+  if (note) {
+    // The row itself grows into the whole note (title, then body), so nothing is shown twice.
+    const c = tileContent(note);
+    const text = opener.querySelector('.row-text');
+    if (text.dataset.short === undefined) text.dataset.short = text.innerHTML;
+    const body = (c.body || '').trim();
+    const cut = value => (value.length > 900 ? `${value.slice(0, 900)}…` : value);
+    text.innerHTML = c.title && body && body !== c.title
+      ? `<b class="rt-head">${esc(c.title)}</b><span class="rt-body">${esc(cut(body))}</span>`
+      : `<span class="rt-body rt-only">${esc(cut(body || c.title || text.textContent))}</span>`;
+    const saved = note.created_at ? new Date(note.created_at).toLocaleDateString([], {day: 'numeric', month: 'short'}) : '';
+    more.innerHTML = `<div class="row-foot"><span class="row-meta">${saved ? `Saved ${esc(saved)}` : ''}</span><button type="button" class="ghost row-link">Open note</button></div>`;
+    more.querySelector('.row-link').addEventListener('click', ev => { ev.stopPropagation(); openNoteSheet(note, row); });
+  }
+  easeHeight(box, () => {
+    row.classList.add('is-open');
+    opener.setAttribute('aria-expanded', 'true');
+    more.hidden = false;
+  });
+});
+
 const svg = inner => `<svg viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
 const CLUSTER_STYLES = [
   {match: ['money', 'admin', 'finance', 'bill'], color: '#f59e0b', icon: svg('<rect x="3" y="6" width="18" height="13" rx="2.5"/><path d="M3 10.5h18M7 15h3"/>')},
@@ -2586,7 +2963,7 @@ function renderAnalysis(data) {
 
   setOrgPill(data.is_stale ? 'warn' : 'ok', data.is_stale ? 'Stale' : 'Up to date');
   document.getElementById('orgLead').textContent =
-    `Analyzed ${noteCount} ${noteCount === 1 ? 'item' : 'items'} into ${buckets.length} ${buckets.length === 1 ? 'cluster' : 'clusters'}, and found ${todos.length} ${todos.length === 1 ? 'to-do' : 'to-dos'}, ready in Tasks.`;
+    `Analyzed ${noteCount} ${noteCount === 1 ? 'item' : 'items'} into ${buckets.length} ${buckets.length === 1 ? 'cluster' : 'clusters'}, and found ${todos.length} ${todos.length === 1 ? 'to-do' : 'to-dos'}. New ones wait above until you add them.`;
   document.getElementById('clusterMeta').textContent =
     `${buckets.length} ${buckets.length === 1 ? 'cluster' : 'clusters'} · ${noteCount} ${noteCount === 1 ? 'item' : 'items'}`;
 
@@ -2598,28 +2975,33 @@ function renderAnalysis(data) {
       ${generatedAt ? `<div><dt>Last organized</dt><dd>${esc(generatedAt)}</dd></div>` : ''}
     </dl>`;
 
-  document.getElementById('orgGroups').innerHTML = buckets.length
-    ? buckets.map((bucket, i) => {
+  // Two independent columns: a card that opens grows on its own, its neighbour keeps its natural
+  // height (no shared grid row stretching it). On narrow screens the columns dissolve into one
+  // list in the original order.
+  const cards = buckets.map((bucket, i) => {
         const notes = bucket.notes || [];
         const high = notes.filter(n => n.priority === 'High').length;
         const hidden = notes.length - CLUSTER_ROWS;
         const look = clusterStyle(bucket.name, i);
         return `
-        <section class="cluster" style="--c:${look.color};--i:${i}">
+        <section class="cluster" style="--c:${look.color};--i:${i};order:${i}">
           <div class="cluster-top">
             <span class="c-icon">${look.icon}</span>
             <div class="c-title">
               <h3>${esc(bucket.name)}</h3>
-              <span class="c-meta">${notes.length} ${notes.length === 1 ? 'item' : 'items'}</span>
+              <span class="c-meta" data-total="${notes.length}">${notes.length} ${notes.length === 1 ? 'item' : 'items'}</span>
             </div>
           </div>
           <ul class="rows">
-            ${notes.map((n, idx) => `<li${idx >= CLUSTER_ROWS ? ' class="extra"' : ''}><span class="row-text" title="${esc(clusterRowTitle(n))}">${esc(clusterRowTitle(n))}</span>${priorityDot(n.priority)}</li>`).join('')}
+            ${notes.map((n, idx) => `<li class="c-row${idx >= CLUSTER_ROWS ? ' extra' : ''}" data-note-id="${Number(n.id)}"><button type="button" class="ghost row-open" aria-expanded="false"><span class="row-text">${clusterRowHtml(n)}</span>${priorityDot(n.priority)}</button><div class="row-more" hidden></div></li>`).join('')}
           </ul>
-          ${hidden > 0 ? `<button type="button" class="more-btn" data-label="+${hidden} more" aria-expanded="false" onclick="toggleExpand(this, '.cluster')">+${hidden} more</button>` : ''}
+          ${hidden > 0 ? `<button type="button" class="more-btn" data-label="+${hidden} more" aria-expanded="false" onclick="toggleCluster(this)">+${hidden} more</button>` : ''}
         </section>`;
-      }).join('')
+  });
+  document.getElementById('orgGroups').innerHTML = buckets.length
+    ? `<div class="cluster-col">${cards.filter((_, i) => i % 2 === 0).join('')}</div><div class="cluster-col">${cards.filter((_, i) => i % 2 === 1).join('')}</div>`
     : '<div class="empty-card">No notes yet.</div>';
+  applyOrgFocus();
 
 
   const counts = {
@@ -2690,7 +3072,13 @@ async function renderSettings() {
           `<input type="time" id="setQuietStart" value="${notify.quiet_start || ''}" aria-label="Quiet hours start"> <input type="time" id="setQuietEnd" value="${notify.quiet_end || ''}" aria-label="Quiet hours end">`)}
         ${settingsRow('Browser pop-ups', 'While Life Inbox is open.', `<input type="checkbox" id="setBrowser" ${notify.browser ? 'checked' : ''} aria-label="Browser pop-ups">`)}
         ${settingsRow('Email reminders', 'Only if this server has email set up.', `<input type="checkbox" id="setEmail" ${notify.email ? 'checked' : ''} aria-label="Email reminders">`)}
+      </section>
+      <section class="panel set-card">
+        <h2>Appearance</h2>
+        ${settingsRow('Light theme', 'Dark is the default. This only changes how it looks on this device.', `<input type="checkbox" id="setLight" ${document.documentElement.dataset.theme === 'light' ? 'checked' : ''} aria-label="Light theme">`)}
       </section>`;
+    // The theme keeps its own switch (and the command menu's "Switch theme"); this row just presses it.
+    body.querySelector('#setLight').addEventListener('change', () => document.getElementById('themeToggle').click());
     body.querySelectorAll('[data-forget]').forEach(b => b.addEventListener('click', async () => {
       b.disabled = true;
       try {
@@ -2737,46 +3125,98 @@ async function renderSettings() {
   }
 }
 
-// ---- Connections: who and where your notes mention, and what links to it (each link names its note)
+// ---- People & places: tap a name, or type any word, and the clusters show only the notes about it.
+// Names come from what your notes mention;
+// matching uses the same search as Library, so "food" also finds your dinner plans.
+let orgFocus = null;  // {word, ids: Set of item ids}
+
 async function loadConnections() {
   const card = document.getElementById('connCard');
   if (!card) return;
+  let top = [];
   try {
     const graph = await fetchJson('/api/graph', {}, 'Unable to load connections.');
     const degree = {};
     for (const e of graph.edges) { degree[e.to] = (degree[e.to] || 0) + 1; degree[e.from] = (degree[e.from] || 0) + 1; }
-    const top = graph.nodes
+    top = graph.nodes
       .filter(n => n.kind === 'person' || n.kind === 'place')
       .sort((a, b) => (degree[b.id] || 0) - (degree[a.id] || 0))
       .slice(0, 8);
-    card.hidden = !top.length;
-    const chips = document.getElementById('connChips');
-    chips.innerHTML = '';
-    for (const n of top) {
-      const chip = actionButton(n.label, 'chip', () => showConnection(n.label));
-      chips.append(chip);
-    }
-  } catch {
-    card.hidden = true;
-  }
+  } catch { /* the word box still works */ }
+  card.hidden = false;
+  const chips = document.getElementById('connChips');
+  chips.innerHTML = '';
+  chips.hidden = !top.length;
+  for (const n of top) chips.append(actionButton(n.label, 'chip', () => showConnection(n.label)));
+  markActiveChip();
 }
 
-async function showConnection(label) {
+document.getElementById('connFind')?.addEventListener('submit', event => {
+  event.preventDefault();
+  const word = document.getElementById('connWord').value.trim();
+  if (word) showConnection(word);
+});
+
+function markActiveChip() {
+  const word = orgFocus ? orgFocus.word.toLowerCase() : '';
+  document.querySelectorAll('#connChips button').forEach(b => b.classList.toggle('is-active', b.textContent.toLowerCase() === word));
+}
+
+async function showConnection(word) {
   const root = document.getElementById('connDetail');
-  document.querySelectorAll('#connChips button').forEach(b => b.classList.toggle('is-active', b.textContent === label));
+  if (orgFocus && orgFocus.word.toLowerCase() === word.toLowerCase()) { clearOrgFocus(); return; }  // tap again to clear
+  let hits;
   try {
-    const g = await fetchJson(`/api/graph?focus=${encodeURIComponent(label)}`, {}, 'Unable to load connections.');
-    const notes = g.nodes.filter(n => n.kind === 'note').slice(0, 5);
-    const waiting = g.blockers.filter(b => b.waiting_on);
-    root.innerHTML = `
-      <div class="conn-notes">
-        ${waiting.length ? `<p class="ins-text">Waiting on <b>${esc(waiting[0].waiting_on)}</b></p>` : ''}
-        ${notes.map(n => `<div class="conn-note"><span>${esc(n.label)}</span><small>${esc(friendlyDate(n.date))}${n.outdated ? ' · outdated' : ''}</small></div>`).join('')
-          || '<p class="ins-text">No notes mention this yet.</p>'}
-      </div>`;
+    hits = await fetchJson(`/api/search?q=${encodeURIComponent(word)}&limit=25`, {}, 'Unable to search your notes.');
   } catch (err) {
     root.innerHTML = `<p class="ins-text">${esc(err.message)}</p>`;
+    return;
   }
+  const seen = new Map();
+  for (const h of hits) if (!seen.has(h.item_id)) seen.set(h.item_id, h);
+  const notes = [...seen.values()];
+  orgFocus = {word, ids: new Set(notes.map(n => n.item_id))};
+  root.innerHTML = '';  // the notes themselves show in the clusters, not again here
+  markActiveChip();
+  applyOrgFocus();
+}
+
+// Show only the matching notes in the clusters (each cluster opens fully), hide clusters with none.
+function applyOrgFocus() {
+  const groups = document.getElementById('orgGroups');
+  const banner = document.getElementById('orgFocus');
+  if (!groups || !banner) return;
+  groups.classList.toggle('is-focused', Boolean(orgFocus));
+  let shown = 0;
+  groups.querySelectorAll('.cluster').forEach(box => {
+    let match = 0;
+    box.querySelectorAll('.c-row').forEach(row => {
+      const hit = Boolean(orgFocus) && orgFocus.ids.has(Number(row.dataset.noteId));
+      row.classList.toggle('is-match', hit);
+      if (hit) match += 1;
+    });
+    box.classList.toggle('no-match', Boolean(orgFocus) && !match);
+    const meta = box.querySelector('.c-meta[data-total]');
+    if (meta) {
+      const total = Number(meta.dataset.total);
+      meta.textContent = orgFocus ? `${match} of ${total}` : `${total} ${total === 1 ? 'item' : 'items'}`;
+    }
+    shown += match;
+  });
+  banner.hidden = !orgFocus;
+  if (!orgFocus) { banner.innerHTML = ''; return; }
+  banner.innerHTML = `<span>${shown ? `Showing ${shown} note${shown === 1 ? '' : 's'} about <b>${esc(orgFocus.word)}</b>` : `No sorted notes about <b>${esc(orgFocus.word)}</b>`}</span><button type="button" class="ghost org-focus-clear">Show all</button>`;
+  banner.querySelector('.org-focus-clear').addEventListener('click', clearOrgFocus);
+}
+
+function clearOrgFocus() {
+  orgFocus = null;
+  markActiveChip();
+  applyOrgFocus();
+  const root = document.getElementById('connDetail');
+  if (root) root.innerHTML = '';
+  const input = document.getElementById('connWord');
+  if (input) input.value = '';
 }
 
 async function loadLatestAnalysis() {
@@ -2794,6 +3234,7 @@ async function loadLatestAnalysis() {
 
     populateCategoryFilter(data);
     renderAnalysis(data);
+    loadProposals();
     // Staleness is already shown by the status pill and the Analysis card.
     setStatus('analysisStatus', '');
   } catch {
@@ -2803,6 +3244,84 @@ async function loadLatestAnalysis() {
       true
     );
   }
+}
+
+// ---- Tasks Organize found wait here as proposals: one card per note, "Add" or "Cancel".
+// Nothing becomes a task until the person says so; a cancelled one is never proposed again.
+let proposalIds = new Set();
+const PROPOSAL_CARDS_SHOWN = 4;
+
+async function loadProposals() {
+  const root = document.getElementById('orgProposals');
+  if (!root) return;
+  let groups;
+  try { groups = await fetchJson('/api/proposals', undefined, 'proposals'); } catch { return; }
+  proposalIds = new Set(groups.flatMap(g => g.tasks.map(t => t.id)));
+  root.innerHTML = '';
+  root.hidden = !groups.length;
+  groups.forEach((group, i) => {
+    const card = proposalGroupCard(group);
+    if (i >= PROPOSAL_CARDS_SHOWN) card.hidden = true;
+    root.append(card);
+  });
+  if (groups.length > PROPOSAL_CARDS_SHOWN) {
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'ghost prop-more';
+    more.textContent = `Show ${groups.length - PROPOSAL_CARDS_SHOWN} more`;
+    more.addEventListener('click', () => { root.querySelectorAll('.prop-card[hidden]').forEach(c => { c.hidden = false; }); more.remove(); });
+    root.append(more);
+  }
+}
+
+function proposalMeta(task) {
+  const when = task.due_on ? friendlyDate(task.due_on) : (task.timing_text || 'No date');
+  return `${when} · ${task.priority}`;
+}
+
+function proposalGroupCard(group) {
+  const n = group.tasks.length;
+  const card = document.createElement('section');
+  card.className = 'prop-card';
+  const source = (group.sources || [])[0];
+  card.innerHTML = `
+    <h3 class="prop-q">${n === 1 ? 'Add this task from your note?' : `Add ${n} tasks from this note?`}</h3>
+    ${source ? '<p class="prop-src">From <button type="button" class="ghost source-link"></button></p>' : ''}
+    <ul class="prop-list">${group.tasks.map(t => `<li><span class="prop-text">${esc(t.text)}</span><span class="prop-meta">${esc(proposalMeta(t))}</span></li>`).join('')}</ul>
+    <div class="prop-actions"><button type="button" class="btn-shiny prop-add">${n === 1 ? 'Add task' : `Add ${n} tasks`}</button><button type="button" class="secondary prop-cancel">Cancel</button></div>`;
+  if (source) {
+    const link = card.querySelector('.source-link');
+    link.textContent = source.label;
+    link.addEventListener('click', () => openNoteById(source.id, link));
+  }
+  const ids = group.tasks.map(t => t.id);
+  const decide = async accept => {
+    card.querySelectorAll('.prop-actions button').forEach(b => { b.disabled = true; });
+    try {
+      await fetchJson(`/api/proposals/${accept ? 'accept' : 'decline'}`, {
+        method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({task_ids: ids})
+      }, 'Unable to save that.');
+    } catch {
+      card.querySelectorAll('.prop-actions button').forEach(b => { b.disabled = false; });
+      setStatus('analysisStatus', 'We could not save that. Please try again.', true);
+      return;
+    }
+    ids.forEach(id => proposalIds.delete(id));
+    easeHeight(card.parentElement, () => card.remove());
+    const root = document.getElementById('orgProposals');
+    if (!root.querySelector('.prop-card:not([hidden])')) root.querySelector('.prop-card[hidden]')?.removeAttribute('hidden');
+    if (!root.querySelector('.prop-card')) { root.hidden = true; root.innerHTML = ''; }
+    if (accept) {
+      if (window.lifeInboxToast) {
+        window.lifeInboxToast(n === 1 ? 'Task added.' : `${n} tasks added.`, 'success', {actionLabel: 'View', onAction: () => { location.hash = '#tasks'; }});
+      }
+      loadTasks({quiet: true});
+      loadAttention({quiet: true});
+    }
+  };
+  card.querySelector('.prop-add').addEventListener('click', () => decide(true));
+  card.querySelector('.prop-cancel').addEventListener('click', () => decide(false));
+  return card;
 }
 
 async function analyzeInbox() {
@@ -2825,6 +3344,7 @@ async function analyzeInbox() {
     );
     populateCategoryFilter(data);
     renderAnalysis(data);
+    await loadProposals();
     await loadTasks();
     await loadTopics();
     await loadDashboard();
@@ -3095,9 +3615,9 @@ async function loadDashboard() {
       </div>`;
     root.innerHTML = card('Activity', null, [
       line('Needs review', review.length, review, item =>
-        `<li><span class="row-text">#${item.id} · ${esc(item.reason || 'Review needed')}</span></li>`),
+        `<li><span class="row-text">${esc(item.title || item.reason || 'Review needed')}</span></li>`),
       line('Related items', related.length, related, rel =>
-        `<li><span class="row-text">#${rel.item_id_a} ↔ #${rel.item_id_b}</span><span class="pill">${esc(rel.relation_type)}</span></li>`)
+        `<li><span class="row-text">Two notes look ${esc(String(rel.relation_type).replaceAll('_', ' '))}</span></li>`)
     ].join(''));
     setStatus('dashboardStatus', '');
   } catch {
@@ -3113,8 +3633,8 @@ function fillAskExample(text) {
 
 const KIND_NAMES = {text: 'Note', url: 'Link', pdf: 'PDF', image: 'Image', voice: 'Voice'};
 
-function renderAskResponse(data) {
-  document.getElementById('askOutput').innerHTML = askResponseHtml(data);
+function renderAskResponse(body, data) {
+  body.innerHTML = askResponseHtml(data);
 }
 
 function askResponseHtml(data) {
@@ -3154,7 +3674,7 @@ function askResponseHtml(data) {
             <span class="src-n">${i + 1}</span>
             <div class="src-body">
               <div class="src-title">${esc(cite.title)}</div>
-              <div class="src-meta">${esc(KIND_NAMES[cite.item_type] || 'Item')} #${cite.item_id} · ${esc(String(cite.source_kind).replaceAll('_', ' '))}${cite.created_at ? ` · saved ${esc(friendlyDate(cite.created_at))}` : ''}</div>
+              <div class="src-meta">${esc(KIND_NAMES[cite.item_type] || 'Item')} · ${esc(String(cite.source_kind).replaceAll('_', ' '))}${cite.created_at ? ` · saved ${esc(friendlyDate(cite.created_at))}` : ''}</div>
               <p class="src-excerpt">${esc(cite.excerpt)}</p>
             </div>
             ${cite.preview_url ? `<a class="src-open" href="${esc(cite.preview_url)}" target="_blank" rel="noopener" aria-label="Open source">Open</a>` : ''}
@@ -3165,32 +3685,49 @@ function askResponseHtml(data) {
 // ---- Ask as a conversation: it remembers the last few turns, works out what you mean,
 // and only changes anything after you confirm. Asking about one note keeps the old single answer.
 const chatHistory = [];
-const ROUTE_NAMES = {rules: 'No AI used', small_model: 'Small model', main_model: 'Main model'};
-const CONFIRM_LABELS = {create_task: 'Add task', reschedule: 'Move it', complete: 'Mark done', save_preference: 'Remember', save_note: 'Save note'};
+const CONFIRM_LABELS = {create_task: 'Create task', reschedule: 'Move it', complete: 'Mark done', save_preference: 'Remember', save_note: 'Save note'};
 
 function rememberTurn(role, text, ref) {
   chatHistory.push(ref ? {role, text: String(text).slice(0, 600), ref} : {role, text: String(text).slice(0, 600)});
   while (chatHistory.length > 12) chatHistory.shift();
 }
 
+// A conversation: each question and its reply stay on screen, newest at the bottom, just above
+// the input. "New chat" starts over (and forgets what "that" meant).
+const CHAT_TURNS_SHOWN = 8;
 function chatTurnShell(message) {
-  // One question, one answer on screen: a new question replaces the last one. (What you said
-  // earlier is still remembered, so "move that to Thursday" still knows what "that" is.)
   const root = document.getElementById('askOutput');
-  root.innerHTML = '';
+  root.querySelector('.ask-empty')?.remove();
+  while (root.querySelectorAll('.chat-turn').length >= CHAT_TURNS_SHOWN) root.querySelector('.chat-turn').remove();
   const turn = document.createElement('div');
   turn.className = 'chat-turn';
-  turn.innerHTML = `<p class="chat-you">${esc(message)}</p><div class="chat-body"><p class="mini-label">Thinking…</p></div>`;
+  turn.innerHTML = `<div class="chat-you-row"><p class="chat-you">${esc(message)}</p></div><div class="chat-reply"><p class="chat-intent" hidden></p><div class="chat-body"><p class="mini-label chat-thinking">Thinking…</p></div></div>`;
   root.append(turn);
+  document.getElementById('view-ask').classList.add('has-chat');
+  document.getElementById('askBar').hidden = false;
+  turn.scrollIntoView({block: 'nearest', behavior: 'smooth'});
   return turn.querySelector('.chat-body');
 }
 
-// What it understood stays out of the way: it's in the reply's tooltip, not on screen.
-function chatTip(data) {
+function startNewChat() {
+  chatHistory.length = 0;
+  const root = document.getElementById('askOutput');
+  root.innerHTML = ASK_EMPTY_HTML;
+  document.getElementById('view-ask').classList.remove('has-chat');
+  document.getElementById('askBar').hidden = true;
+  document.getElementById('askQuestion').focus();
+}
+const ASK_EMPTY_HTML = document.querySelector('#askOutput .ask-empty')?.outerHTML || '';
+document.getElementById('askNew')?.addEventListener('click', startNewChat);
+
+// What it understood, in a few quiet words above the reply ("Change a plan · “that” = …").
+function showIntent(body, data) {
+  const line = body.closest('.chat-reply')?.querySelector('.chat-intent');
+  if (!line || !data.intent || !data.intent.label) return;
   const parts = [data.intent.label];
   if (data.resolved && data.resolved.that) parts.push(`“that” = ${data.resolved.that.text}`);
-  if (data.route) parts.push(ROUTE_NAMES[data.route.name] || data.route.name);
-  return parts.join(' · ');
+  line.textContent = parts.join(' · ');
+  line.hidden = false;
 }
 
 // An answer from your notes: the answer, then its sources folded away.
@@ -3210,20 +3747,43 @@ function chatAnswerHtml(a) {
 
 function renderChatReply(body, message, data) {
   rememberTurn('assistant', data.reply, data.resolved && data.resolved.that ? {task_id: data.resolved.that.task_id} : null);
-  body.title = chatTip(data);
+  showIntent(body, data);
   if (data.mode === 'answer') {
     body.innerHTML = chatAnswerHtml(data.answer);
     return;
   }
-  body.innerHTML = `<p class="answer-text">${esc(data.reply)}</p><div class="insight-foot chat-actions"></div>`;
+  // A proposal is a card: what will happen, the details, one clear yes and a quiet no.
+  const p = data.mode === 'proposal' ? data.proposal : null;
+  const card = p ? proposalCard(p) : null;
+  const lead = p && ['create_task', 'reschedule', 'complete'].includes(p.type) ? '' : `<p class="answer-text">${esc(data.reply)}</p>`;
+  body.innerHTML = `${lead}${card ? `<div class="suggest-card"><span class="sc-label">${esc(card.label)}</span><strong class="sc-title">${esc(card.title)}</strong>${card.meta ? `<span class="sc-meta">${esc(card.meta)}</span>` : ''}<div class="chat-actions"></div></div>` : '<div class="chat-actions"></div>'}`;
   const actions = body.querySelector('.chat-actions');
-  if (data.mode === 'proposal' && data.proposal) {
-    const yes = actionButton(CONFIRM_LABELS[data.proposal.type] || 'Yes', 'secondary', () => confirmProposal(data.proposal, actions));
-    const no = actionButton('Not now', 'secondary', () => { actions.innerHTML = '<span class="mini-label">Okay, nothing changed.</span>'; });
+  if (p) {
+    let send = () => p;
+    let options = null;
+    if (p.type === 'create_task') {
+      // Before it is added: how important, when it is due, when to remind you
+      const state = {priority: p.priority || 'Medium', due: p.due_on || null, remind: null};
+      options = taskOptionsRow(state);
+      options.classList.add('sc-opts');
+      body.querySelector('.sc-meta')?.remove();
+      actions.before(options);
+      send = () => ({
+        ...p,
+        priority: state.priority,
+        timing_text: state.dueChanged ? state.due : (p.timing_text || state.due),
+        reminder_at: state.remind
+      });
+    }
+    const settle = () => options && options.remove();
+    const yes = actionButton(CONFIRM_LABELS[p.type] || 'Yes', 'btn-shiny', async () => {
+      if (await confirmProposal(send(), actions)) settle();
+    });
+    const no = actionButton('Not now', 'secondary', () => { settle(); actions.innerHTML = '<span class="mini-label">Okay, nothing changed.</span>'; });
     actions.append(yes, no);
   }
-  for (const option of data.options || []) {
-    const button = actionButton(option.label, 'secondary', () => {
+  (data.options || []).forEach((option, i) => {
+    const button = actionButton(option.label, i === 0 && option.proposal ? 'btn-shiny' : 'secondary', () => {
       actions.querySelectorAll('button').forEach(b => { b.disabled = true; });
       if (option.proposal) return confirmProposal(option.proposal, actions);
       // "Which task?": the picked task becomes "that", then the same request runs again
@@ -3231,8 +3791,25 @@ function renderChatReply(body, message, data) {
       sendToAssistant(message);
     });
     actions.append(button);
-  }
+  });
   if (!actions.children.length) actions.remove();
+}
+
+// "Due Fri 6 Nov · High · reminder Tomorrow, 09:00" for a task that was just added
+function taskSummary(task) {
+  const parts = [task.due_on ? dueButtonText(task.due_on) : 'No date', task.priority];
+  if (task.reminder_at) parts.push(`reminder ${reminderWhen(task.reminder_at)}`);
+  return parts.join(' · ');
+}
+
+function proposalCard(p) {
+  const day = iso => iso ? new Date(`${iso}T00:00:00`).toLocaleDateString(undefined, {weekday: 'short', day: 'numeric', month: 'short'}) : '';
+  if (p.type === 'create_task') {
+    return {label: 'Suggested task', title: p.text, meta: [day(p.due_on) || (p.timing_text ? p.timing_text : 'No date'), p.priority].filter(Boolean).join(' · ')};
+  }
+  if (p.type === 'reschedule') return {label: 'Change the date', title: p.text, meta: p.due_on ? `Move to ${day(p.due_on)}` : ''};
+  if (p.type === 'complete') return {label: 'Mark as done', title: p.text, meta: ''};
+  return null;
 }
 
 async function confirmProposal(proposal, actions) {
@@ -3244,12 +3821,15 @@ async function confirmProposal(proposal, actions) {
     const done = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(done.detail || 'Couldn’t save that. Nothing was changed.');
     const checked = done.saved_check && done.saved_check.ok;
-    actions.innerHTML = `<span class="mini-label">${esc(done.reply)}${checked && proposal.type !== 'ack' ? ' ✓' : ''}</span>`;
+    const extra = done.task && proposal.type === 'create_task' ? taskSummary(done.task) : '';
+    actions.innerHTML = `<span class="mini-label">${esc(done.reply)}${checked && proposal.type !== 'ack' ? ' ✓' : ''}${extra ? ` · ${esc(extra)}` : ''}</span>`;
     rememberTurn('assistant', done.reply, done.ref || null);
-    if (done.task) loadTasks({quiet: true});
+    if (done.task) { loadTasks({quiet: true}); loadAttention({quiet: true}); }
+    return true;
   } catch (err) {
     actions.querySelectorAll('button').forEach(b => { b.disabled = false; });
     setStatus('askStatus', err.message, true);
+    return false;
   }
 }
 
@@ -3265,6 +3845,7 @@ async function sendToAssistant(message) {
     if (!response.ok) throw new Error(data.detail || 'Unable to answer that.');
     renderChatReply(body, message, data);
     body.closest('.chat-turn').scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    document.getElementById('askQuestion').scrollIntoView({block: 'nearest', behavior: 'smooth'});
     setStatus('askStatus', '');
   } catch (err) {
     body.innerHTML = `<p class="mini-label">${esc(err.message)}</p>`;
@@ -3282,8 +3863,9 @@ async function askInbox(event) {
     try { await sendToAssistant(question); } finally { setButtonBusy('askButton', false, 'Thinking…', 'Ask'); }
     return;
   }
+  input.value = '';
+  const body = chatTurnShell(question);
   setButtonBusy('askButton', true, 'Thinking…', 'Ask');
-  setStatus('askStatus', 'Searching your inbox…');
   try {
     const data = await fetchJson(
       '/api/ask',
@@ -3294,10 +3876,10 @@ async function askInbox(event) {
       },
       'Unable to answer from your inbox.'
     );
-    renderAskResponse(data);
-    setStatus('askStatus', data.confidence === 'insufficient' ? 'Not enough evidence in your inbox.' : 'Answer ready.');
+    renderAskResponse(body, data);
+    setStatus('askStatus', '');
   } catch {
-    setStatus('askStatus', 'Ask My Inbox failed.', true);
+    body.innerHTML = '<p class="mini-label">Couldn’t answer that from your inbox. Please try again.</p>';
   } finally {
     setButtonBusy('askButton', false, 'Thinking…', 'Ask');
   }

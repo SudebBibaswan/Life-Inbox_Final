@@ -90,7 +90,7 @@ def _title_from_filename(filename: str) -> str:
     return stem or "Image capture"
 
 
-def make_thumbnail_bytes(data: bytes, *, max_size: int = 320) -> bytes:
+def make_thumbnail_bytes(data: bytes, *, max_size: int = 640) -> bytes:
     """Create a JPEG thumbnail; raises ValueError if the image cannot be opened."""
     try:
         from PIL import Image

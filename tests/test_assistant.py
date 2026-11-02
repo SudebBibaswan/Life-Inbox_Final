@@ -266,3 +266,33 @@ def test_greetings_get_a_short_how_to_not_a_save_prompt(client):
         reply = say(client, hello)
         assert reply["intent"]["kind"] == "greeting" and reply["mode"] == "info"
         assert reply["options"] == [] and "Remind me" in reply["reply"]
+
+
+def test_task_sources_are_named_by_the_notes_first_line_and_stay_private(client):
+    client.post("/api/auth/dev-login", json={"email": "alice-src@example.com"})
+    message = "I should probably call Rahul about our Jaipur trip."
+    confirm(client, say(client, message)["proposal"])
+    task = client.get("/api/tasks").json()[0]
+    assert task["sources"] == [{"id": task["source_item_ids"][0], "label": "I should probably call Rahul about our Jaipur trip", "kind": "text"}]
+
+    note = client.post("/api/items", json={"raw_text": "Insurance renewal\nCompare two quotes and renew before the deadline."}).json()
+    from app import database as db
+
+    with db.SessionLocal() as session:
+        assert db._source_label(session.get(db.InboxItemRecord, note["id"])) == "Insurance renewal"
+
+
+def test_a_suggested_task_can_be_given_a_priority_date_and_reminder_before_it_is_added(client):
+    client.post("/api/auth/dev-login", json={"email": "alice-opts@example.com"})
+    proposal = say(client, "I should probably call Rahul about the Jaipur trip.")["proposal"]
+    chosen = {**proposal, "priority": "High", "timing_text": "2030-01-31", "reminder_at": "2030-01-31T09:00:00+05:30"}
+    done = confirm(client, chosen).json()
+    task = done["task"]
+    assert (task["priority"], task["due_on"], task["reminder_at"]) == ("High", "2030-01-31", "2030-01-31T09:00:00+05:30")
+    assert done["saved_check"]["ok"]
+
+    again = confirm(client, {**chosen, "reminder_at": "2031-01-01T09:00:00Z"}).json()
+    assert again["already_done"] and again["task"]["reminder_at"] == "2030-01-31T09:00:00+05:30"  # a retry changes nothing
+
+    bad = confirm(client, {**proposal, "idempotency_key": "another-key-1", "reminder_at": "tomorrow evening"})
+    assert bad.status_code == 422

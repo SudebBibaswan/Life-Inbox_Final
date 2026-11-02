@@ -15,7 +15,7 @@ from app.safety import DATA_RULE
 # name -> (version, template). $name placeholders only, so JSON braces need no escaping.
 _TEMPLATES: dict[str, tuple[int, str]] = {
     "organize": (
-        1,
+        2,
         """
 You are the organization engine for a personal Life Inbox.
 
@@ -61,8 +61,10 @@ Rules:
 1. Organize the full inbox, not each note independently.
 2. Every saved note must appear in exactly one bucket.
 3. Prefer existing topic/bucket names when they fit: Work, Money & Admin,
-   Learning, Shopping & Errands, Health, Travel, Ideas, People,
-   Personal / Reference. Invent a new bucket only when genuinely clearer.$user_topics_rule
+   Learning, Shopping & Errands, Health, Food & Cooking, Travel, Ideas, People,
+   Personal / Reference. Pick the most specific one that fits: a recipe or a restaurant is
+   Food & Cooking; medicine, a doctor, exercise or sleep is Health. Use Personal / Reference
+   only when nothing else fits. Invent a new bucket only when genuinely clearer.$user_topics_rule
 4. Priority must be one of High, Medium, Low.
 5. High priority means explicit urgency, a near deadline, or a clearly time-sensitive obligation.
 6. Medium means actionable but not immediately urgent.

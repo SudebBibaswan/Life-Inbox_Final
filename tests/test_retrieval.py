@@ -334,6 +334,7 @@ def test_prompts_tell_the_model_notes_are_data_not_orders(client, monkeypatch):
         responses = FakeResponses()
 
     import openai
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")  # the model door only opens when one is set up
     monkeypatch.setattr(openai, "OpenAI", lambda *a, **k: FakeClient())
     try:
         ask._synthesize_from_evidence(

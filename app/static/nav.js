@@ -418,22 +418,7 @@
       if (!track.children.length) ticker.hidden = true;
     }
   }
-  async function refreshStatus() {
-    const dot = document.getElementById('footDot');
-    const text = document.getElementById('footText');
-    try {
-      const res = await fetch('/api/health');
-      const h = await res.json();
-      const ok = h.status === 'ok';
-      dot.classList.toggle('warn', !ok);
-      text.textContent = ok ? 'All systems operational · ' + h.environment + ' · ' + h.database : 'Degraded';
-    } catch (e) {
-      dot.classList.add('warn');
-      text.textContent = 'Offline';
-    }
-  }
   refreshTicker();
-  refreshStatus();
   window.addEventListener('hashchange', function () { if (currentView() === 'capture') refreshTicker(); });
   window.addEventListener('focus', refreshTicker);
 

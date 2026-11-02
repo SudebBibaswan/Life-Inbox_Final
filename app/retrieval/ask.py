@@ -9,7 +9,7 @@ from typing import Optional
 
 from app.organizer import extract_json_object
 from app.attention.dates import today_in_configured_tz
-from app.privacy import ai_enabled, prepare
+from app.privacy import prepare
 from app.prompts import conversation_block, preferences_block, render
 from app.safety import NOTICE as SAFETY_NOTICE, any_injection
 from app.retrieval.search import RankedPassage, search_passages
@@ -186,7 +186,7 @@ def _synthesize_from_evidence(
     history: Optional[list[dict]] = None,
     preferences: Optional[list[dict]] = None,
 ) -> Optional[dict]:
-    """Call OpenAI with retrieved evidence only. Returns validated fields or None."""
+    """Ask the model with retrieved evidence only. Returns validated fields or None."""
     evidence = _pack_evidence(citations)
     if not evidence:
         return None
@@ -204,11 +204,9 @@ def _synthesize_from_evidence(
     )
     prompt = prepare("ask", prompt, template=template, items=len(evidence), preview=question)
 
-    from openai import OpenAI
+    from app import llm
 
-    client = OpenAI()
-    response = client.responses.create(model=ASK_MODEL, input=prompt)
-    raw = getattr(response, "output_text", None)
+    raw = llm.complete(prompt, model=ASK_MODEL)
     if not isinstance(raw, str) or not raw.strip():
         return None
     parsed = extract_json_object(raw)
@@ -306,8 +304,9 @@ def _missing_terms(question: str, ranked: list[RankedPassage]) -> list[str]:
 
 def _answer_from(question, ranked, citations, history, preferences) -> dict:
 
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    if api_key and ai_enabled():
+    from app import llm
+
+    if llm.available():
         try:
             synthesized = _synthesize_from_evidence(
                 question, citations, history=history, preferences=preferences

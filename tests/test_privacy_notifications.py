@@ -99,7 +99,7 @@ def test_organize_prompt_comes_from_the_registry_and_is_logged(client, monkeypat
     analysis = client.post("/api/analyze").json()
     assert analysis["mode"] == "fallback_after_api_error"
     assert "organization engine" in sent[0] and "[phone hidden]" in sent[0]
-    assert client.get("/api/privacy").json()["last_sent"][0]["template"] == "organize v1"
+    assert client.get("/api/privacy").json()["last_sent"][0]["template"] == "organize v2"
 
 
 def test_send_log_is_private(client, monkeypatch):

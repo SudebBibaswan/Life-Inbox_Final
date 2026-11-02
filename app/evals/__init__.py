@@ -423,11 +423,17 @@ def _(x):
 
 @scenario(D, "Organizing twice adds no duplicates")
 def _(x):
+    def proposed():
+        return [t["id"] for g in x.c.get("/api/proposals").json() for t in g["tasks"]]
+
     x.note("Renew car insurance before Friday")
     x.c.post("/api/analyze")
-    first = len(x.tasks())
+    first = proposed()
     x.c.post("/api/analyze")
-    return first >= 1 and len(x.tasks()) == first
+    again = proposed()  # the same proposals, not new copies
+    x.c.post("/api/proposals/accept", json={"task_ids": first})
+    x.c.post("/api/analyze")  # once added, the task is not proposed a second time
+    return len(first) >= 1 and again == first and proposed() == [] and len(x.tasks()) == len(first)
 
 
 @scenario(D, "Organize reports what it really saved")

@@ -80,6 +80,9 @@ from app.database import (
     mark_item_processing,
     save_calendar_receipt,
     set_task_reminder_in_db,
+    create_task_for_item,
+    list_task_proposals,
+    resolve_task_proposals,
     set_task_status,
     snooze_task_in_db,
     start_analysis_run,
@@ -127,6 +130,8 @@ from app.schemas import (
     Task,
     TaskListStatus,
     TaskReminderRequest,
+    CaptureTaskRequest,
+    ProposalDecision,
     TaskSnoozeRequest,
     TaskTimingConfirm,
     Topic,
@@ -1333,6 +1338,37 @@ def snooze_task(task_id: int, payload: TaskSnoozeRequest):
     return task
 
 
+@app.get("/api/proposals")
+def task_proposals():
+    """Tasks Organize found in your notes, waiting for you to add them or say no."""
+    return list_task_proposals()
+
+
+@app.post("/api/proposals/accept", response_model=List[Task])
+def accept_task_proposals(payload: ProposalDecision):
+    return resolve_task_proposals(payload.task_ids, accept=True)
+
+
+@app.post("/api/proposals/decline", response_model=List[Task])
+def decline_task_proposals(payload: ProposalDecision):
+    return resolve_task_proposals(payload.task_ids, accept=False)
+
+
+@app.post("/api/items/{item_id}/task", response_model=Task)
+def add_task_for_item(item_id: int, payload: CaptureTaskRequest):
+    """Make this capture a task, with the person's own priority, due date and reminder."""
+    task = create_task_for_item(
+        item_id,
+        text=payload.text,
+        priority=payload.priority,
+        due_on=payload.due_on,
+        reminder_at=payload.reminder_at,
+    )
+    if task is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    return task
+
+
 @app.delete("/api/tasks/{task_id}/reminder", response_model=Task)
 def remove_task_reminder(task_id: int):
     task = clear_task_reminder(task_id)
@@ -1800,11 +1836,14 @@ def privacy_overview():
     from app.database import get_preference_value, list_ai_payloads
     from app.privacy import NEVER_SENT, sent_when_used
 
-    key_set = bool(os.getenv("OPENAI_API_KEY", "").strip())
+    from app import llm
+
+    key_set = bool(os.getenv("OPENAI_API_KEY", "").strip())  # files (voice, images) go only to OpenAI
     vision_on = os.getenv("LIFE_INBOX_ENABLE_VISION", "").strip().lower() in {"1", "true", "yes"}
     return {
         "ai_enabled": get_preference_value("ai_enabled", "1") != "0",
-        "ai_configured": key_set,
+        "ai_configured": llm.provider() is not None,
+        "ai_provider": llm.provider(),
         "vision_enabled": vision_on,
         "last_sent": list_ai_payloads(),
         "never_sent": NEVER_SENT,
@@ -1908,17 +1947,28 @@ def get_latest_analysis():
 
 
 @app.post("/api/analyze", response_model=PersistedAnalysis, dependencies=[Depends(cost_limit("analyze"))])
-def analyze_inbox():
+def analyze_inbox(only_new: bool = False):
+    """Organize the inbox. With only_new (the quiet run after each capture) and a model set up,
+    only new or edited notes go to the model; the rest keep where the last run put them."""
+    from app import llm
+    from app.organizer import merge_with_previous, notes_to_send
+
     run_id = None
     try:
-        run_id = start_analysis_run()
         notes = list_notes_from_db()
+        previous = get_latest_successful_analysis() if only_new and llm.available() else None
+        to_send = notes_to_send(notes, previous)
+        if previous and not to_send and not previous.get("is_stale"):
+            return previous
+        run_id = start_analysis_run()
         from app.database import DEFAULT_TOPIC_NAMES
 
         custom_topics = tuple(
             t["name"] for t in list_topics_from_db() if t["name"] not in DEFAULT_TOPIC_NAMES
         )
-        raw_result = analyze_inbox_with_openai(notes, custom_topics)
+        raw_result = analyze_inbox_with_openai(to_send, custom_topics)
+        if previous:
+            raw_result = merge_with_previous(previous, raw_result, notes)
         result = validate_analysis_result(raw_result, notes)
         return complete_analysis_run(run_id, result)
     except Exception as exc:

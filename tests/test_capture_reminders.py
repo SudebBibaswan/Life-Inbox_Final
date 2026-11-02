@@ -300,3 +300,123 @@ def test_date_only_reminders_mean_nine_in_the_morning_and_the_worker_can_be_turn
     live = reminders.ReminderWorker(interval=0.01).start()
     assert live._thread.is_alive()
     live.stop()
+
+
+def test_a_capture_can_be_made_a_task_with_priority_due_date_and_reminder(client):
+    client.post("/api/auth/dev-login", json={"email": "alice-cap@example.com"})
+    note = client.post("/api/items", json={"raw_text": "Remind me to take a pill at 9pm"}).json()
+    body = {"priority": "High", "due_on": "2030-01-31", "reminder_at": "2030-01-31T09:00:00+05:30"}
+    task = client.post(f"/api/items/{note['id']}/task", json=body).json()
+    assert task["text"] == "Remind me to take a pill at 9pm"
+    assert (task["priority"], task["due_on"], task["reminder_at"]) == ("High", "2030-01-31", "2030-01-31T09:00:00+05:30")
+    assert task["timing_confirmed"] and task["source_item_ids"] == [note["id"]]
+
+    again = client.post(f"/api/items/{note['id']}/task", json={**body, "priority": "Low"}).json()
+    assert again["id"] == task["id"] and again["priority"] == "Low"  # one task per capture, the latest choice wins
+
+    client.post("/api/analyze")  # organizing never makes a second task from the same note
+    assert [t["id"] for t in client.get("/api/tasks?status=all").json()] == [task["id"]]
+
+    assert client.post(f"/api/items/{note['id']}/task", json={"due_on": "next friday"}).status_code == 422
+
+    client.post("/api/auth/dev-login", json={"email": "bob-cap@example.com"})
+    stolen = client.post(f"/api/items/{note['id']}/task", json=body)
+    assert stolen.status_code == 404 and "pill" not in stolen.text
+    assert client.get("/api/tasks?status=all").json() == []
+
+
+def test_notes_land_in_a_specific_topic_without_any_model(client):
+    client.post("/api/auth/dev-login", json={"email": "topics@example.com"})
+    texts = {
+        "Butter chicken recipe: marinate the chicken overnight, then cook it in butter and cream": "Food & Cooking",
+        "Remind me to take a pill at 9pm": "Health",
+        "Pay the electricity bill": "Money & Admin",
+        "Task list for the week is already done": "Personal / Reference",  # "ask" and "read" hide inside these words
+    }
+    ids = {client.post("/api/items", json={"raw_text": t}).json()["id"]: topic for t, topic in texts.items()}
+    result = client.post("/api/analyze").json()
+    placed = {entry["id"]: bucket["name"] for bucket in result["buckets"] for entry in bucket["notes"]}
+    assert placed == ids
+
+
+def test_the_quiet_organize_after_a_capture_sends_only_new_notes(client, monkeypatch):
+    import re
+
+    import openai
+
+    sent = []
+
+    class FakeResponses:
+        def create(self, **kwargs):
+            notes_part = kwargs["input"].split("Saved notes:")[1]  # the template's own example ids are not notes
+            sent.append(notes_part)
+            ids = [int(i) for i in re.findall(r'"id": (\d+)', notes_part)]
+            notes = [{"id": i, "title": f"note {i}", "priority": "Low", "tags": [], "rationale": "r"} for i in ids]
+            return SimpleNamespace(output_text=json.dumps({
+                "buckets": [{"name": "Food & Cooking", "notes": notes}], "todos": [],
+                "priority_view": {"High": [], "Medium": [], "Low": [{"id": i, "title": f"note {i}"} for i in ids]}}))
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(openai, "OpenAI", lambda *a, **k: SimpleNamespace(responses=FakeResponses()))
+    client.post("/api/auth/dev-login", json={"email": "quiet@example.com"})
+    first = client.post("/api/items", json={"raw_text": "Butter chicken recipe"}).json()["id"]
+    client.post("/api/analyze?only_new=true")
+    second = client.post("/api/items", json={"raw_text": "Paneer tikka recipe"}).json()["id"]
+    result = client.post("/api/analyze?only_new=true").json()
+
+    assert f'"id": {first}' in sent[0] and f'"id": {second}' in sent[1] and f'"id": {first}' not in sent[1]
+    assert sorted(e["id"] for b in result["buckets"] for e in b["notes"]) == [first, second]
+    client.post("/api/analyze?only_new=true")
+    assert len(sent) == 2  # nothing new: no call at all
+
+
+def test_claude_on_this_computer_gets_only_the_prompt(monkeypatch, tmp_path):
+    import subprocess
+
+    from app import llm
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("LIFE_INBOX_LLM", "claude")
+    monkeypatch.setattr(llm.shutil, "which", lambda name: "/usr/local/bin/claude")
+    seen = {}
+
+    def fake_run(command, **kwargs):
+        seen.update(command=command, **kwargs)
+        return SimpleNamespace(stdout=json.dumps({"is_error": False, "result": '{"ok": true}'}), stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    assert llm.provider() == "claude" and llm.complete("hello") == '{"ok": true}'
+    assert seen["input"] == "hello" and seen["command"][seen["command"].index("--tools") + 1] == ""
+    assert seen["command"][seen["command"].index("--model") + 1] == "haiku"
+    assert "life-inbox-llm-" in seen["cwd"]  # an empty folder: no project files or CLAUDE.md
+
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=json.dumps({"is_error": True, "result": "Not logged in"}), stderr=""))
+    with pytest.raises(RuntimeError, match="Not logged in"):
+        llm.complete("hello")
+    monkeypatch.delenv("LIFE_INBOX_LLM")
+    assert llm.provider() is None
+
+
+def test_organize_proposes_tasks_and_adds_only_what_the_person_accepts(client):
+    client.post("/api/auth/dev-login", json={"email": "alice-prop@example.com"})
+    note = client.post("/api/items", json={"raw_text": "Renew car insurance before Friday. Send reimbursement documents."}).json()
+    client.post("/api/analyze")
+    assert client.get("/api/tasks?status=all").json() == []  # nothing is added until you say so
+    groups = client.get("/api/proposals").json()
+    assert len(groups) == 1 and groups[0]["item_ids"] == [note["id"]]
+    proposed = groups[0]["tasks"]
+    assert len(proposed) == 2 and all(t["status"] == "proposed" for t in proposed)
+
+    keep, drop = proposed[0]["id"], proposed[1]["id"]
+    client.post("/api/auth/dev-login", json={"email": "bob-prop@example.com"})
+    assert client.post("/api/proposals/accept", json={"task_ids": [keep]}).json() == []  # not Bob's to accept
+    assert client.get("/api/proposals").json() == []
+
+    client.post("/api/auth/dev-login", json={"email": "alice-prop@example.com"})
+    added = client.post("/api/proposals/accept", json={"task_ids": [keep]}).json()
+    assert [t["id"] for t in added] == [keep] and added[0]["status"] == "open"
+    assert [t["id"] for t in client.post("/api/proposals/decline", json={"task_ids": [drop]}).json()] == [drop]
+
+    client.post("/api/analyze")  # a declined task is not proposed again, an added one not duplicated
+    assert client.get("/api/proposals").json() == []
+    assert [t["id"] for t in client.get("/api/tasks?status=all").json()] == [keep]

@@ -3,7 +3,8 @@ import logging
 import os
 import re
 
-from app.privacy import ai_enabled, prepare
+from app import llm
+from app.privacy import prepare
 from app.prompts import render
 from app.schemas import AnalysisResult
 
@@ -55,27 +56,81 @@ def custom_topic_for_text(text: str, custom_topics=()) -> str | None:
     return None
 
 
+# Topic words. A strong word on its own settles the topic ("recipe", "pill"); a weak one only
+# leans ("call", "buy"). Words match whole, with or without a plural "s", so "ask" never fires
+# inside "task" and "read" never fires inside "already".
+_TOPIC_WORDS = {
+    "Food & Cooking": (
+        "recipe, cook, cooking, bake, baking, ingredient, marinate, masala, curry, butter chicken, biryani, paneer, "
+        "dal, pasta, soup, dessert, cake, tiffin, meal prep, restaurant, cafe, reservation, brunch, kitchen",
+        "dinner, lunch, breakfast, food, eat, snack, chai, coffee, chicken",
+    ),
+    "Health": (
+        "pill, medicine, medication, tablet, capsule, dose, prescription, doctor, dentist, clinic, hospital, "
+        "checkup, check-up, blood test, blood pressure, sugar level, vitamin, vaccine, fever, cough, therapy, "
+        "therapist, physio, workout, gym, yoga, exercise, diet, calorie, meditation, health",
+        "water, walk, weight, sleep, run, running, steps, protein",
+    ),
+    "Money & Admin": (
+        "bill, tax, insurance, rent, emi, loan, bank, salary, invoice, reimbursement, refund, premium, claim, "
+        "property tax, passport, aadhaar, pan card, visa, license, subscription, budget, expense",
+        "pay, payment, renew, renewal, policy, domain, document, form",
+    ),
+    "Work": (
+        "meeting, client, project report, presentation, deck, office, manager, sprint, standup, interview, "
+        "recruiter, appraisal, colleague, boss, quarterly, okr",
+        "team, report, deadline, email, slack, work, review",
+    ),
+    "Learning": (
+        "course, lecture, tutorial, article, chapter, learn, study, exam, syllabus, podcast, documentary, "
+        "vector database, prompt injection",
+        "read, book, watch",
+    ),
+    "Shopping & Errands": (
+        "groceries, grocery, shopping, amazon, flipkart, dry cleaning, laundry, pick up, parcel, courier",
+        "buy, order, shop, return",
+    ),
+    "Travel": (
+        "trip, travel, flight, hotel, train ticket, airport, itinerary, vacation, holiday, beach, packing, hostel",
+        "train, ticket, tickets",
+    ),
+    "Ideas": (
+        "idea, startup, side project, brainstorm",
+        "build, app, product",
+    ),
+    "People": (
+        "birthday, anniversary, papa, mama, mom, mummy, dad, father, mother, sister, brother, friend, wedding",
+        "call, ask, meet, catch up, gift",
+    ),
+}
+_STRONG, _WEAK = 3, 1
+_TOPIC_PATTERNS = {
+    name: [
+        (re.compile(r"\b" + re.escape(word.strip()) + r"(?:s|es)?\b"), weight)
+        for words, weight in ((strong, _STRONG), (weak, _WEAK))
+        for word in words.split(",") if word.strip()
+    ]
+    for name, (strong, weak) in _TOPIC_WORDS.items()
+}
+
+
+def topic_scores(text: str) -> dict[str, int]:
+    """How strongly a note points at each topic (0 is left out)."""
+    lowered = text.lower()
+    scores = {name: sum(weight for pattern, weight in patterns if pattern.search(lowered))
+              for name, patterns in _TOPIC_PATTERNS.items()}
+    return {name: score for name, score in scores.items() if score}
+
+
 def bucket_for_text(text: str, custom_topics=()) -> str:
     chosen = custom_topic_for_text(text, custom_topics)
     if chosen:
         return chosen
-    lowered = text.lower()
-
-    rules = [
-        ("Work", ["team", "meeting", "architecture", "recruiter", "finance", "interview", "document"]),
-        ("Money & Admin", ["bill", "tax", "insurance", "domain", "property tax", "reimbursement", "ca "]),
-        ("Learning", ["read", "watch", "lecture", "article", "learn", "vector database", "prompt injection"]),
-        ("Shopping & Errands", ["buy", "groceries", "pick up", "order", "dry cleaning"]),
-        ("Health", ["dentist", "workout", "health"]),
-        ("Travel", ["trip", "travel", "hotel", "jaipur"]),
-        ("Ideas", ["idea", "build", "app", "startup", "product"]),
-        ("People", ["call", "ask", "rohan", "papa", "mom"]),
-    ]
-
-    for name, markers in rules:
-        if any(marker in lowered for marker in markers):
-            return name
-    return "Personal / Reference"
+    scores = topic_scores(text)
+    if not scores:
+        return "Personal / Reference"
+    order = list(_TOPIC_WORDS)
+    return max(scores, key=lambda name: (scores[name], -order.index(name)))
 
 
 def _tags_for_text(text: str) -> list[str]:
@@ -89,7 +144,7 @@ def _tags_for_text(text: str) -> list[str]:
         ("money", ["bill", "tax", "pay", "insurance"]),
     ]
     for tag, markers in tag_rules:
-        if any(marker in lowered for marker in markers):
+        if any(re.search(r"\b" + re.escape(marker) + r"s?\b", lowered) for marker in markers):
             tags.append(tag)
     return tags
 
@@ -203,13 +258,10 @@ def analyze_inbox_with_openai(notes: list[dict], custom_topics=()) -> dict:
             notes,
         )
 
-    if not os.getenv("OPENAI_API_KEY") or not ai_enabled():
+    if not llm.available():
         return validate_analysis_result(fallback_analyze(notes, custom_topics), notes)
 
     try:
-        from openai import OpenAI
-        client = OpenAI()
-
         compact_notes = [{"id": n["id"], "text": n["text"]} for n in notes]
         user_topics_rule = (
             "\n   The person created these topics themselves; use them, exactly as written, for every note that clearly belongs: "
@@ -226,16 +278,48 @@ def analyze_inbox_with_openai(notes: list[dict], custom_topics=()) -> dict:
         )
         prompt = prepare("organize", prompt, template=template, items=len(notes), preview=f"{len(notes)} notes to organize")
 
-        response = client.responses.create(model=MODEL, input=prompt)
-        result = extract_json_object(response.output_text)
-        result["mode"] = "openai"
+        result = extract_json_object(llm.complete(prompt, model=MODEL))
+        result["mode"] = "openai"  # a model organized it (whichever one is set up)
         return validate_analysis_result(result, notes)
 
     except Exception:
-        logger.exception("OpenAI analysis failed; using deterministic fallback")
+        logger.exception("AI analysis failed; using deterministic fallback")
         fallback = fallback_analyze(notes, custom_topics)
         fallback["mode"] = "fallback_after_api_error"
         return validate_analysis_result(fallback, notes)
+
+
+def notes_to_send(notes: list[dict], previous: dict | None) -> list[dict]:
+    """Only notes the last organize run hasn't seen, or that were edited after it.
+    Sending just these keeps each automatic organize to a few hundred tokens."""
+    if not previous:
+        return notes
+    seen = {entry["id"] for bucket in previous.get("buckets", []) for entry in bucket.get("notes", [])}
+    since = previous.get("generated_at") or ""
+    return [n for n in notes if n["id"] not in seen or (n.get("updated_at") or "") > since]
+
+
+def merge_with_previous(previous: dict, fresh: dict, notes: list[dict]) -> dict:
+    """The last run's placements for unchanged notes, plus the new ones. Deleted notes drop out."""
+    alive = {n["id"] for n in notes}
+    redone = {entry["id"] for bucket in fresh["buckets"] for entry in bucket["notes"]}
+    buckets: dict[str, list[dict]] = {}
+    for bucket in previous.get("buckets", []):
+        for entry in bucket["notes"]:
+            if entry["id"] in alive and entry["id"] not in redone:
+                buckets.setdefault(bucket["name"], []).append(entry)
+    for bucket in fresh["buckets"]:
+        buckets.setdefault(bucket["name"], []).extend(bucket["notes"])
+    priority_view = {"High": [], "Medium": [], "Low": []}
+    for entries in buckets.values():
+        for entry in entries:
+            priority_view.setdefault(entry["priority"], []).append({"id": entry["id"], "title": entry["title"]})
+    return {
+        "buckets": [{"name": name, "notes": entries} for name, entries in buckets.items()],
+        "todos": fresh["todos"],
+        "priority_view": priority_view,
+        "mode": fresh["mode"] if redone else previous.get("mode", fresh["mode"]),
+    }
 
 
 _SUGGESTION_CACHE: dict = {}
@@ -247,15 +331,13 @@ def suggest_topics_with_openai(notes: list[dict], existing_names, limit: int = 4
     Returns [{"name", "item_ids"}], or None when there is no key, too little to go on, or the call
     fails (the caller then uses the local word-count suggestions). The answer is cached until the
     notes change, so opening Organize never costs a call twice."""
-    if not os.getenv("OPENAI_API_KEY") or len(notes) < 4 or not ai_enabled():
+    if len(notes) < 4 or not llm.available():
         return None
     existing = sorted({str(n).strip() for n in existing_names if str(n).strip()}, key=str.lower)
     fingerprint = (tuple((n["id"], len(n.get("text") or "")) for n in notes), tuple(existing))
     if fingerprint in _SUGGESTION_CACHE:
         return _SUGGESTION_CACHE[fingerprint]
     try:
-        from openai import OpenAI
-        client = OpenAI()
         compact = [{"id": n["id"], "text": (n.get("text") or "")[:400]} for n in notes]
         prompt, template = render(
             "topic_suggest",
@@ -264,8 +346,7 @@ def suggest_topics_with_openai(notes: list[dict], existing_names, limit: int = 4
             notes=json.dumps(compact, ensure_ascii=False),
         )
         prompt = prepare("topics", prompt, template=template, items=len(compact), preview=f"{len(compact)} short note excerpts")
-        response = client.responses.create(model=MODEL, input=prompt)
-        data = extract_json_object(response.output_text)
+        data = extract_json_object(llm.complete(prompt, model=MODEL))
         valid_ids = {n["id"] for n in notes}
         taken = {e.lower() for e in existing}
         out = []
@@ -326,15 +407,12 @@ def summarize_locally(text: str, max_points: int = 3) -> str:
 
 def summarize_with_openai(text: str, title: str | None = None) -> str | None:
     """Three short bullets from the model, or None if there is no key or the call fails."""
-    if not os.getenv("OPENAI_API_KEY") or not ai_enabled():
+    if not llm.available():
         return None
     try:
-        from openai import OpenAI
-        client = OpenAI()
         prompt, template = render("summary", title=title or "(none)", text=text[:12000])
         prompt = prepare("summary", prompt, template=template, items=1, preview=f"1 note: {(title or text)[:80]}")
-        response = client.responses.create(model=MODEL, input=prompt)
-        lines = [ln.strip() for ln in response.output_text.splitlines() if ln.strip().startswith("-")]
+        lines = [ln.strip() for ln in llm.complete(prompt, model=MODEL).splitlines() if ln.strip().startswith("-")]
         cleaned = [ln[:200] for ln in lines][:4]
         return "\n".join(cleaned) or None
     except Exception:

@@ -334,6 +334,10 @@ A key adds three calls:
 
 If a live call fails, organization and Ask fall back to the no-key behavior.
 
+**Trying it on your own laptop without a key:** if Claude Code is installed and signed in (`claude`, then `/login` once), start Uvicorn with `LIFE_INBOX_LLM=claude`. Organization, Ask and the assistant then use the small Haiku model through it (`LIFE_INBOX_CLAUDE_MODEL`, default `haiku`), sending only the prompt: no tools, no project files. An `OPENAI_API_KEY`, when set, takes precedence. Voice transcription and image vision still need OpenAI.
+
+After every capture the app organizes quietly in the background, so a new note lands in its topic without pressing Analyze. With a model, only new or edited notes are sent.
+
 Image and scanned-PDF text recognition is separate from the API key. It needs the Tesseract program on your computer (on a Mac: `brew install tesseract`); the `pytesseract` package is already in `requirements.txt`. Without Tesseract, an image still uploads and says OCR isn't set up, and a scanned PDF explains why it can't be read yet. Image “vision” (a model describing the picture) is off unless you set `LIFE_INBOX_ENABLE_VISION=1` together with a key.
 
 Optional, in the same terminal as Uvicorn:

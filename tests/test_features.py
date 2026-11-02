@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.retrieval.timeparse import parse_time_window
+from tests.analysis_helpers import analyze_and_add
 
 _MODULES = ("app.main", "app.database", "app.auth", "app.config", "app.integrations.calendar")
 
@@ -108,7 +109,7 @@ def test_topic_suggestions_need_a_word_in_several_items(env):
 def test_a_reminder_can_be_set_and_cleared(env):
     client, _ = env
     client.post("/api/items", json={"raw_text": "Call CA tomorrow about the advance tax calculation."})
-    client.post("/api/analyze")
+    analyze_and_add(client)
     task = client.get("/api/tasks").json()[0]
     when = "2030-01-02T09:30:00"
     assert client.post(f"/api/tasks/{task['id']}/reminder", json={"reminder_at": when}).json()["reminder_at"] == when
@@ -197,7 +198,7 @@ def test_bulk_task_actions_change_many_tasks_and_skip_unknown_ids(env):
     client, _ = env
     client.post("/api/items", json={"raw_text": "Call the dentist tomorrow. Pay the electricity bill Friday."})
     client.post("/api/items", json={"raw_text": "Email Priya the budget. Book flights for March."})
-    client.post("/api/analyze")
+    analyze_and_add(client)
     ids = [t["id"] for t in client.get("/api/tasks").json()]
     assert len(ids) >= 2
 
@@ -219,7 +220,7 @@ def test_bulk_task_actions_change_many_tasks_and_skip_unknown_ids(env):
 def test_reminder_and_snooze_reject_text_that_is_not_a_date(env):
     client, _ = env
     client.post("/api/items", json={"raw_text": "Call the dentist tomorrow."})
-    client.post("/api/analyze")
+    analyze_and_add(client)
     task_id = client.get("/api/tasks").json()[0]["id"]
     assert client.post(f"/api/tasks/{task_id}/reminder", json={"reminder_at": "garbage-text"}).status_code == 422
     assert client.post(f"/api/tasks/{task_id}/snooze", json={"until": "not-a-date!!"}).status_code == 422
@@ -257,9 +258,9 @@ def test_expensive_endpoints_are_limited_per_owner_outside_local_mode(env, monke
     monkeypatch.setattr(auth, "_cost_limits_enabled", lambda: True)
     monkeypatch.setattr(auth, "cost_limiter", auth.AttemptLimiter(max_attempts=2, window_seconds=600))
     client.post("/api/items", json={"raw_text": "Call the dentist tomorrow."})
-    assert client.post("/api/analyze").status_code == 200
-    assert client.post("/api/analyze").status_code == 200
-    third = client.post("/api/analyze")
+    assert analyze_and_add(client).status_code == 200
+    assert analyze_and_add(client).status_code == 200
+    third = analyze_and_add(client)
     assert third.status_code == 429
     assert "Retry-After" in third.headers
     # A different expensive bucket has its own allowance.
@@ -311,7 +312,7 @@ def test_a_topic_you_add_is_used_when_the_inbox_is_organized(env):
     client.post("/api/items", json={"raw_text": "Buy groceries for the weekend"})
     assert client.post("/api/topics", json={"name": "Insurance"}).status_code in (200, 201)
 
-    result = client.post("/api/analyze").json()
+    result = analyze_and_add(client).json()
     buckets = {b["name"]: b for b in result["buckets"]}
     assert "Insurance" in buckets
     texts = " ".join(n["title"].lower() for n in buckets["Insurance"]["notes"])

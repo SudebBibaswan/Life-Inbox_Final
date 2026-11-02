@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import List, Literal, Optional, Set
 
 from pydantic import (
@@ -212,7 +212,7 @@ class PersistedAnalysis(AnalysisResult):
     saved_check: Optional[dict] = None
 
 
-TaskStatus = Literal["open", "completed", "dismissed"]
+TaskStatus = Literal["open", "completed", "dismissed", "proposed", "declined"]
 TaskListStatus = Literal["open", "completed", "dismissed", "all"]
 
 
@@ -230,6 +230,7 @@ class Task(BaseModel):
     reminder_at: Optional[str] = None
     status: TaskStatus
     source_item_ids: List[int]
+    sources: List[dict] = []
     created_at: str
     updated_at: str
 
@@ -258,6 +259,35 @@ class TaskReminderRequest(BaseModel):
     reminder_at: str = Field(min_length=8, max_length=32)
 
     _check_reminder = field_validator("reminder_at")(_require_iso_moment)
+
+
+def _require_iso_day(value: Optional[str]) -> Optional[str]:
+    if value is None or not value.strip():
+        return None
+    try:
+        return date.fromisoformat(value.strip()[:10]).isoformat()
+    except ValueError as exc:
+        raise ValueError("Use a date such as 2030-01-31") from exc
+
+
+class CaptureTaskRequest(BaseModel):
+    """A task set up while saving a capture: what, how important, when due, when to remind."""
+
+    text: Optional[str] = Field(default=None, max_length=200)
+    priority: Priority = "Medium"
+    due_on: Optional[str] = Field(default=None, max_length=32)
+    reminder_at: Optional[str] = Field(default=None, max_length=32)
+
+    _check_due = field_validator("due_on")(_require_iso_day)
+
+    @field_validator("reminder_at")
+    @classmethod
+    def _check_reminder(cls, value: Optional[str]) -> Optional[str]:
+        return _require_iso_moment(value) if value and value.strip() else None
+
+
+class ProposalDecision(BaseModel):
+    task_ids: List[int] = Field(min_length=1, max_length=50)
 
 
 class CalendarPreviewRequest(BaseModel):
@@ -419,6 +449,13 @@ class AssistantProposal(BaseModel):
     idempotency_key: Optional[str] = Field(default=None, pattern=r"^[A-Za-z0-9_-]{8,64}$")
     task_id: Optional[int] = None
     due_on: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    # A new task may carry the reminder the person picked on the suggestion card.
+    reminder_at: Optional[str] = Field(default=None, max_length=32)
+
+    @field_validator("reminder_at")
+    @classmethod
+    def _check_reminder(cls, value: Optional[str]) -> Optional[str]:
+        return _require_iso_moment(value) if value and value.strip() else None
     # Chat may only remember things about you, never change app settings (AI, notifications).
     key: Optional[str] = Field(default=None, max_length=80, pattern=r"^(daily_plan_max|note:[a-z0-9]{1,40})$")
     value: Optional[str] = Field(default=None, max_length=200)
