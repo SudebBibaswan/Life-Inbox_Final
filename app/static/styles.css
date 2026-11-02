@@ -3446,12 +3446,6 @@ html[data-view="ask"] .ask-dock { display: block; }
 .cr-top time { flex: none; font-size: 11.5px; color: var(--muted); transition: opacity 0.2s ease; }
 .cr-prev { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; color: var(--muted); }
 .cr-rename { flex: 1; min-width: 0; padding: 1px 6px; border-radius: 6px; border: 1px solid var(--hover-border); background: rgba(255, 255, 255, 0.06); font: inherit; font-size: 13.5px; color: var(--ink); outline: none; }
-.chat-row.is-confirming { padding: 9px 10px; gap: 6px; background: rgba(255, 255, 255, 0.05); animation: fadeIn 0.2s var(--ease) both; }
-.cr-confirm { flex: 1; font-size: 13px; color: var(--ink); }
-.ghost.cr-del, .ghost.cr-keep { padding: 5px 10px; border: 0; border-radius: 8px; font: inherit; font-size: 12.5px; cursor: pointer; background: rgba(255, 255, 255, 0.06); box-shadow: none; }
-.ghost.cr-del { color: #fca5a5; }
-.ghost.cr-keep { color: var(--muted); }
-.ghost.cr-del:hover, .ghost.cr-keep:hover { background: rgba(255, 255, 255, 0.1); }
 .ask-chats-toggle { display: none; }
 html[data-theme="light"] .ask-side { background: #fff; }
 html[data-theme="light"] .ghost.ask-side-new { color: #4c1d95; background: rgba(124, 58, 237, 0.08); box-shadow: inset 0 0 0 1px rgba(124, 58, 237, 0.3); }
@@ -3750,3 +3744,443 @@ html[data-theme="light"] .task .task-actions button[data-icon="calendar"], html[
   animation: wordIn 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards; animation-delay: var(--d, 0ms); will-change: opacity, transform, filter; }
 @keyframes wordIn { to { opacity: 1; filter: blur(0); transform: none; } }
 .chat-body > * { transition: opacity 0.5s ease, transform 0.5s cubic-bezier(0.22, 1, 0.36, 1); }
+
+/* ---- Inbox analysis screen ---- */
+.ghost.view-analysis { margin-top: 8px; padding: 6px 4px; border: 0; background: none; box-shadow: none; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; text-align: right; }
+.ghost.view-analysis:hover { background: none; color: var(--ink); }
+.ia-layer { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 24px;
+  background: rgba(3, 3, 6, 0.6); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.ia-sheet {
+  width: min(720px, 100%); max-height: calc(100vh - 48px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none;
+  padding: 26px 28px 24px; border-radius: 26px; display: flex; flex-direction: column; gap: 18px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.015)), #111115;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 40px 100px -30px rgba(0, 0, 0, 0.95);
+}
+.ia-sheet::-webkit-scrollbar { display: none; }
+.ia-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.ia-kicker { margin: 0 0 4px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.ia-head h2 { margin: 0; font-size: 24px; font-weight: 650; letter-spacing: -0.02em; }
+.ghost.ia-close { width: 34px; height: 34px; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.06); box-shadow: none; cursor: pointer; }
+.ia-close svg { width: 15px; height: 15px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
+.ghost.ia-close:hover { background: rgba(255, 255, 255, 0.12); }
+.ia-headline { margin: -4px 0 0; font-size: 16px; line-height: 1.55; color: var(--ink); }
+.ia-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.ia-stat { display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 14px; background: rgba(255, 255, 255, 0.035); box-shadow: inset 0 0 0 1px var(--border); }
+.ia-stat b { font-size: 22px; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.ia-stat span { font-size: 12px; color: var(--muted); }
+.ia-stat.is-warn b { color: color-mix(in srgb, var(--ink) 60%, #fbbf24); }
+.ia-sec { display: flex; flex-direction: column; gap: 8px; }
+.ia-sec h3 { margin: 0; font-size: 11.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.ia-hint { margin: 0; font-size: 13px; color: var(--muted); }
+.ia-focus { margin: 0; padding: 0; list-style: none; border-radius: 14px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--border); counter-reset: f; }
+.ia-focus li + li { border-top: 1px solid var(--border); }
+.ghost.ia-task { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 14px; border: 0; border-radius: 0; background: none; box-shadow: none; font: inherit; text-align: left; color: var(--ink); cursor: pointer; }
+.ghost.ia-task:hover { background: rgba(255, 255, 255, 0.04); }
+.ia-task span { font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ia-task small { flex: none; font-size: 12.5px; color: var(--muted); }
+.ia-topics { display: grid; gap: 8px; }
+.ia-topic { display: grid; grid-template-columns: 150px 1fr 28px; align-items: center; gap: 12px; font-size: 13px; }
+.ia-topic span { color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ia-topic i { height: 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); position: relative; overflow: hidden; }
+.ia-topic i::after { content: ""; position: absolute; inset: 0; width: calc(var(--w) * 100%); border-radius: inherit; background: linear-gradient(90deg, rgba(167, 139, 250, 0.7), rgba(167, 139, 250, 0.35)); animation: iaBar 0.7s cubic-bezier(0.16, 1, 0.3, 1) both; transform-origin: left; }
+@keyframes iaBar { from { transform: scaleX(0); } to { transform: none; } }
+.ia-topic b { font-weight: 500; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.ia-pairs, .ia-rows { display: grid; gap: 6px; }
+.ia-pair { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ia-pair > span { color: var(--muted); font-size: 13px; }
+.ia-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.03); font-size: 13.5px; }
+.ia-row small { flex: none; font-size: 12px; color: var(--muted); }
+.ghost.ia-note { min-width: 0; max-width: 100%; padding: 6px 10px; border: 0; border-radius: 10px; background: rgba(255, 255, 255, 0.05); box-shadow: inset 0 0 0 1px var(--border); font: inherit; font-size: 13px; color: var(--ink); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
+.ia-row .ghost.ia-note { background: none; box-shadow: none; padding: 0; }
+.ghost.ia-note:hover { background: rgba(255, 255, 255, 0.08); }
+.ia-row .ghost.ia-note:hover { background: none; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--hover-border); }
+.ia-foot { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+html[data-theme="light"] .ia-layer { background: rgba(240, 240, 245, 0.6); }
+html[data-theme="light"] .ia-sheet { background: #fff; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08), 0 30px 70px -28px rgba(30, 30, 70, 0.45); }
+@media (max-width: 640px) { .ia-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); } .ia-topic { grid-template-columns: 110px 1fr 24px; } }
+/* Analysis screen, tidied: a small icon on each heading, and every list is one clean bordered column */
+.ia-sec h3 { display: flex; align-items: center; gap: 8px; }
+.ia-sec h3 svg { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ia-list { border-radius: 14px; overflow: hidden; box-shadow: inset 0 0 0 1px var(--border); }
+.ia-list > * + * { border-top: 1px solid var(--border); }
+.ia-link { position: relative; display: flex; align-items: stretch; gap: 4px; padding: 6px 8px 6px 14px; }
+.ia-rail { position: relative; width: 10px; flex: none; }
+.ia-rail::before, .ia-rail::after { content: ""; position: absolute; left: 2px; width: 6px; height: 6px; border-radius: 50%; background: #a78bfa; }
+.ia-rail::before { top: 13px; }
+.ia-rail::after { bottom: 13px; }
+.ia-link .ia-rail { background: linear-gradient(rgba(167, 139, 250, 0.35), rgba(167, 139, 250, 0.35)) 4.5px 16px / 1px calc(100% - 32px) no-repeat; }
+.ia-link-notes { flex: 1; min-width: 0; display: grid; }
+.ghost.ia-line {
+  width: 100%; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 7px 8px; border: 0; border-radius: 8px;
+  background: none; box-shadow: none; font: inherit; font-size: 13.5px; text-align: left; color: var(--ink); cursor: pointer;
+  white-space: normal; overflow: visible; transition: background-color 0.2s ease;
+}
+.ia-list > .ghost.ia-line { border-radius: 0; padding: 10px 14px; }
+.ia-line span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ia-link-notes .ia-line + .ia-line span { color: color-mix(in srgb, var(--ink) 80%, transparent); }
+.ia-line small { flex: none; font-size: 12px; color: var(--muted); }
+.ia-chev { width: 14px; height: 14px; flex: none; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transform: translateX(-3px); transition: opacity 0.2s ease, transform 0.25s var(--ease); }
+.ghost.ia-line:hover { background: rgba(255, 255, 255, 0.04); }
+.ghost.ia-line:hover .ia-chev, .ghost.ia-line:focus-visible .ia-chev { opacity: 1; transform: none; }
+.ia-plain { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; font-size: 13.5px; }
+.ia-plain small { flex: none; font-size: 12px; color: var(--muted); }
+html[data-theme="light"] .ghost.ia-line:hover { background: rgba(0, 0, 0, 0.035); }
+/* Analysis lists are for reading: no hover, no pointer */
+.ia-line { display: flex; align-items: center; gap: 10px; padding: 7px 8px; font-size: 13.5px; color: var(--ink); cursor: default; }
+.ia-list > .ia-line { padding: 10px 14px; }
+li.ia-task { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 14px; cursor: default; }
+li.ia-task span { font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+li.ia-task small { flex: none; font-size: 12.5px; color: var(--muted); }
+.ia-layer, .ia-sheet { overscroll-behavior: contain; }
+
+/* Analysis screen, calmer layout: a sticky header, a clear headline, four quiet numbers, two columns */
+.ia-sheet { width: min(860px, 100%); padding: 0; gap: 0; }
+.ia-head { position: sticky; top: 0; z-index: 2; padding: 22px 28px 14px; align-items: center;
+  background: linear-gradient(180deg, #131317 70%, rgba(19, 19, 23, 0)); }
+.ia-head h2 { font-size: 20px; }
+.ia-kicker { margin: 4px 0 0; text-transform: none; letter-spacing: 0; font-size: 12.5px; font-weight: 450; }
+.ia-body { display: flex; flex-direction: column; gap: 22px; padding: 4px 28px 26px; }
+.ia-headline { margin: 0; font-size: 19px; font-weight: 550; line-height: 1.45; letter-spacing: -0.01em; }
+.ia-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.ia-stat { padding: 14px 16px; }
+.ia-stat b { font-size: 24px; }
+.ia-stat.is-warn { box-shadow: inset 0 0 0 1px color-mix(in srgb, #fbbf24 22%, var(--border)); }
+.ia-grid { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 22px; align-items: start; }
+.ia-col { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+.ia-body > .ia-sec + .ia-sec, .ia-grid + .ia-sec { padding-top: 20px; border-top: 1px solid var(--border); }
+.ia-topic { grid-template-columns: minmax(0, 1fr) 90px 22px; }
+.ia-more { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+html[data-theme="light"] .ia-head { background: linear-gradient(180deg, #fff 70%, rgba(255, 255, 255, 0)); }
+@media (max-width: 760px) { .ia-grid { grid-template-columns: minmax(0, 1fr); } .ia-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .ia-head, .ia-body { padding-left: 20px; padding-right: 20px; } }
+.ia-head h2 { color: var(--ink); }
+/* Analysis sheet: one solid surface; the sticky header is see-through at the top and only takes the
+   sheet's own colour (plus a hairline) once content scrolls beneath it, so no band ever shows */
+.ia-sheet { background: #121216; }
+.ia-sheet .ia-head { background: transparent; box-shadow: none; transition: background-color 0.2s ease, box-shadow 0.2s ease; }
+.ia-sheet.is-scrolled .ia-head { background: #121216; box-shadow: 0 1px 0 var(--border); }
+.ia-sheet .ia-head h2 { color: var(--ink); }
+html[data-theme="light"] .ia-sheet, html[data-theme="light"] .ia-sheet.is-scrolled .ia-head { background: #fff; }
+html[data-theme="light"] .ia-sheet .ia-head { background: transparent; }
+
+/* Written more than once: what the notes share and what to do, above the two notes */
+.ia-repeat-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; padding: 12px 14px 0; }
+.ia-repeat-head b { font-size: 14px; font-weight: 600; color: var(--ink); }
+.ia-repeat-head small { flex: none; font-size: 12px; color: var(--muted); }
+.ia-repeat .ia-link { padding-top: 2px; }
+.ia-repeat .ia-line span { color: var(--muted); }
+
+/* Ask on a wide screen: the page is exactly the screen tall (no bottom padding to scroll to, no bounce),
+   so the chats sidebar never moves; a narrower sidebar leaves more room for the conversation */
+@media (min-width: 961px) {
+  html[data-view="ask"], html[data-view="ask"] body { overscroll-behavior: none; }
+  html[data-view="ask"] .main { padding-bottom: 0; height: 100dvh; min-height: 0; overflow: hidden; }
+  .ask-layout { grid-template-columns: 220px minmax(0, 1fr); gap: 32px; }
+  .ask-side { padding-right: 14px; }
+  .ask-main { max-width: 880px; }
+}
+
+/* Writing help: the suggested next word sits after the cursor in soft grey; a corrected word is
+   underlined for a moment, with a small note saying what changed */
+.wr-mirror {
+  position: absolute; z-index: 2; margin: 0; overflow: hidden; pointer-events: none; color: transparent;
+  white-space: pre-wrap; overflow-wrap: break-word; border-style: solid; border-color: transparent; background: none;
+}
+.wr-ghost { color: var(--muted); opacity: 0.75; }
+.wr-key {
+  display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 5px; vertical-align: 0.15em;
+  font-size: 10px; line-height: 15px; font-weight: 500; letter-spacing: 0.02em; color: var(--muted);
+  box-shadow: inset 0 0 0 1px var(--border); opacity: 0.8;
+}
+.wr-fixed { text-decoration: underline 1.5px rgba(167, 139, 250, 0.7); text-underline-offset: 4px; }
+.wr-note {
+  position: absolute; z-index: 3; pointer-events: none; font-size: 12px; color: var(--muted);
+  opacity: 0; transform: translateY(3px); transition: opacity 0.25s var(--ease), transform 0.25s var(--ease);
+}
+.wr-note.is-on { opacity: 1; transform: none; }
+
+/* Ask: a note that already holds what you said, as one quiet row you can open */
+.ghost.chat-src-item.chat-found {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 12px; width: min(420px, 100%);
+  margin: 12px 0 4px; padding: 10px 14px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--border);
+  transition: background-color 0.2s ease;
+}
+.ghost.chat-src-item.chat-found:hover { background: rgba(255, 255, 255, 0.04); }
+.chat-found small { color: var(--muted); }
+
+/* Notifications panel, in the app's own look: near-black glass with a faint violet glow at the top,
+   a hairline edge, quiet monochrome icons, and a small dot (no glow) for what is new */
+html:not([data-theme="light"]) .bell-panel {
+  border-radius: 20px;
+  background:
+    radial-gradient(120% 70% at 50% -10%, rgba(139, 92, 246, 0.1), transparent 60%),
+    rgba(8, 8, 11, 0.97);
+  backdrop-filter: blur(24px) saturate(150%); -webkit-backdrop-filter: blur(24px) saturate(150%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 32px 80px -28px rgba(0, 0, 0, 0.95);
+}
+.bp-head { padding: 16px 18px 12px; border-bottom: 0; position: relative; }
+.bp-head::after {
+  content: ""; position: absolute; left: 18px; right: 18px; bottom: 0; height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.08) 20%, rgba(255, 255, 255, 0.08) 80%, transparent);
+}
+.bp-head h3 { font-size: 14px; font-weight: 550; }
+.ghost.bp-read { font-size: 12px; }
+.bp-list { padding: 2px 8px 12px; mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 28px), transparent); }
+.bp-group { margin: 14px 10px 4px; font-size: 10.5px; font-weight: 550; letter-spacing: 0.08em; color: color-mix(in srgb, var(--muted) 80%, transparent); }
+.bp-row { gap: 12px; padding: 9px 10px; }
+.bp-ic { width: 30px; height: 30px; border-radius: 50%; background: none; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08); }
+.bp-ic svg, .bp-reminder svg, .bp-proposal svg, .bp-overdue svg, .bp-today svg, .bp-heads-up svg { width: 14px; height: 14px; stroke: var(--muted); }
+.bp-text b { font-size: 13.5px; font-weight: 500; }
+.bp-text small { font-size: 12px; }
+.bp-dot { width: 6px; height: 6px; background: #a78bfa; box-shadow: none; }
+html[data-theme="light"] .bp-ic { box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.1); }
+html[data-theme="light"] .bp-head::after { background: linear-gradient(90deg, transparent, rgba(0, 0, 0, 0.08) 20%, rgba(0, 0, 0, 0.08) 80%, transparent); }
+
+/* Notifications: each kind has its own soft colour, so a glance tells them apart: violet reminders,
+   amber overdue, sky due today, indigo task ideas, mint heads-ups. Read ones are quieter. */
+.bp-row { --k: 167, 139, 250; }
+.bp-row.k-overdue { --k: 251, 191, 114; }
+.bp-row.k-today { --k: 125, 211, 252; }
+.bp-row.k-proposal { --k: 165, 180, 252; }
+.bp-row.k-heads-up { --k: 110, 231, 183; }
+.bp-row .bp-ic { background: rgba(var(--k), 0.05); box-shadow: inset 0 0 0 1px rgba(var(--k), 0.16); }
+.bp-row .bp-ic svg { stroke: rgba(var(--k), 0.6); }
+.bp-row.is-new .bp-ic { background: rgba(var(--k), 0.1); box-shadow: inset 0 0 0 1px rgba(var(--k), 0.3); }
+.bp-row.is-new .bp-ic svg { stroke: rgb(var(--k)); }
+.bp-row.k-overdue.is-new .bp-text small, .bp-row.k-today.is-new .bp-text small { color: rgba(var(--k), 0.85); }
+.bp-row:hover, .bp-row:focus-visible { background: rgba(var(--k), 0.06); }
+html[data-theme="light"] .bp-row.k-reminder, html[data-theme="light"] .bp-row.k-proposal { --k: 124, 58, 237; }
+html[data-theme="light"] .bp-row.k-overdue { --k: 194, 120, 3; }
+html[data-theme="light"] .bp-row.k-today { --k: 2, 132, 199; }
+html[data-theme="light"] .bp-row.k-heads-up { --k: 5, 150, 105; }
+
+/* Every card that opens over the screen (notifications, account, menus, pickers, sheets, the command
+   menu) has the same soft light around its edge: a faint violet rim and glow, over the usual shadow */
+html:not([data-theme="light"]) :is(.bell-panel, .account-pop, .chat-menu, .pick-sheet, .ia-sheet, .note-sheet-panel,
+  .editor-dialog, .palette-card, .day-pop, .sp-menu, .tune-menu, .remind-menu) {
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08), 0 0 0 1px rgba(167, 139, 250, 0.16),
+    0 0 34px -6px rgba(139, 92, 246, 0.3), 0 30px 80px -28px rgba(0, 0, 0, 0.95);
+}
+html[data-theme="light"] :is(.bell-panel, .account-pop, .chat-menu, .pick-sheet, .ia-sheet, .note-sheet-panel,
+  .editor-dialog, .palette-card, .day-pop, .sp-menu, .tune-menu, .remind-menu) {
+  box-shadow: 0 0 0 1px rgba(124, 58, 237, 0.12), 0 0 30px -8px rgba(124, 58, 237, 0.22), 0 24px 56px -24px rgba(30, 30, 70, 0.35);
+}
+
+/* Ask chats sidebar, smoother: full-width titles, a soft violet "you are here" with a small bar,
+   rows that ease in one after another, edges that fade while the list scrolls, a fading divider */
+.ask-side { position: relative; border-right: 0; }
+.ask-side::after {
+  content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 1px; pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.08) 12%, rgba(255, 255, 255, 0.08) 88%, transparent);
+}
+.ghost.ask-side-new { gap: 10px; transition: background-color 0.25s ease; }
+.ghost.ask-side-new svg { transition: transform 0.35s var(--ease); }
+.ghost.ask-side-new:hover svg { transform: rotate(-8deg) scale(1.06); }
+.ask-side-search { border-radius: 11px; background: rgba(255, 255, 255, 0.025); transition: background-color 0.25s ease, box-shadow 0.25s ease; }
+.ask-side-search:focus-within { background: rgba(255, 255, 255, 0.04); box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.25); }
+.ask-side-list {
+  padding-top: 2px;
+  mask-image: linear-gradient(to bottom, transparent, #000 12px, #000 calc(100% - 24px), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12px, #000 calc(100% - 24px), transparent);
+}
+.chat-group { margin: 18px 12px 6px; font-size: 10.5px; font-weight: 550; letter-spacing: 0.08em; color: color-mix(in srgb, var(--muted) 75%, transparent); }
+.ask-side-list > .chat-group:first-child { margin-top: 8px; }
+.chat-row { margin: 1px 0; border-radius: 10px; transition: background-color 0.25s ease, opacity 0.2s ease, transform 0.2s ease; }
+.ghost.chat-open { padding: 8px 12px; }
+.cr-title { font-size: 13.5px; font-weight: 420; color: color-mix(in srgb, var(--ink) 70%, transparent); transition: color 0.25s ease; }
+.chat-row:hover, .chat-row:focus-within { background: rgba(255, 255, 255, 0.04); }
+.chat-row:hover .cr-title, .chat-row:focus-within .cr-title { color: var(--ink); }
+.chat-row.is-active { background: linear-gradient(90deg, rgba(139, 92, 246, 0.14), rgba(139, 92, 246, 0.04)); box-shadow: none; }
+.chat-row.is-active::before {
+  content: ""; position: absolute; left: 0; top: 50%; width: 2.5px; height: 16px; margin-top: -8px; border-radius: 2px;
+  background: linear-gradient(180deg, #c4b5fd, #8b5cf6); animation: crBar 0.35s var(--ease) both;
+}
+.chat-row.is-active .cr-title { color: var(--ink); font-weight: 500; }
+.ghost.cr-more { transition: opacity 0.2s ease, background-color 0.2s ease; }
+.cr-enter .chat-group, .cr-enter .chat-row { animation: crIn 0.45s var(--ease) both; animation-delay: calc(var(--i, 0) * 22ms); }
+@keyframes crIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes crBar { from { transform: scaleY(0.2); opacity: 0; } to { transform: none; opacity: 1; } }
+.cr-enter .chat-row.leaving { animation: none; }
+html[data-theme="light"] .ask-side::after { background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.08) 12%, rgba(0, 0, 0, 0.08) 88%, transparent); }
+html[data-theme="light"] .ask-side-search { background: rgba(0, 0, 0, 0.03); }
+html[data-theme="light"] .chat-row.is-active { background: linear-gradient(90deg, rgba(124, 58, 237, 0.1), rgba(124, 58, 237, 0.03)); }
+@media (prefers-reduced-motion: reduce) { .cr-enter .chat-group, .cr-enter .chat-row, .chat-row.is-active::before { animation: none; } }
+
+.ghost.link-btn { display: inline; margin-left: 6px; padding: 0; border: 0; background: none; box-shadow: none; font: inherit; color: #c4b5fd; cursor: pointer; }
+.ghost.link-btn:hover { color: var(--ink); transform: none; }
+html[data-theme="light"] .ghost.link-btn { color: #6d28d9; }
+
+/* Tasks: the tabs on the left, one quiet toolbar on the right. Sort, priority and Select are the same
+   32px pill, never break onto two lines, and carry a small icon (a coloured dot when one priority is
+   picked, in that priority's own colour) */
+#taskTabs.utabs { gap: 20px; }
+#taskTabs .utab { white-space: nowrap; }
+.utabs .task-tools { flex: none; margin-left: auto; align-self: flex-start; margin-top: -6px; display: flex; align-items: center; gap: 8px; }
+.utabs .task-tools .task-sort, .utabs .task-tools .bulk-toggle { margin: 0; align-self: auto; }
+.utabs .task-tools .task-sort.is-custom { height: 32px; padding: 0 12px; box-sizing: border-box; white-space: nowrap; }
+.utabs .task-tools .sp-btn { height: 100%; gap: 7px; white-space: nowrap; }
+.utabs .task-tools button.bulk-toggle { height: 32px; padding: 0 14px; display: inline-flex; align-items: center; box-sizing: border-box; }
+.task-tools .task-sort .sp-btn::before {
+  content: ""; width: 14px; height: 14px; flex: none; background: currentColor; opacity: 0.75;
+  -webkit-mask: var(--pick-icon) center / contain no-repeat; mask: var(--pick-icon) center / contain no-repeat;
+  transition: width 0.25s ease, height 0.25s ease, opacity 0.25s ease, background-color 0.25s ease;
+}
+.task-sort-pick { --pick-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 4v15M4 16l3 3 3-3M17 20V5M14 8l3-3 3 3'/%3E%3C/svg%3E"); }
+.task-prio-pick { --pick-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M4 7h16M7 12h10M10 17h4'/%3E%3C/svg%3E"); }
+.task-prio-pick:is([data-value="High"], [data-value="Medium"], [data-value="Low"]) .sp-btn::before {
+  -webkit-mask: none; mask: none; width: 7px; height: 7px; margin: 0 2px; border-radius: 50%; opacity: 1;
+}
+.task-prio-pick[data-value="High"] .sp-btn::before { background: #f87171; box-shadow: 0 0 0 3px rgba(248, 113, 113, 0.16); }
+.task-prio-pick[data-value="Medium"] .sp-btn::before { background: #fbbf24; box-shadow: 0 0 0 3px rgba(251, 191, 36, 0.16); }
+.task-prio-pick[data-value="Low"] .sp-btn::before { background: #34d399; box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.16); }
+.utabs .task-prio-pick.is-on { color: var(--ink); background: rgba(255, 255, 255, 0.04); box-shadow: inset 0 0 0 1px var(--hover-border); }
+html[data-theme="light"] .utabs .task-prio-pick.is-on { background: rgba(0, 0, 0, 0.03); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18); }
+
+/* ---- Today, calm and even: every row is the same card as everywhere else in the app (the same faint
+   sheen, hairline edge and lift on hover), all one height. Icons sit in a quiet glass chip; the only
+   colour is the small tag on each row, in its section's soft tone. ---- */
+#view-today .t-section:has(h2.has-ic) { --sec: #a78bfa; }
+#view-today #headsUpSection { --sec: #34d399; }
+#view-today .t-section:has(#focusList) { --sec: #fbbf24; }
+#view-today #reminderSection { --sec: #a78bfa; }
+#view-today .t-section:has(#upcomingList) { --sec: #60a5fa; }
+#view-today .t-section:has(#parkedList) { --sec: #7dd3fc; }
+#view-today #revisitSection { --sec: #c084fc; }
+#view-today #weeklySection { --sec: #10b981; }
+#view-today .t-section:has(div.insights) { --sec: #fcd34d; }
+#view-today .t-section:has(#suggestList) { --sec: #f0abfc; }
+
+#view-today .sec-head h2.has-ic { gap: 12px; font-size: 15px; font-weight: 550; }
+#view-today .sec-ic {
+  width: 32px !important; height: 32px !important; border-radius: 11px !important;
+  color: color-mix(in srgb, var(--ink) 78%, transparent) !important;
+  background: rgba(255, 255, 255, 0.04) !important; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08) !important;
+}
+#view-today .sec-ic svg { width: 16px; height: 16px; stroke-width: 1.7; }
+#view-today .sec-meta:not(:empty) {
+  padding: 3px 10px; border-radius: 999px; font-family: inherit; font-size: 11.5px; font-weight: 500;
+  color: var(--muted); background: rgba(255, 255, 255, 0.04); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+}
+
+/* One card look, one height */
+#view-today :is(#headsUpList > .hu, #reminderList > .suggest-row, #suggestList > .suggest-row, .parked-row) {
+  box-sizing: border-box; border-radius: 18px; color: var(--ink);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.043), rgba(255, 255, 255, 0) 55%), rgba(255, 255, 255, 0.03);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  transition: transform 0.5s var(--glide, ease), box-shadow 0.5s var(--glide, ease), border-color 0.4s ease, background-image 0.4s ease;
+}
+#view-today :is(#reminderList > .suggest-row, #suggestList > .suggest-row, .parked-row, .hu > summary.suggest-row) { min-height: 64px; padding: 10px 18px; }
+@media (hover: hover) and (pointer: fine) {
+  #view-today :is(#headsUpList > .hu, #reminderList > .suggest-row, #suggestList > .suggest-row, .parked-row):hover {
+    transform: translate3d(0, -3px, 0); border-color: var(--border-strong);
+    background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.065), rgba(255, 255, 255, 0) 58%);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 22px 40px -26px rgba(0, 0, 0, 0.8);
+  }
+}
+#view-today .t-section .s-tag {
+  opacity: 1; padding: 4px 10px; border-radius: 999px; font-size: 12px;
+  color: color-mix(in srgb, var(--sec) 75%, var(--ink)); background: color-mix(in srgb, var(--sec) 9%, transparent);
+}
+#view-today .t-section .s-tag.rs-delivered { color: var(--muted); background: rgba(255, 255, 255, 0.05); }
+#view-today .t-section .s-tag:is(.rs-failed, .rs-retrying) { color: #fca5a5; background: rgba(248, 113, 113, 0.1); }
+#view-today .rem-main { gap: 2px; line-height: 1.35; }
+#view-today #reminderList > .suggest-row { padding-top: 8px; padding-bottom: 8px; }
+
+/* Heads-up: the whole <details> is the card, so "From your note … Open" opens inside it, easing in */
+#view-today .hu { overflow: hidden; }
+#view-today .hu > summary.suggest-row { border: 0; border-radius: 0; background: none; box-shadow: none; transform: none; }
+#view-today .hu > summary.suggest-row:hover { background: none; }
+#view-today .hu-why { margin: 0 18px; padding: 10px 0 14px; border-top: 1px solid rgba(255, 255, 255, 0.06); }
+#view-today .hu[open] .hu-why { animation: huWhy 0.32s cubic-bezier(0.16, 1, 0.3, 1) both; }
+@keyframes huWhy { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+/* Parked: compact actions (the same 32px pill), "No date" as a quiet tag */
+#view-today .parked-row { gap: 14px; }
+#view-today .parked-row .p-act { height: 32px; padding: 0 12px 0 10px; box-sizing: border-box; }
+#view-today .parked-row .state-pill { font-size: 12px; padding: 3px 9px; border-radius: 999px; color: var(--muted); background: rgba(255, 255, 255, 0.04); }
+#view-today .parked-row .state-pill.cyan { color: #7dd3fc; background: rgba(125, 211, 252, 0.08); }
+
+html[data-theme="light"] #view-today .sec-ic { color: #3f3f46 !important; background: rgba(0, 0, 0, 0.035) !important; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08) !important; }
+html[data-theme="light"] #view-today :is(#headsUpList > .hu, #reminderList > .suggest-row, #suggestList > .suggest-row, .parked-row) {
+  background: rgba(255, 255, 255, 0.85); border-color: rgba(0, 0, 0, 0.08); box-shadow: none;
+}
+html[data-theme="light"] #view-today .hu-why { border-top-color: rgba(0, 0, 0, 0.06); }
+html[data-theme="light"] #view-today .t-section .s-tag { color: color-mix(in srgb, var(--sec) 60%, #111); }
+@media (prefers-reduced-motion: reduce) {
+  #view-today :is(#headsUpList > .hu, #reminderList > .suggest-row, #suggestList > .suggest-row, .parked-row) { transition: none; }
+  #view-today .hu[open] .hu-why { animation: none; }
+}
+
+/* ---- Tasks and Today cards: on hover nothing moves. Only the thin coloured outline lights up around the
+   pointer (a task in its priority colour, a Today row in soft violet); the border itself stays the same. ---- */
+:is(.task, .focus-card, #view-today .hu, #view-today #reminderList > .suggest-row, #view-today #suggestList > .suggest-row, #view-today .parked-row):hover {
+  transform: none; border-color: var(--border);
+}
+:is(.task, .focus-card):hover {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), inset 0 -1px 0 rgba(0, 0, 0, 0.25), 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+html[data-theme="light"] :is(.task, .focus-card):hover {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 1px 2px rgba(20, 20, 50, 0.06), 0 14px 30px -22px rgba(20, 20, 60, 0.25);
+}
+#view-today :is(.hu, #reminderList > .suggest-row, #suggestList > .suggest-row, .parked-row):hover {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  background-image: linear-gradient(165deg, rgba(255, 255, 255, 0.043), rgba(255, 255, 255, 0) 55%);
+}
+html[data-theme="light"] #view-today :is(.hu, #reminderList > .suggest-row, #suggestList > .suggest-row, .parked-row):hover { box-shadow: none; background-image: none; }
+
+/* Today rows get the same outline as a task card: a light that follows the pointer round the edge */
+#view-today :is(.hu, #reminderList > .suggest-row, #suggestList > .suggest-row, .parked-row) {
+  position: relative; isolation: isolate; --ring: color-mix(in srgb, #a78bfa 70%, #fff); --ring-soft: rgba(167, 139, 250, 0.2);
+}
+html[data-theme="light"] #view-today :is(.hu, #reminderList > .suggest-row, #suggestList > .suggest-row, .parked-row) { --ring: #7c3aed; --ring-soft: rgba(124, 58, 237, 0.18); }
+#view-today :is(.hu, #reminderList > .suggest-row, #suggestList > .suggest-row, .parked-row)::after {
+  content: ""; position: absolute; inset: 0; z-index: 2; padding: 1.5px; border-radius: inherit; pointer-events: none; opacity: 0;
+  background:
+    radial-gradient(280px circle at var(--mx, 50%) var(--my, 50%), var(--ring), transparent 66%),
+    linear-gradient(var(--ring-soft), var(--ring-soft));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+  transition: opacity 0.35s var(--ios, ease);
+}
+#view-today :is(.hu, #reminderList > .suggest-row, #suggestList > .suggest-row, .parked-row):hover::after { opacity: 1; }
+
+/* Ask greeting, like a chat app's: centred, airy, your name in a soft light */
+.ask-hello { max-width: 640px; margin: 11vh auto 0; text-align: center; }
+.ask-hello .ask-orb { margin: 0 auto; }
+.ask-hello .ask-hi { margin: 26px 0 12px; font-size: 44px; font-weight: 640; letter-spacing: -0.04em; }
+.ask-name {
+  background: linear-gradient(90deg, #e9e3ff, #c4b5fd 55%, #f0abfc); -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+.ask-hello .ask-intro { margin: 0 auto; font-size: 16.5px; }
+.ask-hello .ask-try-label { margin: 48px 0 12px; }
+.ask-hello .ask-try { text-align: left; }
+html[data-theme="light"] .ask-name { background-image: linear-gradient(90deg, #5b21b6, #7c3aed 55%, #c026d3); }
+
+/* The outline (and the soft light inside a task) fades in slowly and leaves a little quicker, never snapping */
+:is(.task, .focus-card, #view-today .hu, #view-today #reminderList > .suggest-row, #view-today #suggestList > .suggest-row, #view-today .parked-row)::after,
+:is(.task, .focus-card)::before {
+  transition: opacity 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+}
+:is(.task, .focus-card, #view-today .hu, #view-today #reminderList > .suggest-row, #view-today #suggestList > .suggest-row, #view-today .parked-row):hover::after,
+:is(.task, .focus-card):hover::before {
+  transition: opacity 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.task, .focus-card, #view-today .hu, #view-today #reminderList > .suggest-row, #view-today #suggestList > .suggest-row, #view-today .parked-row)::after,
+  :is(.task, .focus-card)::before { transition: none; }
+}
+
+/* Today: every card is the same height (72px), so the page reads as one calm, even column. Titles stay
+   on one line (the whole text shows on hover); a second line, when there is one, still fits. */
+#view-today :is(.focus-card, #reminderList > .suggest-row, #suggestList > .suggest-row, .parked-row) {
+  box-sizing: border-box; min-height: 72px; height: 72px;
+}
+#view-today .hu > summary.suggest-row { box-sizing: border-box; min-height: 70px; height: 70px; }
+#view-today .focus-card { align-items: center; padding: 12px 22px 12px 28px; }
+#view-today .focus-card .fc-body { min-width: 0; }
+#view-today :is(.fc-body h3, .parked-row .row-text, .hu-text, .rem-main .hu-text) {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal;
+}
+#view-today .fc-body p { margin-top: 3px; }
+#view-today .focus-card .fc-time { align-self: center; }
+#view-today .parked-row { flex-wrap: nowrap; }
+#view-today .parked-row .row-text { flex: 1 1 auto; min-width: 0; }

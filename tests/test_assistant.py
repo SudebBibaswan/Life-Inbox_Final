@@ -310,3 +310,49 @@ def test_joining_words_are_not_part_of_the_task(client):
     for message, task in cases.items():
         reply = say(client, message)
         assert reply["mode"] == "proposal" and reply["proposal"]["text"] == task, (message, reply)
+
+
+def test_something_already_saved_is_found_not_saved_again(client):
+    """“movie ticket” after saving a note about it: Ask points at the note and offers a task, linked to it."""
+    note = client.post("/api/items", json={"raw_text": "BookMyShow\nbook movie ticket for odessy"}).json()
+    reply = say(client, "movie ticket")
+    assert reply["mode"] == "clarify" and reply["found"]["item_id"] == note["id"]
+    assert reply["reply"].startswith("You saved this today: “BookMyShow”")
+    make = reply["options"][0]["proposal"]
+    assert make["type"] == "task_from_note" and make["text"] == "Book movie ticket for odessy"
+    done = confirm(client, make).json()
+    assert done["saved_check"]["ok"] is True and done["task"]["source_item_ids"] == [note["id"]]
+    assert len(client.get("/api/items").json()) == 1  # no second note
+
+    # once it is a task, Ask says so instead of offering it again
+    again = say(client, "movie ticket")
+    assert again["mode"] == "info" and "a task for it: “Book movie ticket for odessy”" in again["reply"]
+
+
+def test_i_already_created_a_note_looks_at_what_was_just_said(client):
+    client.post("/api/items", json={"raw_text": "BookMyShow\nbook movie ticket for odessy"})
+    history = [{"role": "user", "text": "movie ticket"},
+               {"role": "assistant", "text": "Would you like to add this as a task or save it as a note?"}]
+    reply = say(client, "i already created a note", history)
+    assert reply["intent"]["kind"] == "already_saved"
+    assert reply["reply"].startswith("Got it, it's in your notes: “BookMyShow”") and reply["found"]
+
+    missing = say(client, "i already created a note", [{"role": "user", "text": "dentist appointment"}])
+    assert missing["reply"].startswith("I couldn't find a note about “Dentist appointment”")
+    # nothing new is ever saved without a yes
+    assert len(client.get("/api/items").json()) == 1
+
+
+def test_nothing_found_says_so_before_offering_to_save(client):
+    reply = say(client, "movie ticket")
+    assert reply["reply"].startswith("Nothing about “Movie ticket” in your notes yet") and "found" not in reply
+
+
+def test_someone_elses_note_is_never_found(client):
+    client.post("/api/auth/dev-login", json={"email": "alice-found@example.com"})
+    client.post("/api/items", json={"raw_text": "book movie ticket for odessy"})
+    client.post("/api/auth/dev-login", json={"email": "bob-found@example.com"})
+    reply = say(client, "movie ticket")
+    assert "found" not in reply and "odessy" not in str(reply).lower()
+    note = client.post("/api/items", json={"raw_text": "bob's own note"}).json()
+    assert confirm(client, {"type": "task_from_note", "item_id": note["id"] - 1, "text": "Steal"}).status_code == 404

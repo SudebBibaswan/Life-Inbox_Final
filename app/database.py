@@ -430,6 +430,17 @@ def get_user_by_id(user_id: int) -> Optional[dict]:
         return _user_to_dict(user) if user else None
 
 
+def set_display_name(user_id: int, name: str) -> Optional[dict]:
+    """The name the person goes by in the app (the Ask greeting). Only their own record."""
+    with SessionLocal() as session:
+        user = session.get(UserRecord, user_id)
+        if user is None:
+            return None
+        user.display_name = name
+        session.commit()
+        return _user_to_dict(user)
+
+
 def get_user_by_email(email: str) -> Optional[dict]:
     with SessionLocal() as session:
         user = session.scalar(
@@ -2717,7 +2728,7 @@ def _pref_to_dict(row: UserPreferenceRecord) -> dict:
     }
 
 
-SETTING_KEYS = {"ai_enabled", "notifications", "alerts_read"}
+SETTING_KEYS = {"ai_enabled", "notifications", "alerts_read", "writing"}
 
 
 def list_preferences(*, include_settings: bool = False) -> list[dict]:

@@ -138,6 +138,14 @@
     if (first) tabInk.style.transition = 'none';
     tabInk.style.width = active.offsetWidth + 'px';
     tabInk.style.transform = 'translateX(' + active.offsetLeft + 'px)';
+    // On the row's bottom line, unless the controls beside the tabs wrapped onto a line of their own:
+    // then right under the tab, so it never sits under "Select"
+    const below = active.offsetTop + active.offsetHeight;
+    const wrapped = Array.prototype.some.call(active.parentElement.children, function (el) {
+      return el !== tabInk && el.offsetWidth && el.offsetTop >= below;
+    });
+    tabInk.style.top = wrapped ? (below - tabInk.offsetHeight) + 'px' : '';
+    tabInk.style.bottom = wrapped ? 'auto' : '';
     if (first) { tabInk.dataset.placed = '1'; void tabInk.offsetWidth; tabInk.style.transition = ''; }
   }
   function paintTaskTabs() {
@@ -578,7 +586,7 @@
   })();
 
   // Cards: a spotlight and a lit border follow the pointer; big cards tilt a little
-  const CARD_SELECTOR = '.cluster, .note, .feature, .focus-card, .task, .ins-card, .source, .insight';
+  const CARD_SELECTOR = '.cluster, .note, .feature, .focus-card, .task, .ins-card, .source, .insight, #view-today .hu, #reminderList > .suggest-row, #suggestList > .suggest-row, .parked-row';
   const TILT_SELECTOR = '.note, .cluster, .focus-card';
   const canTilt = window.matchMedia('(hover: hover) and (pointer: fine)').matches
     && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -651,11 +659,14 @@
     menu.setAttribute('role', 'listbox');
     menu.hidden = true;
     root.append(button, menu);
+    select.addEventListener('change', function () { sync(); });  // also when code changes it
 
     function items() { return Array.from(menu.querySelectorAll('.sp-item')); }
     function sync() {
       const current = select.options[select.selectedIndex];
-      button.querySelector('.sp-label').textContent = current ? current.textContent : '';
+      // a short name on the button ("Oldest"), the full one in the menu ("Oldest first")
+      button.querySelector('.sp-label').textContent = current ? (current.dataset.short || current.textContent) : '';
+      root.dataset.value = select.value;
       items().forEach(function (it) {
         const on = it.dataset.value === select.value;
         it.setAttribute('aria-selected', on ? 'true' : 'false');

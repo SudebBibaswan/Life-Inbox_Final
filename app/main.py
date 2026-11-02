@@ -109,7 +109,9 @@ from app.organizer import MIN_SUMMARY_CHARS, analyze_inbox_with_openai, suggest_
 from app.retrieval.ask import build_grounded_answer
 from app.retrieval.search import search_passages
 from app.schemas import (
+    DisplayNameUpdate,
     NotificationSettings,
+    WritingSettings,
     PrivacyUpdate,
     AssistantConfirm,
     AssistantRequest,
@@ -346,6 +348,19 @@ def auth_me(request: Request):
     if not _is_local_environment():
         raise HTTPException(status_code=401, detail="Authentication required.")
     return get_user_by_id(get_or_create_default_owner_id())
+
+
+@app.put("/api/auth/me")
+def update_me(payload: DisplayNameUpdate, request: Request):
+    """Change the name you go by (shown in the Ask greeting)."""
+    from app.database import get_or_create_default_owner_id, set_display_name
+
+    user_id = _session_owner_id(request)
+    if user_id is None:
+        if not _is_local_environment():
+            raise HTTPException(status_code=401, detail="Authentication required.")
+        user_id = get_or_create_default_owner_id()
+    return set_display_name(user_id, payload.display_name)
 
 
 @app.post("/api/auth/dev-login")
@@ -1348,6 +1363,68 @@ def snooze_task(task_id: int, payload: TaskSnoozeRequest):
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found.")
     return task
+
+
+# ---- Help while writing a note: the next word from your own notes, and autocorrect for clear typos ----
+WRITING_KEY = "writing"
+WRITING_KEPT_MAX = 300
+
+
+def _writing_settings() -> dict:
+    from app.database import get_preference_value
+
+    try:
+        saved = json.loads(get_preference_value(WRITING_KEY) or "{}")
+    except ValueError:
+        saved = {}
+    kept = [w for w in saved.get("kept", []) if isinstance(w, str)]
+    return {"suggest": saved.get("suggest", True) is not False, "autocorrect": saved.get("autocorrect", True) is not False,
+            "kept": kept[-WRITING_KEPT_MAX:]}
+
+
+@app.get("/api/writing")
+def writing_help():
+    from app.writing import build_word_model
+
+    texts = [i.get("extracted_text") or i.get("raw_text") or "" for i in list_items_from_db(limit=None)]
+    model = build_word_model(texts)
+    settings = _writing_settings()
+    # the words they put back after a correction are never corrected again
+    return {**model, **settings, "keep": model["keep"] + settings["kept"]}
+
+
+@app.put("/api/writing")
+def put_writing_settings(payload: WritingSettings):
+    from app.database import set_preference
+
+    values = _writing_settings()
+    values.update(payload.model_dump(exclude_none=True, include={"suggest", "autocorrect"}))
+    if payload.clear_kept:
+        values["kept"] = []
+    if payload.keep and payload.keep.lower() not in values["kept"]:
+        values["kept"] = (values["kept"] + [payload.keep.lower()])[-WRITING_KEPT_MAX:]
+    set_preference(WRITING_KEY, json.dumps(values), "Writing help", "settings")
+    return values
+
+
+# ---- Inbox analysis screen: what is in your inbox and what to do first, from your own notes and tasks ----
+@app.get("/api/overview")
+def inbox_overview():
+    from app.attention.dates import today_in_configured_tz
+    from app.attention.headsup import build_heads_up
+    from app.attention.overview import build_overview
+
+    today = today_in_configured_tz()
+    items, tasks = list_items_from_db(limit=None), list_tasks_from_db("all")
+    latest = get_latest_successful_analysis()
+    organized_by = None
+    if latest:
+        organized_by = "AI" if latest.get("mode") == "openai" else "built-in rules"
+    return build_overview(
+        items=items, tasks=tasks, buckets=(latest or {}).get("buckets", []),
+        heads_up=build_heads_up(items, tasks, today=today)["heads_up"],
+        today=today, organized_by=organized_by,
+    )
 
 
 # ---- Notifications (the navbar bell): what needs you now, built from your own tasks and notes ----

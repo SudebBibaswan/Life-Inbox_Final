@@ -19,6 +19,7 @@ import os
 import re
 import time
 import uuid
+from datetime import date
 from typing import Optional
 
 from app.organizer import extract_json_object, priority_for_text
@@ -40,6 +41,7 @@ INTENT_LABELS = {
     "overall_status": "Overall status",
     "blockers": "What's holding it up",
     "explain": "Why",
+    "already_saved": "Already saved",
 }
 _PLAN_DAY = re.compile(
     r"\b(plan (?:my|the|out my) day|plan (?:for )?today|today'?s plan|what should i (?:do|work on) today|my day plan|what'?s due|what is due|due this week|due today|due tomorrow|tasks? (?:due|pending|open)|open tasks?|pending tasks?|what(?:'s| is) on my schedule|schedule tomorrow|schedule today)\b", re.I
@@ -95,6 +97,15 @@ _QUESTION = re.compile(
     r"\?\s*$|^\s*(?:what|which|when|who|where|how|why|do i|did i|have i|am i|is there|summari[sz]e|tell me|show me|find)\b",
     re.I,
 )
+# "I already created a note", "I've saved it", "already added that"
+_ALREADY = re.compile(
+    r"\balready\b.{0,30}\b(?:note|noted|saved?|created|made|added|wrote|written|have it|there)\b"
+    r"|\b(?:i've|ive|i have|i just)\s+(?:already\s+)?(?:saved|created|made|added|written|wrote|noted)\b",
+    re.I,
+)
+_LOOKUP_STOP = set("""the a an and or to for of in on at by with about from this that it is are was be my me i you your
+please also just some any can could would should will need want have has had get got do did make add create new task
+note notes save saved remind reminder already""".split())
 _PRONOUN = re.compile(r"\b(that|it|this|the task|them)\b", re.I)
 _TIMING = re.compile(
     r"\b(?:by|on|before|for|due|until|to|at)?\s*"
@@ -153,6 +164,8 @@ def detect_intent(message: str) -> Optional[str]:
     m = message.strip()
     if _GREETING.match(m):
         return "greeting"
+    if _ALREADY.search(m) and not _QUESTION.search(m):
+        return "already_saved"
     if _DELETE.search(m):
         return "delete_request"
     if _OVERALL.search(m):
@@ -247,6 +260,81 @@ def _resolve_target(message: str, history: list[dict], open_tasks: list[dict]) -
     return None, sorted(open_tasks, key=lambda t: t["created_at"], reverse=True)[:3]
 
 
+def _lookup_words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]{3,}", text.lower()) if w not in _LOOKUP_STOP}
+
+
+def _best_line(text: str, words: set[str]) -> str:
+    """The line of a note that says the most about what was asked ("book movie ticket for odessy")."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    if not lines:
+        return ""
+    line = max(lines, key=lambda ln: (len(words & _lookup_words(ln)), len(ln)))
+    line = re.sub(r"\s+", " ", line)[:120]
+    return line[:1].upper() + line[1:]
+
+
+def find_saved(text: str, items: list[dict], tasks: list[dict]) -> dict:
+    """Is this already in the person's notes or tasks? Every word they used (leaving out little words)
+    must be there. Returns {"task": open task or None, "note": item or None, "line": best line of the note}."""
+    from app.attention.overview import note_label
+
+    words = _lookup_words(text)
+    found = {"task": None, "note": None, "line": "", "label": ""}
+    if not words:
+        return found
+
+    def cover(other: str) -> float:
+        return len(words & _lookup_words(other)) / len(words)
+
+    open_tasks = [t for t in tasks if t.get("status", "open") == "open"]
+    notes = [i for i in items if (i.get("raw_text") or i.get("extracted_text"))]
+    note = max(notes, key=lambda i: (cover(f"{i.get('title') or ''} {i.get('extracted_text') or i.get('raw_text')}"), i.get("created_at") or ""), default=None)
+    if note and cover(f"{note.get('title') or ''} {note.get('extracted_text') or note.get('raw_text')}") >= 0.99:
+        found.update(note=note, label=note_label(note), line=_best_line(note.get("extracted_text") or note.get("raw_text"), words))
+    linked = [t for t in open_tasks if note and note["id"] in (t.get("source_item_ids") or [])]
+    matching = [t for t in open_tasks if cover(t["text"]) >= 0.99]
+    found["task"] = (linked or matching or [None])[0]
+    return found
+
+
+def _when_saved(item: dict) -> str:
+    from app.attention.dates import today_in_configured_tz
+
+    try:
+        days = (today_in_configured_tz() - date.fromisoformat(str(item.get("created_at"))[:10])).days
+    except ValueError:
+        return "earlier"
+    return "today" if days <= 0 else "yesterday" if days == 1 else f"{days} days ago" if days < 7 else "earlier"
+
+
+def _found_reply(kind: str, found: dict, *, said_already: bool = False) -> Optional[dict]:
+    """What to say when it is already saved: the note (one tap opens it), any task, and the one useful next step."""
+    note, task = found["note"], found["task"]
+    card = {"item_id": note["id"], "title": found["label"], "created_at": note.get("created_at")} if note else None
+    if task:
+        from app.attention.dates import today_in_configured_tz
+        from app.attention.overview import _when
+
+        due = f", {_when(task, today_in_configured_tz()).lower()}" if task.get("due_on") else ""
+        lead = "Right, and there's" if said_already else "You already have this. There's"
+        return _reply(kind, "info", f"{lead} a task for it: “{task['text']}”{due}. Nothing new needed.", found=card,
+                      resolved={"that": {"task_id": task["id"], "text": task["text"]}})
+    if not note:
+        return None
+    lead = "Got it, it's in your notes" if said_already else f"You saved this {_when_saved(note)}"
+    text, timing = split_timing(found["line"] or found["label"])
+    return _reply(
+        kind, "clarify", f"{lead}: “{found['label']}”. Want it as a task too?", found=card,
+        options=[
+            {"label": "Make it a task", "proposal": {
+                "type": "task_from_note", "item_id": note["id"], "text": text[:200],
+                "priority": priority_for_text(text), "timing_text": timing}},
+            {"label": "Not now", "proposal": {"type": "ack", "text": "Okay. It stays a note."}},
+        ],
+    )
+
+
 def _reply(kind: str, mode: str, text: str, **extra) -> dict:
     return {
         "intent": {"kind": kind, "label": INTENT_LABELS[kind]},
@@ -326,6 +414,26 @@ def _handle(kind, message, history, preferences, open_tasks, route) -> dict:
         else:
             answer = why_suggesting(message, history, items, tasks)
         return _reply(kind, "answer", answer["answer"], answer=answer)
+
+    if kind == "already_saved":
+        from app import database as db
+
+        # what they said before this is what they already saved
+        earlier = [t["text"] for t in history if t.get("role") == "user" and t.get("text", "").strip() != message]
+        subject = earlier[-1] if earlier else _ALREADY.sub("", message)
+        found = find_saved(subject, db.list_items_from_db(limit=None), db.list_tasks_from_db("open"))
+        reply = _found_reply(kind, found, said_already=True)
+        if reply:
+            return reply
+        if not earlier:
+            return _reply(kind, "info", "Okay. Tell me what it was about and I'll find it.")
+        return _reply(
+            kind, "clarify", f"I couldn't find a note about “{_tidy(subject)[:60]}” yet. Want me to save one?",
+            options=[
+                {"label": "Save as a note", "proposal": {"type": "save_note", "text": subject[:500]}},
+                {"label": "Not now", "proposal": {"type": "ack", "text": "Okay, nothing saved."}},
+            ],
+        )
 
     if kind == "delete_request":
         return _reply(
@@ -418,9 +526,19 @@ def _handle(kind, message, history, preferences, open_tasks, route) -> dict:
         out["_route"] = route_out
         return out
 
+    # Before offering to save it: is it already in their notes or tasks?
+    from app import database as db
+
+    found = find_saved(message, db.list_items_from_db(limit=None), open_tasks)
+    reply = _found_reply(kind, found)
+    if reply:
+        return reply
     text, timing = split_timing(message)
+    short = len(message.split()) <= 4
     return _reply(
-        kind, "clarify", "Would you like to add this as a task or save it as a note?",
+        kind, "clarify",
+        f"Nothing about “{_tidy(message)[:60]}” in your notes yet. Add it as a task, or save it as a note?" if short
+        else "Would you like to add this as a task or save it as a note?",
         options=[
             {"label": "Add as a task", "proposal": _task_proposal(text, timing, message)},
             {"label": "Save as a note", "proposal": {"type": "save_note", "text": message[:500]}},
@@ -481,6 +599,23 @@ def apply_proposal(proposal: dict) -> dict:
         saved = db.set_preference(proposal["key"], proposal["value"], proposal["label"], "chat")
         ok = any(p["key"] == saved["key"] and p["value"] == saved["value"] for p in db.list_preferences())
         return {"status": "done", "preference": saved, "reply": f"I'll remember: {saved['label']}.", "saved_check": {"ok": ok}}
+
+    if kind == "task_from_note":
+        from app.attention.dates import parse_timing_phrase
+
+        parsed = parse_timing_phrase(proposal["timing_text"]) if proposal.get("timing_text") else None
+        task = db.create_task_for_item(
+            proposal["item_id"], text=proposal["text"], priority=proposal.get("priority") or "Medium",
+            due_on=parsed.normalized_iso if parsed else None, reminder_at=proposal.get("reminder_at"),
+        )
+        if task is None:
+            raise LookupError("Note not found.")
+        back = db.get_task_for_owner(task["id"])
+        return {
+            "status": "done", "task": back, "ref": {"task_id": task["id"]},
+            "reply": f"Added {back['text']}, linked to the note.",
+            "saved_check": {"ok": back is not None and proposal["item_id"] in back["source_item_ids"]},
+        }
 
     if kind == "save_note":
         item = db.add_item_to_db(proposal["text"])

@@ -485,6 +485,13 @@ function dueDayLabel(iso) {
   return day.toLocaleDateString([], {weekday: 'short', day: 'numeric', month: 'short'});
 }
 
+// "Snoozed till tomorrow" / "Snoozed till Fri 6 Nov", never a raw 2026-11-06
+function snoozeText(iso) {
+  if (!iso) return 'Snoozed';
+  const day = dueDayLabel(String(iso).slice(0, 10));
+  return `Snoozed till ${/^(Today|Tomorrow)$/.test(day) ? day.toLowerCase() : day}`;
+}
+
 function duePresets() {
   const day = offset => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + offset); return d; };
   const now = new Date();
@@ -1004,7 +1011,8 @@ function sortValue(id, key, fallback, allowed) {
   return el.value;
 }
 const ITEM_SORTS = ['newest', 'oldest', 'edited'];
-const TASK_SORTS = ['due', 'newest', 'oldest'];
+const TASK_SORTS = ['due', 'priority', 'newest', 'oldest'];
+const TASK_PRIORITIES = ['all', 'High', 'Medium', 'Low'];
 
 function timeAgo(iso) {
   const then = new Date(iso);
@@ -2275,7 +2283,9 @@ function taskDueText(task) {
   return task.timing_text ? `Due ${task.timing_text}` : '';
 }
 
-// Tasks can be ordered by due date (soonest first, undated last) or by when they were created
+// Tasks can be ordered by due date (soonest first, undated last), by priority (High first, then the
+// soonest due), or by when they were created
+const PRIORITY_RANK = {High: 0, Medium: 1, Low: 2};
 function sortTasks(tasks) {
   const mode = sortValue('taskSort', 'lifeInboxTaskSort', 'due', TASK_SORTS);
   const created = t => new Date(t.created_at || 0).getTime() || 0;
@@ -2283,7 +2293,16 @@ function sortTasks(tasks) {
   if (mode === 'newest') return list.sort((a, b) => created(b) - created(a) || b.id - a.id);
   if (mode === 'oldest') return list.sort((a, b) => created(a) - created(b) || a.id - b.id);
   const due = t => (t.due_on ? String(t.due_on).slice(0, 10) : '9999-12-31');
+  const rank = t => PRIORITY_RANK[t.priority] ?? 3;
+  if (mode === 'priority') return list.sort((a, b) => rank(a) - rank(b) || due(a).localeCompare(due(b)) || a.id - b.id);
   return list.sort((a, b) => due(a).localeCompare(due(b)) || a.id - b.id);
+}
+
+// Only the tasks of one priority, when one is picked
+function taskPriorityFilter() {
+  const value = sortValue('taskPriority', 'lifeInboxTaskPriority', 'all', TASK_PRIORITIES);
+  document.querySelector('.task-prio-pick')?.classList.toggle('is-on', value !== 'all');
+  return value;
 }
 
 // ---- Reminders: pick a time on a task, get a browser notification while the app is open ----
@@ -2623,7 +2642,7 @@ function renderTask(task) {
             },
             'Unable to snooze task.'
           );
-          setStatus('taskStatus', `Snoozed until ${iso}.`);
+          setStatus('taskStatus', `${snoozeText(iso)}.`);
           await loadTasks();
           await loadAttention({quiet: true});
         } catch {
@@ -2771,27 +2790,40 @@ async function refreshTaskCounts() {
   } catch { /* the next full load will correct the counts */ }
 }
 
+let taskLoadToken = 0;
 async function loadTasks(options) {
   const quiet = Boolean(options && options.quiet);
-  const filter = document.getElementById('taskStatusFilter').value;
+  const token = ++taskLoadToken;
   try {
     const all = await fetchJson(
       '/api/tasks?status=all',
       undefined,
       'Unable to load tasks.'
     );
+    // a newer load (another sort or filter picked meanwhile) draws the list; this one stands down
+    if (token !== taskLoadToken) return true;
+    const filter = document.getElementById('taskStatusFilter').value;
     const counts = {open: 0, completed: 0, dismissed: 0, all: all.length};
     for (const task of all) counts[task.status] += 1;
     document.dispatchEvent(new CustomEvent('tasks:counts', {detail: counts}));
     if (window.paintTaskTabs) window.paintTaskTabs();
 
-    const tasks = sortTasks(filter === 'all' ? all : all.filter(task => task.status === filter));
+    const priority = taskPriorityFilter();
+    const inView = filter === 'all' ? all : all.filter(task => task.status === filter);
+    const tasks = sortTasks(priority === 'all' ? inView : inView.filter(task => task.priority === priority));
     const root = document.getElementById('tasks');
     root.classList.toggle('no-enter', quiet);
     root.innerHTML = '';
 
     if (!tasks.length) {
-      root.innerHTML = `<div class="panel muted">${TASK_EMPTY_MESSAGE[filter] || 'No tasks in this view.'}</div>`;
+      root.innerHTML = inView.length
+        ? `<div class="panel muted">No ${esc(priority.toLowerCase())} priority tasks here. <button type="button" class="ghost link-btn" data-clear-priority>Show all priorities</button></div>`
+        : `<div class="panel muted">${TASK_EMPTY_MESSAGE[filter] || 'No tasks in this view.'}</div>`;
+      root.querySelector('[data-clear-priority]')?.addEventListener('click', () => {
+        const pick = document.getElementById('taskPriority');
+        pick.value = 'all';
+        pick.dispatchEvent(new Event('change', {bubbles: true}));
+      });
       return true;
     }
 
@@ -3040,10 +3072,12 @@ if (location.hash === '#settings') renderSettings();
 async function renderSettings() {
   const body = document.getElementById('settingsBody');
   try {
-    const [prefs, privacy, notify] = await Promise.all([
+    const [prefs, privacy, notify, writing, me] = await Promise.all([
       fetchJson('/api/preferences', {}, 'Unable to load settings.'),
       fetchJson('/api/privacy', {}, 'Unable to load settings.'),
-      fetchJson('/api/notifications', {}, 'Unable to load settings.')
+      fetchJson('/api/notifications', {}, 'Unable to load settings.'),
+      fetchJson('/api/writing', {}, 'Unable to load settings.'),
+      fetchJson('/api/auth/me', {}, 'Unable to load settings.')
     ]);
     const hidden = h => Object.entries(h || {}).map(([k, n]) => `${n} ${k}${n > 1 ? 's' : ''}`).join(', ');
     const sent = privacy.last_sent.slice(0, 3).map(p => settingsRow(
@@ -3053,6 +3087,7 @@ async function renderSettings() {
     body.innerHTML = `
       <section class="panel set-card">
         <h2>About you</h2>
+        ${settingsRow('Your name', 'Ask greets you with it.', `<input type="text" id="setName" maxlength="60" autocomplete="name" value="${esc(me && me.display_name !== 'Local Owner' ? me.display_name : '')}" placeholder="Your first name" aria-label="Your name">`)}
         ${prefs.length ? prefs.map(p => settingsRow(esc(p.label), `From ${esc(p.source)} · ${esc(friendlyDate(p.updated_at))}`,
           `<button type="button" class="secondary" data-forget="${esc(p.key)}">Forget</button>`)).join('')
           : settingsRow('Nothing remembered yet', 'Tell Ask “keep my daily plan to three tasks” and it will ask before remembering.')}
@@ -3073,6 +3108,13 @@ async function renderSettings() {
           `<input type="time" id="setQuietStart" value="${notify.quiet_start || ''}" aria-label="Quiet hours start"> <input type="time" id="setQuietEnd" value="${notify.quiet_end || ''}" aria-label="Quiet hours end">`)}
         ${settingsRow('Browser pop-ups', 'While Life Inbox is open.', `<input type="checkbox" id="setBrowser" ${notify.browser ? 'checked' : ''} aria-label="Browser pop-ups">`)}
         ${settingsRow('Email reminders', 'Only if this server has email set up.', `<input type="checkbox" id="setEmail" ${notify.email ? 'checked' : ''} aria-label="Email reminders">`)}
+      </section>
+      <section class="panel set-card">
+        <h2>Writing</h2>
+        ${settingsRow('Suggest the next word', 'From words you have written before. Press Tab to take it.', `<input type="checkbox" id="setSuggest" ${writing.suggest ? 'checked' : ''} aria-label="Suggest the next word">`)}
+        ${settingsRow('Fix clear typos', 'Like “teh” to “the”. Names and Hinglish are left alone. Backspace right after puts your word back.', `<input type="checkbox" id="setAutocorrect" ${writing.autocorrect ? 'checked' : ''} aria-label="Fix clear typos">`)}
+        ${writing.kept.length ? settingsRow('Words you kept as typed', esc(writing.kept.slice(-8).join(', ')) + (writing.kept.length > 8 ? ` and ${writing.kept.length - 8} more` : ''),
+          '<button type="button" class="secondary" id="setKeptClear">Clear</button>') : ''}
       </section>
       <section class="panel set-card">
         <h2>Appearance</h2>
@@ -3113,6 +3155,19 @@ async function renderSettings() {
     body.querySelector('#setBrowser').addEventListener('change', async e => {
       if (await save('/api/notifications', {browser: e.target.checked}, 'Saved.', e.target)) notifySettings.browser = e.target.checked;
     });
+    const nameInput = body.querySelector('#setName');
+    nameInput.addEventListener('change', async () => {
+      const name = nameInput.value.trim();
+      if (!name) { nameInput.value = me.display_name !== 'Local Owner' ? me.display_name : ''; return; }
+      if (await save('/api/auth/me', {display_name: name}, `Hi, ${name.split(/\s+/)[0]}.`, nameInput)) { me.display_name = name; loadAskWelcome(); }
+    });
+    nameInput.addEventListener('keydown', e => { if (e.key === 'Enter') nameInput.blur(); });
+    body.querySelector('#setKeptClear')?.addEventListener('click', async () => {
+      if (await save('/api/writing', {clear_kept: true}, 'Autocorrect may fix those words again.')) { window.reloadWritingHelp?.(); renderSettings(); }
+    });
+    ['Suggest', 'Autocorrect'].forEach(name => body.querySelector(`#set${name}`).addEventListener('change', async e => {
+      if (await save('/api/writing', {[name.toLowerCase()]: e.target.checked}, 'Saved.', e.target)) window.reloadWritingHelp?.();
+    }));
     body.querySelector('#setEmail').addEventListener('change', e => save('/api/notifications', {email: e.target.checked}, 'Saved.', e.target));
     const quiet = () => {
       const start = body.querySelector('#setQuietStart').value, end = body.querySelector('#setQuietEnd').value;
@@ -3350,6 +3405,7 @@ async function analyzeInbox() {
     await loadTopics();
     await loadDashboard();
     setStatus('analysisStatus', 'Analysis complete.');
+    openInboxAnalysis(document.getElementById('analyzeButton'));
   } catch {
     setStatus(
       'analysisStatus',
@@ -3639,14 +3695,21 @@ const TRY_ICONS = {
   overall: '<path d="M4 19h16"/><path d="M7 15v-3M12 15V8M17 15v-5"/>'
 };
 
+// "Good evening, Shashwat": the time of day, and the first name you go by (set in Settings)
+function askGreeting(me) {
+  const name = String((me && me.display_name) || '').trim();
+  const first = name && name !== 'Local Owner' ? name.split(/\s+/)[0] : '';
+  const hour = new Date().getHours();
+  const part = hour < 5 ? 'Up late' : hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  return first ? `${part}, <span class="ask-name">${esc(first)}</span>` : part;
+}
+
 async function loadAskWelcome() {
   const list = document.getElementById('askTry');
   if (!list) return;
   const get = url => fetch(url).then(r => (r.ok ? r.json() : null)).catch(() => null);
   const [me, tasks, graph] = await Promise.all([get('/api/auth/me'), get('/api/tasks?status=open'), get('/api/graph')]);
-  const name = String((me && me.display_name) || '').trim();
-  const first = name && name !== 'Local Owner' ? name.split(/\s+/)[0] : '';
-  document.getElementById('t-ask').textContent = first ? `Hi ${first}` : 'Hi there';
+  document.getElementById('t-ask').innerHTML = askGreeting(me);
 
   const open = tasks || [];
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -3831,7 +3894,9 @@ function renderChatReply(body, message, data, past = {}) {
   const p = data.mode === 'proposal' ? data.proposal : null;
   const card = p ? proposalCard(p) : null;
   const lead = p && ['create_task', 'reschedule', 'complete'].includes(p.type) ? '' : `<p class="answer-text">${esc(data.reply)}</p>`;
-  body.innerHTML = `${lead}${card ? `<div class="suggest-card"><span class="sc-label">${esc(card.label)}</span><strong class="sc-title">${esc(card.title)}</strong>${card.meta ? `<span class="sc-meta">${esc(card.meta)}</span>` : ''}<div class="chat-actions"></div></div>` : '<div class="chat-actions"></div>'}`;
+  // It is already saved: the note, one tap to open it
+  const found = data.found ? `<button type="button" class="ghost conn-note chat-src-item chat-found" data-item="${Number(data.found.item_id)}"><span>${esc(data.found.title)}</span><small>${esc(friendlyDate(data.found.created_at))}</small></button>` : '';
+  body.innerHTML = `${lead}${found}${card ? `<div class="suggest-card"><span class="sc-label">${esc(card.label)}</span><strong class="sc-title">${esc(card.title)}</strong>${card.meta ? `<span class="sc-meta">${esc(card.meta)}</span>` : ''}<div class="chat-actions"></div></div>` : '<div class="chat-actions"></div>'}`;
   const actions = body.querySelector('.chat-actions');
   if (p) {
     let send = () => p;
@@ -3902,7 +3967,7 @@ async function confirmProposal(proposal, actions) {
     const done = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(done.detail || 'Couldn’t save that. Nothing was changed.');
     const checked = done.saved_check && done.saved_check.ok;
-    const extra = done.task && proposal.type === 'create_task' ? taskSummary(done.task) : '';
+    const extra = done.task && ['create_task', 'task_from_note'].includes(proposal.type) ? taskSummary(done.task) : '';
     actions.innerHTML = `<span class="mini-label">${esc(done.reply)}${checked && proposal.type !== 'ack' ? ' ✓' : ''}${extra ? ` · ${esc(extra)}` : ''}</span>`;
     keepOutcome(actions.closest('.chat-body'), actions.textContent.trim());
     rememberTurn('assistant', done.reply, done.ref || null);
@@ -3918,6 +3983,7 @@ async function confirmProposal(proposal, actions) {
 // ---- Chat history: every conversation is kept (privately, on the server) so it can be opened again,
 // searched, renamed or deleted from the sidebar. A chat starts with your first question.
 let currentChatId = null;
+const pendingChatDeletes = new Map();  // chats deleted, waiting out their Undo
 const PENCIL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
 const MORE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/></svg>';
 const TRASH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
@@ -3980,15 +4046,20 @@ async function loadChatList() {
   const week = new Date(today.getTime() - 6 * 86400000);
   const groups = [['Today', []], ['Previous 7 days', []], ['Earlier', []]];
   for (const c of chats) {
+    if (pendingChatDeletes.has(c.id)) continue;  // deleted, waiting out its Undo
     const d = new Date(c.updated_at);
     groups[d >= today ? 0 : d >= week ? 1 : 2][1].push(c);
   }
+  // Titles get the whole width; the group says when, and the time shows on hover.
+  // Rows ease in only when the list first fills, not on every refresh after a message.
+  list.classList.toggle('cr-enter', !list.querySelector('.chat-row'));
+  let n = 0;
   list.innerHTML = groups.filter(([, rows]) => rows.length).map(([label, rows]) => `
-    <p class="chat-group">${label}</p>
+    <p class="chat-group" style="--i:${Math.min(n++, 14)}">${label}</p>
     ${rows.map(c => `
-      <div class="chat-row${c.id === currentChatId ? ' is-active' : ''}" data-id="${Number(c.id)}">
-        <button type="button" class="ghost chat-open" aria-label="Open chat: ${esc(c.title)}" title="${esc(c.title)}">
-          <span class="cr-text"><span class="cr-top"><b class="cr-title">${esc(c.title)}</b><time>${esc(chatWhen(c.updated_at))}</time></span></span>
+      <div class="chat-row${c.id === currentChatId ? ' is-active' : ''}" data-id="${Number(c.id)}" style="--i:${Math.min(n++, 14)}">
+        <button type="button" class="ghost chat-open" aria-label="Open chat: ${esc(c.title)}" title="${esc(c.title)} · ${esc(chatWhen(c.updated_at))}">
+          <span class="cr-text"><span class="cr-top"><b class="cr-title">${esc(c.title)}</b></span></span>
         </button>
         <button type="button" class="ghost cr-more" data-act="menu" aria-label="Chat options" aria-haspopup="menu" title="Options">${MORE_ICON}</button>
       </div>`).join('')}`).join('');
@@ -4057,14 +4128,6 @@ function showChatsPanel(open) {
     const id = Number(row.dataset.id);
     const act = event.target.closest('[data-act]')?.dataset.act;
     if (act === 'menu') return openChatMenu(row, id, event.target.closest('.cr-more'));
-    if (act === 'confirm-delete') {
-      try { await fetchJson(`/api/chats/${id}`, {method: 'DELETE'}, 'Unable to delete that chat.'); } catch (err) { setStatus('askStatus', err.message, true); return; }
-      if (id === currentChatId) startNewChat();
-      row.classList.add('leaving');
-      setTimeout(loadChatList, 220);
-      return;
-    }
-    if (act === 'cancel-delete') return loadChatList();
     if (event.target.closest('.chat-open') && !row.querySelector('.cr-rename')) openChat(id);
   });
   loadChatList();
@@ -4098,7 +4161,7 @@ function openChatMenu(row, id, button) {
     const act = event.target.closest('[data-act]')?.dataset.act;
     closeChatMenu();
     if (act === 'rename') renameChatRow(row, id);
-    if (act === 'delete') confirmDeleteChat(row, id);
+    if (act === 'delete') deleteChatSoftly(row, id);
   });
   chatMenuEl = menu;
   menu.querySelector('.cm-item').focus();
@@ -4141,14 +4204,45 @@ function renameChatRow(row, id) {
   input.addEventListener('blur', () => finish(true));
 }
 
-function confirmDeleteChat(row, id) {
-  row.classList.add('is-confirming');
-  row.innerHTML = `<span class="cr-confirm">Delete this chat?</span>
-    <button type="button" class="ghost cr-del" data-act="confirm-delete">Delete</button>
-    <button type="button" class="ghost cr-keep" data-act="cancel-delete">Cancel</button>`;
-  row.dataset.id = String(id);
-  row.querySelector('.cr-keep').focus();
+// Delete at once, no "are you sure": the row folds away and a toast offers Undo for a few seconds.
+// The chat is only really deleted when that time is up (or when the page is left).
+function deleteChatSoftly(row, id) {
+  const wasOpen = id === currentChatId;
+  const height = row.offsetHeight;
+  const fold = row.animate([
+    {height: `${height}px`, opacity: 1, transform: 'none', marginTop: '1px', marginBottom: '1px'},
+    {height: '0px', opacity: 0, transform: 'translateX(-10px)', marginTop: '0px', marginBottom: '0px'},
+  ], {duration: 260, easing: 'cubic-bezier(0.4, 0, 0.2, 1)', fill: 'forwards'});
+  row.style.overflow = 'hidden';
+  fold.onfinish = () => { row.hidden = true; };
+  if (wasOpen) startNewChat();
+  let settled = false;
+  const commit = async () => {
+    if (settled) return;
+    settled = true;
+    pendingChatDeletes.delete(id);
+    try {
+      await fetchJson(`/api/chats/${id}`, {method: 'DELETE', keepalive: true}, 'Unable to delete that chat.');
+      row.remove();
+    } catch (err) {
+      setStatus('askStatus', 'That chat could not be deleted. It is still here.', true);
+      loadChatList();
+    }
+  };
+  pendingChatDeletes.set(id, commit);
+  offerUndo('Chat deleted.', () => {
+    if (settled) return;
+    settled = true;
+    pendingChatDeletes.delete(id);
+    fold.cancel();
+    row.hidden = false;
+    row.style.overflow = '';
+    row.animate([{opacity: 0, transform: 'translateX(-10px)'}, {opacity: 1, transform: 'none'}], {duration: 260, easing: 'cubic-bezier(0.16, 1, 0.3, 1)'});
+    if (wasOpen) openChat(id);
+  }, {onClose: commit});
 }
+// Leaving the page before the toast is gone still deletes what was deleted
+window.addEventListener('pagehide', () => { pendingChatDeletes.forEach(commit => commit()); });
 
 // On a wide screen the Ask layout fills the screen under the navbar, so the page has nothing to scroll.
 // (The composer needs no positioning: it is sticky at the bottom of the conversation column.)
@@ -4163,6 +4257,8 @@ function syncAskDock() {
   layout.style.setProperty('--ask-top', `${Math.round(top)}px`);
 }
 window.addEventListener('resize', syncAskDock);
+// Nothing (a focused field, the keyboard) may move the page while Ask fills the screen
+window.addEventListener('scroll', () => { if (window.scrollY && document.documentElement.dataset.view === 'ask' && askScroller()) window.scrollTo({top: 0, behavior: 'instant'}); });
 window.addEventListener('hashchange', () => requestAnimationFrame(() => { syncAskDock(); if (location.hash === '#ask') loadChatList(); }));
 setTimeout(syncAskDock, 300);
 
@@ -4339,7 +4435,7 @@ function focusReason(item) {
   const parts = [];
   if (item.attention_bucket === 'overdue') parts.push('Overdue');
   else if (item.attention_bucket === 'today') parts.push('Due today');
-  else if (item.original_timing_phrase) parts.push(`“${item.original_timing_phrase}”`);
+  // (the words the date came from, like “tomorrow”, are left out: the date itself is on the right)
   if (item.attention_bucket === 'overdue' || item.attention_bucket === 'today') {
     parts.push(`${item.priority} priority`);
   }
@@ -4372,9 +4468,14 @@ function renderFocusCard(item) {
   body.className = 'fc-body';
   const title = document.createElement('h3');
   title.textContent = item.text;
-  const reason = document.createElement('p');
-  reason.textContent = focusReason(item);
-  body.append(title, reason);
+  title.title = item.text;  // the card keeps one line; the whole task shows on hover
+  body.append(title);
+  const why = focusReason(item);
+  if (why) {
+    const reason = document.createElement('p');
+    reason.textContent = why;
+    body.append(reason);
+  }
 
   const time = document.createElement('span');
   time.className = 'fc-time';
@@ -4528,6 +4629,7 @@ function buildParkedRow({item, label, tone}, index) {
     const text = document.createElement('span');
     text.className = 'row-text';
     text.textContent = item.text;
+    text.title = item.text;
 
     const pill = document.createElement('span');
     pill.className = `state-pill ${tone}`;
@@ -4578,6 +4680,7 @@ async function loadRevisit() {
       const text = document.createElement('span');
       text.className = 'row-text';
       text.textContent = pinTitle(item);
+      text.title = pinTitle(item);
       const when = document.createElement('span');
       when.className = 'state-pill';
       when.textContent = `Saved ${daysAgo(item.reviewed_at || item.updated_at || item.created_at)}`;
@@ -4719,7 +4822,7 @@ async function loadReminders() {
     document.getElementById('reminderList').innerHTML = rows.map(r => `
       <div class="suggest-row">
         <span class="s-main rem-main"><span class="hu-text">${esc(r.text)}</span><small>${esc(reminderWhen(r.reminder_at))}${r.error ? ` · ${esc(r.error)}` : ''}</small></span>
-        <span class="s-tag">${esc(reminderLabel(r))}</span>
+        <span class="s-tag rs-${esc(r.status)}">${esc(reminderLabel(r))}</span>
       </div>`).join('');
   } catch {
     section.hidden = true;
@@ -4799,7 +4902,7 @@ async function loadAttention(options) {
       ...(board.unscheduled || []).map(item => ({item, label: 'No date', tone: ''})),
       ...(board.snoozed || []).map(item => ({
         item,
-        label: `Snoozed${item.snoozed_until ? ` until ${item.snoozed_until.slice(0, 10)}` : ''}`,
+        label: snoozeText(item.snoozed_until),
         tone: 'cyan'
       }))
     ];
@@ -5148,6 +5251,14 @@ window.addEventListener('popstate', () => {
       changeTaskStatusFilter();
     });
   }
+  const taskPriority = document.getElementById('taskPriority');
+  if (taskPriority) {
+    taskPriorityFilter();
+    taskPriority.addEventListener('change', () => {
+      try { localStorage.setItem('lifeInboxTaskPriority', taskPriority.value); } catch { /* not saved */ }
+      changeTaskStatusFilter();
+    });
+  }
 })();
 
 
@@ -5327,7 +5438,7 @@ function renderAlerts() {
     const rows = items.filter(a => kinds.includes(a.kind));
     if (!rows.length) return '';
     return `<p class="bp-group">${label}</p>${rows.map(a => `
-      <div class="bp-row${a.read ? '' : ' is-new'}" data-key="${esc(a.key)}" data-go="${esc(a.go)}" role="button" tabindex="0">
+      <div class="bp-row k-${esc(a.kind)}${a.read ? '' : ' is-new'}" data-key="${esc(a.key)}" data-go="${esc(a.go)}" role="button" tabindex="0">
         <span class="bp-ic bp-${esc(a.kind)}"><svg viewBox="0 0 24 24" aria-hidden="true">${ALERT_ICONS[a.kind] || ''}</svg></span>
         <span class="bp-text"><b>${esc(a.title)}</b><small>${esc(a.detail)}${alertWhen(a) ? ` · ${esc(alertWhen(a))}` : ''}</small></span>
         ${a.task_id ? `<button type="button" class="ghost bp-done" data-task="${Number(a.task_id)}" aria-label="Mark “${esc(a.title)}” done" title="Mark done"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg></button>` : ''}
@@ -5423,7 +5534,9 @@ function toggleBell(open) {
 // The mouse wheel over the navbar, the notifications panel or a small menu never scrolls the page
 // behind it. A list inside that can scroll (the notifications) scrolls on its own, and stops at its ends.
 document.addEventListener('wheel', event => {
-  const zone = event.target.closest && event.target.closest('.sidebar, .bell-panel, .chat-menu, .pick-layer, .account-pop');
+  let zone = event.target.closest && event.target.closest('.sidebar, .bell-panel, .chat-menu, .pick-layer, .account-pop, .ia-layer, .note-sheet, .img-viewer');
+  // Ask on a wide screen fills the screen: its chat list and conversation scroll, the page never does
+  if (!zone && askScroller()) zone = event.target.closest && event.target.closest('.ask-layout');
   if (!zone) return;
   for (let el = event.target; el && el !== zone.parentElement; el = el.parentElement) {
     if (el.scrollHeight <= el.clientHeight + 1 || !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) continue;
@@ -5433,3 +5546,83 @@ document.addEventListener('wheel', event => {
   event.preventDefault();
   event.stopPropagation();
 }, {capture: true, passive: false});
+
+// ---- Inbox analysis screen: after Analyze (or "See what's in your inbox"), a sheet that tells you
+// what is in your inbox and what to do first. Everything comes from /api/overview (your own data).
+let analysisLayer = null;
+const IA_ICONS = {
+  focus: '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="0.8"/>',
+  topics: '<rect x="4" y="4" width="7" height="7" rx="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.8"/><rect x="13" y="13" width="7" height="7" rx="1.8"/>',
+  link: '<path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1"/>',
+  wait: '<path d="M7 4h10M7 20h10M8 4c0 4 8 4 8 8s-8 4-8 8M16 4c0 4-8 4-8 8"/>',
+  tidy: '<path d="M12 3l1.6 4.6L18 9l-4.4 1.4L12 15l-1.6-4.6L6 9l4.4-1.4z"/><path d="M18.5 15l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/>',
+  shield: '<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z"/>'
+};
+function closeInboxAnalysis() {
+  if (!analysisLayer) return;
+  const layer = analysisLayer;
+  analysisLayer = null;
+  document.documentElement.classList.remove('sheet-open');
+  const done = () => layer.remove();
+  if (layer.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    layer.animate([{opacity: 1}, {opacity: 0}], {duration: 180, easing: 'ease-in', fill: 'forwards'});
+    setTimeout(done, 200);
+  } else done();
+}
+
+async function openInboxAnalysis(origin) {
+  closeInboxAnalysis();
+  let ov;
+  try { ov = await fetchJson('/api/overview', undefined, 'Unable to load the analysis.'); } catch (err) { setStatus('analysisStatus', err.message, true); return; }
+  const c = ov.counts;
+  const tile = (n, label, tone = '') => `<div class="ia-stat${tone}"><b>${n}</b><span>${label}</span></div>`;
+  const section = (title, body, icon) => body ? `<section class="ia-sec"><h3>${icon ? `<svg viewBox="0 0 24 24" aria-hidden="true">${IA_ICONS[icon]}</svg>` : ''}${title}</h3>${body}</section>` : '';
+  // one tidy, read-only line per note: its name (cut short when long) and, if any, why it is listed
+  const noteLine = (n, side = '') => `<div class="ia-line"><span>${esc(n.label)}</span>${side ? `<small>${esc(side)}</small>` : ''}</div>`;
+  const TOPICS_SHOWN = 6;
+  const topics = ov.topics.slice(0, TOPICS_SHOWN);
+  const moreTopics = ov.topics.length - topics.length;
+  const maxTopic = Math.max(1, ...topics.map(t => t.count));
+  const focus = section('Do these first', ov.focus.length ? `<ol class="ia-focus">${ov.focus.map(t => `<li class="ia-task"><span>${esc(t.text)}</span><small>${esc(t.when)}</small></li>`).join('')}</ol>` : '', 'focus');
+  const waiting = section('Waiting on someone', ov.waiting.length ? `<div class="ia-list">${ov.waiting.map(w => `<div class="ia-plain"><span>${esc(w.title)}</span><small>${esc(w.detail)}</small></div>`).join('')}</div>` : '', 'wait');
+  const topicList = section('Topics', topics.length ? `<div class="ia-topics">${topics.map(t => `<div class="ia-topic"><span>${esc(t.name)}</span><i style="--w:${(t.count / maxTopic).toFixed(3)}"></i><b>${t.count}</b></div>`).join('')}${moreTopics ? `<p class="ia-more">+${moreTopics} more topic${moreTopics > 1 ? 's' : ''}</p>` : ''}</div>` : '', 'topics');
+  // each repeat says what the two notes share and what to do, then names the two notes
+  const cap = text => text.charAt(0).toUpperCase() + text.slice(1);
+  const related = section('Written more than once', ov.similar.length ? `<div class="ia-list">${ov.similar.map(p => `<div class="ia-repeat"><div class="ia-repeat-head"><b>${esc(cap(p.subject))}</b><small>${esc(p.advice)}</small></div><div class="ia-link"><span class="ia-rail" aria-hidden="true"></span><div class="ia-link-notes">${noteLine(p.a)}${noteLine(p.b)}</div></div></div>`).join('')}</div>` : '', 'link');
+  const tidy = section('Tidy up', ov.cleanup.length ? `<div class="ia-list">${ov.cleanup.map(n => noteLine(n, n.why)).join('')}</div>` : '', 'tidy');
+  const safety = section('Safety', ov.safety.length ? `<p class="ia-hint">Text in these notes reads like an instruction. It is treated as plain text and never followed.</p><div class="ia-list">${ov.safety.map(n => noteLine(n)).join('')}</div>` : '', 'shield');
+  const layer = document.createElement('div');
+  layer.className = 'ia-layer';
+  layer.innerHTML = `
+    <div class="ia-sheet" role="dialog" aria-modal="true" aria-labelledby="iaTitle">
+      <header class="ia-head">
+        <div><h2 id="iaTitle">Your inbox, at a glance</h2><p class="ia-kicker">${ov.organized_by ? `Organized by ${esc(ov.organized_by)}` : 'Not organized yet'}</p></div>
+        <button type="button" class="ghost ia-close" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+      </header>
+      <div class="ia-body">
+        <p class="ia-headline">${esc(ov.headline)}</p>
+        <div class="ia-stats">${tile(c.notes, 'notes')}${tile(c.topics, 'topics')}${tile(c.open_tasks, 'open tasks')}${tile(c.overdue, 'overdue', c.overdue ? ' is-warn' : '')}</div>
+        ${focus || waiting || topicList ? `<div class="ia-grid"><div class="ia-col">${focus}${waiting}</div><div class="ia-col">${topicList}</div></div>` : ''}
+        ${related}${tidy}${safety}
+        ${ov.organized_by === 'built-in rules' ? '<p class="ia-foot">With an AI key, organizing reads what notes mean, not just their words.</p>' : ''}
+      </div>
+    </div>`;
+  document.body.append(layer);
+  document.documentElement.classList.add('sheet-open');
+  analysisLayer = layer;
+  const sheet = layer.querySelector('.ia-sheet');
+  // the header only gets a background (and a hairline) once the sheet has scrolled under it
+  sheet.addEventListener('scroll', () => sheet.classList.toggle('is-scrolled', sheet.scrollTop > 2), {passive: true});
+  layer.addEventListener('mousedown', e => { if (e.target === layer) closeInboxAnalysis(); });
+  layer.querySelector('.ia-close').addEventListener('click', closeInboxAnalysis);
+  if (origin && sheet.animate && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const from = origin.getBoundingClientRect(), to = sheet.getBoundingClientRect();
+    const dx = from.left + from.width / 2 - (to.left + to.width / 2), dy = from.top + from.height / 2 - (to.top + to.height / 2);
+    layer.animate([{opacity: 0}, {opacity: 1}], {duration: 240, easing: 'ease-out'});
+    sheet.animate([{transform: `translate(${dx}px, ${dy}px) scale(0.6)`, opacity: 0}, {transform: 'none', opacity: 1}], {duration: 420, easing: 'cubic-bezier(0.16, 1, 0.3, 1)'});
+  }
+  layer.querySelector('.ia-close').focus({preventScroll: true});
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && analysisLayer && !document.querySelector('.note-sheet, .pick-layer')) closeInboxAnalysis();
+});

@@ -460,7 +460,7 @@ class AssistantRequest(BaseModel):
     history: List[AssistantTurn] = Field(default_factory=list, max_length=12)
 
 
-ProposalType = Literal["create_task", "reschedule", "complete", "save_preference", "save_note", "ack"]
+ProposalType = Literal["create_task", "task_from_note", "reschedule", "complete", "save_preference", "save_note", "ack"]
 
 
 class AssistantProposal(BaseModel):
@@ -475,6 +475,7 @@ class AssistantProposal(BaseModel):
     source_text: Optional[str] = Field(default=None, max_length=500)
     idempotency_key: Optional[str] = Field(default=None, pattern=r"^[A-Za-z0-9_-]{8,64}$")
     task_id: Optional[int] = None
+    item_id: Optional[int] = None
     due_on: Optional[str] = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     # A new task may carry the reminder the person picked on the suggestion card.
     reminder_at: Optional[str] = Field(default=None, max_length=32)
@@ -492,6 +493,7 @@ class AssistantProposal(BaseModel):
     def _needs_its_fields(self):
         need = {
             "create_task": ("text", "idempotency_key"),
+            "task_from_note": ("item_id", "text"),
             "reschedule": ("task_id", "timing_text"),
             "complete": ("task_id",),
             "save_preference": ("key", "value", "label"),
@@ -517,6 +519,29 @@ class PreferenceOut(BaseModel):
 
 
 _HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"
+
+
+class DisplayNameUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    display_name: str = Field(min_length=1, max_length=60)
+
+    @field_validator("display_name")
+    @classmethod
+    def _tidy(cls, value: str) -> str:
+        value = " ".join(value.split())
+        if not value:
+            raise ValueError("A name can't be empty.")
+        return value
+
+
+class WritingSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    suggest: Optional[bool] = None
+    autocorrect: Optional[bool] = None
+    keep: Optional[str] = Field(default=None, min_length=1, max_length=40, pattern=r"^[A-Za-z][A-Za-z']*$")
+    clear_kept: bool = False
 
 
 class NotificationSettings(BaseModel):

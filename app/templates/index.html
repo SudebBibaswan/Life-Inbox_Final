@@ -458,7 +458,7 @@
         <!-- Before the first question: a greeting and questions worth asking, made from your own notes -->
         <div class="ask-hello" id="askHello">
           <span class="ask-orb" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 3v4M17 5h4"/></svg></span>
-          <h1 id="t-ask" class="ask-hi">Hi there</h1>
+          <h1 id="t-ask" class="ask-hi">Hello</h1>
           <p class="ask-intro">Ask about anything you saved, or tell it what to do.</p>
           <p class="ask-try-label">Try asking</p>
           <div class="ask-try" id="askTry"></div>
@@ -498,6 +498,7 @@
           </div>
           <div class="org-cta">
             <button id="analyzeButton" type="button" class="btn-shiny" onclick="analyzeInbox()">Analyze Entire Inbox with AI</button>
+            <button id="viewAnalysisButton" type="button" class="ghost view-analysis" onclick="openInboxAnalysis(this)">See what’s in your inbox</button>
             <small>Uses AI when a key is set, otherwise built-in rules. Your original notes are never changed.</small>
           </div>
         </header>
@@ -635,14 +636,25 @@
           <button type="button" role="tab" class="utab" data-status="dismissed" aria-selected="false">Dismissed <span class="tab-count" data-count-for="dismissed"></span></button>
           <button type="button" role="tab" class="utab" data-status="all" aria-selected="false">All tasks <span class="tab-count" data-count-for="all"></span></button>
           <i class="utab-ink" aria-hidden="true"></i>
-          <label class="sort-pick task-sort">
-            <select id="taskSort" aria-label="Sort tasks">
-              <option value="due">Due date</option>
-              <option value="newest">Newest first</option>
-              <option value="oldest">Oldest first</option>
-            </select>
-          </label>
-          <button type="button" class="bulk-toggle" id="bulkToggle" aria-pressed="false">Select</button>
+          <div class="task-tools">
+            <label class="sort-pick task-sort task-sort-pick">
+              <select id="taskSort" aria-label="Sort tasks">
+                <option value="due">Due date</option>
+                <option value="priority">Priority</option>
+                <option value="newest" data-short="Newest">Newest first</option>
+                <option value="oldest" data-short="Oldest">Oldest first</option>
+              </select>
+            </label>
+            <label class="sort-pick task-sort task-prio-pick">
+              <select id="taskPriority" aria-label="Show tasks of one priority">
+                <option value="all" data-short="All">All priorities</option>
+                <option value="High" data-short="High">High priority</option>
+                <option value="Medium" data-short="Medium">Medium priority</option>
+                <option value="Low" data-short="Low">Low priority</option>
+              </select>
+            </label>
+            <button type="button" class="bulk-toggle" id="bulkToggle" aria-pressed="false">Select</button>
+          </div>
         </div>
         <label for="taskStatusFilter" class="sr">Show</label>
         <select id="taskStatusFilter" hidden tabindex="-1" onchange="changeTaskStatusFilter()">
@@ -714,6 +726,8 @@
 
   <script src="/static/pagination_state.js"></script>
   <script src="/static/app.js"></script>
+  <script src="/static/spelling.js"></script>
+  <script src="/static/writing.js"></script>
   <script src="/static/nav.js"></script>
   <script src="/static/auth_ui.js"></script>
   <script src="/static/delight.js"></script>
