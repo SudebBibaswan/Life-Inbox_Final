@@ -2717,7 +2717,7 @@ def _pref_to_dict(row: UserPreferenceRecord) -> dict:
     }
 
 
-SETTING_KEYS = {"ai_enabled", "notifications"}
+SETTING_KEYS = {"ai_enabled", "notifications", "alerts_read"}
 
 
 def list_preferences(*, include_settings: bool = False) -> list[dict]:

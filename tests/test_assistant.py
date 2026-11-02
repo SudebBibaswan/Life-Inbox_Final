@@ -296,3 +296,17 @@ def test_a_suggested_task_can_be_given_a_priority_date_and_reminder_before_it_is
 
     bad = confirm(client, {**proposal, "idempotency_key": "another-key-1", "reminder_at": "tomorrow evening"})
     assert bad.status_code == 422
+
+
+def test_joining_words_are_not_part_of_the_task(client):
+    client.post("/api/auth/dev-login", json={"email": "alice-join@example.com"})
+    cases = {
+        "create a task of play football": "Play football",
+        "Add a reminder about the electricity bill": "The electricity bill",
+        "create a task for me to call Rahul": "Call Rahul",
+        "make a task called: renew passport": "Renew passport",
+        "create a task of offering help": "Offering help",  # only the whole word "of" goes
+    }
+    for message, task in cases.items():
+        reply = say(client, message)
+        assert reply["mode"] == "proposal" and reply["proposal"]["text"] == task, (message, reply)

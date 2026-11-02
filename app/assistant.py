@@ -118,6 +118,18 @@ def _tidy(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
+# Joining words people put between "create a task" and the task itself ("a task of play football",
+# "a reminder about the bill", "a task for me to call Rahul"). They are not part of the task.
+_JOINING = re.compile(r"^\s*(?:(?:for\s+)?me\s+to|of|about|regarding|re|on|for|to|that|called|named|titled|saying)\b\s*[:\-–]?\s*", re.I)
+
+
+def _without_joining_words(text: str) -> str:
+    previous = None
+    while previous != text:
+        previous, text = text, _JOINING.sub("", text, count=1)
+    return text.strip() or previous.strip()
+
+
 def split_timing(text: str) -> tuple[str, Optional[str]]:
     """("Book tickets", "tomorrow") from "book tickets by tomorrow"."""
     match = _TIMING.search(text)
@@ -324,7 +336,7 @@ def _handle(kind, message, history, preferences, open_tasks, route) -> dict:
 
     if kind == "create_task":
         match = _CREATE.match(message)
-        text, timing = split_timing(match.group("text") if match else message)
+        text, timing = split_timing(_without_joining_words(match.group("text")) if match else message)
         proposal = _task_proposal(text, timing, None)
         return _reply(kind, "proposal", f"Add this task? “{text}”", proposal=proposal)
 

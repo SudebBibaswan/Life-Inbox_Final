@@ -75,6 +75,16 @@
       </nav>
 
       <div class="nav-tools">
+        <div class="bell" id="bell">
+          <button type="button" id="bellButton" class="icon-btn bell-btn" aria-label="Notifications" aria-haspopup="dialog" aria-expanded="false" aria-controls="bellPanel" title="Notifications">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/></svg>
+            <span class="bell-badge" id="bellBadge" hidden></span>
+          </button>
+          <div class="bell-panel" id="bellPanel" role="dialog" aria-label="Notifications" hidden>
+            <div class="bp-head"><h3>Notifications</h3><button type="button" class="ghost bp-read" id="bellReadAll">Mark all as read</button></div>
+            <div class="bp-list" id="bellList"></div>
+          </div>
+        </div>
         <button type="button" id="paletteButton" class="icon-btn" aria-label="Open command menu (Ctrl or Command K)" title="Search and commands  ⌘K">
           <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-3.5-3.5"/></svg>
         </button>
@@ -449,7 +459,7 @@
         <div class="ask-hello" id="askHello">
           <span class="ask-orb" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 3v4M17 5h4"/></svg></span>
           <h1 id="t-ask" class="ask-hi">Hi there</h1>
-          <p class="ask-intro">Ask about anything you saved: plans, people, what is due. Or tell it what to do; it always asks before changing anything.</p>
+          <p class="ask-intro">Ask about anything you saved, or tell it what to do.</p>
           <p class="ask-try-label">Try asking</p>
           <div class="ask-try" id="askTry"></div>
         </div>
@@ -457,10 +467,7 @@
         <div class="ask-bar" id="askBar"><button type="button" class="ghost ask-new ask-chats-toggle" id="askChatsToggle" aria-expanded="false" aria-controls="askSide"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span>Chats</span></button><button type="button" class="ghost ask-new" id="askNew" title="Start a new conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>New chat</span></button></div>
         <div id="askOutput" class="ask-output ask-thread" aria-live="polite"></div>
         <p id="askStatus" class="status muted" role="status" aria-live="polite"></p>
-        </div>
-        </div>
-
-        <!-- The composer stays at the bottom of the screen -->
+        <!-- The composer sits at the bottom of the conversation column (sticky, so it never moves) -->
         <div class="ask-dock">
           <form id="askForm" class="ask-form ask-composer" onsubmit="askInbox(event)">
             <label for="askQuestion" class="sr">Question</label>
@@ -475,8 +482,11 @@
               <button type="submit" id="askButton" class="btn-shiny">Ask</button>
             </div>
           </form>
-          <p class="ask-foot">Answers come only from what you saved, with sources. Check important dates yourself.</p>
+          <p class="ask-foot">Answers come only from what you saved. It asks before changing anything.</p>
         </div>
+        </div>
+        </div>
+
       </section>
 
       <!-- ORGANIZE -->

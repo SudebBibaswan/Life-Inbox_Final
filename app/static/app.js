@@ -32,7 +32,7 @@ function setStatus(elementId, message, isError = false) {
 // A toast with an Undo button. Falls back to a plain message if toasts are not available.
 function offerUndo(message, onUndo, extra) {
   if (!window.lifeInboxToast) { setStatus('taskStatus', message); if (extra && extra.onClose) extra.onClose(); return; }
-  window.lifeInboxToast(message, 'success', Object.assign({actionLabel: 'Undo', duration: 6500, onAction: onUndo}, extra || {}));
+  window.lifeInboxToast(message, 'success', Object.assign({actionLabel: 'Undo', duration: 4000, onAction: onUndo}, extra || {}));
 }
 
 // Move siblings smoothly when one of them appears or disappears (FLIP)
@@ -955,8 +955,7 @@ const ACTION_ICONS = {
   'Edit': 'pencil', 'Edit transcript': 'pencil', 'Edit OCR text': 'pencil',
   'Delete': 'trash', 'Retry': 'refresh', 'Save': 'check', 'Save transcript': 'check', 'Save OCR text': 'check',
   'Cancel': 'x', 'Dismiss': 'x', 'Reopen': 'undo', 'Snooze 1 day': 'clock',
-  'Confirm date': 'calendar-check', 'Preview calendar': 'calendar', 'Confirm (mock only)': 'check',
-  'Save as a note': 'note'
+  'Confirm date': 'calendar-check', 'Preview calendar': 'calendar', 'Confirm (mock only)': 'check'
 };
 
 function actionButton(label, className, onClick) {
@@ -2259,21 +2258,21 @@ function taskStatusInfo(task) {
   return {label: 'Open', tone: 'violet'};
 }
 
+// One short line about when, and nothing when there is no date: "Due today", "Due Fri 6 Nov", "Overdue by 3 days".
 function taskDueText(task) {
-  if (!task.timing_text && !task.due_on) return 'No date';
-  const parts = [];
   if (task.due_on) {
-    parts.push(`Due ${exactDay(task.due_on)}`);
-    const near = friendlyDate(task.due_on);
-    if (['Today', 'Tomorrow', 'Yesterday'].includes(near)) parts.push(near);
-  } else {
-    parts.push(`Due ${task.timing_text}`);
+    const day = new Date(`${String(task.due_on).slice(0, 10)}T00:00:00`);
+    if (Number.isNaN(day.getTime())) return '';
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const diff = Math.round((day - today) / 86400000);
+    const sameYear = day.getFullYear() === today.getFullYear();
+    const label = day.toLocaleDateString(undefined, {weekday: 'short', day: 'numeric', month: 'short', ...(sameYear ? {} : {year: 'numeric'})});
+    if (diff === 0) return 'Due today';
+    if (diff === 1) return 'Due tomorrow';
+    if (diff === -1) return 'Overdue since yesterday';
+    return diff < 0 ? `Overdue by ${-diff} days` : `Due ${label}`;
   }
-  if (task.timing_text && task.due_on && task.timing_anchor) {
-    parts.push(`“${task.timing_text}” written ${exactDay(task.timing_anchor)}`);
-  }
-  if (task.timing_text && !task.timing_confirmed) parts.push('needs confirmation');
-  return parts.join(' · ');
+  return task.timing_text ? `Due ${task.timing_text}` : '';
 }
 
 // Tasks can be ordered by due date (soonest first, undated last) or by when they were created
@@ -2591,38 +2590,22 @@ function renderTask(task) {
   head.append(title, prio);
   body.append(head);
 
-  // Where the task came from, by the note's own name; a tap opens that note.
-  const sourceList = task.sources || [];
-  if (sourceList.length) {
-    const sources = document.createElement('p');
-    sources.className = 'task-desc task-source';
-    sources.append('From: ');
-    sourceList.slice(0, 2).forEach((src, i) => {
-      if (i) sources.append(', ');
-      const link = document.createElement('button');
-      link.type = 'button';
-      link.className = 'ghost source-link';
-      link.textContent = src.label;
-      link.addEventListener('click', e => { e.stopPropagation(); openNoteById(src.id, link); });
-      sources.append(link);
-    });
-    if (sourceList.length > 2) sources.append(` and ${sourceList.length - 2} more`);
-    body.append(sources);
-  }
-
   const foot = document.createElement('div');
   foot.className = 'task-foot';
   const due = document.createElement('span');
   due.className = 'task-due';
   due.textContent = taskDueText(task);
+  if (task.due_on) due.title = `Due ${exactDay(task.due_on)}`;
+  if (due.textContent.startsWith('Overdue')) root.dataset.overdue = 'true';
   const info = taskStatusInfo(task);
   const statePill = document.createElement('span');
   statePill.className = `state-pill ${info.tone}`;
   statePill.textContent = info.label;
   // "Open" is the normal state and says nothing; only unusual states (snoozed, overdue, done) get a label
-  foot.append(due);
-  if (info.label !== 'Open') foot.append(statePill);
-  body.append(foot);
+  if (due.textContent) foot.append(due);
+  // the due line already says "Overdue by …", so the pill would only repeat it
+  if (info.label !== 'Open' && !(info.label === 'Overdue' && due.textContent.startsWith('Overdue'))) foot.append(statePill);
+  if (foot.children.length) body.append(foot);
 
   if (task.status === 'open') {
     actions.append(
@@ -3697,12 +3680,6 @@ document.getElementById('askTry')?.addEventListener('click', event => {
   document.getElementById('askForm').requestSubmit();
 });
 loadAskWelcome();
-// The composer lives at the bottom of the screen. Views animate in with a transform, which would pin a
-// fixed element to the view instead of the screen, so it sits directly in <body> and shows on Ask only.
-(function dockAskComposer() {
-  const dock = document.querySelector('#view-ask .ask-dock');
-  if (dock) document.body.append(dock);
-})();
 
 const KIND_NAMES = {text: 'Note', url: 'Link', pdf: 'PDF', image: 'Image', voice: 'Voice'};
 
@@ -3773,7 +3750,14 @@ function chatTurnShell(message) {
   while (root.querySelectorAll('.chat-turn').length >= CHAT_TURNS_SHOWN) root.querySelector('.chat-turn').remove();
   const turn = document.createElement('div');
   turn.className = 'chat-turn';
-  turn.innerHTML = `<div class="chat-you-row"><p class="chat-you">${esc(message)}</p></div><div class="chat-reply"><p class="chat-intent" hidden></p><div class="chat-body"><p class="mini-label chat-thinking">Thinking…</p></div></div>`;
+  turn.innerHTML = `<div class="chat-you-row"><p class="chat-you">${esc(message)}</p></div><div class="chat-reply"><p class="chat-intent" hidden></p><div class="chat-body"><p class="chat-thinking"><span class="ct-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="ct-hint">Reading your notes…</span></p></div></div>`;
+  const hints = ['Reading your notes…', 'Checking your tasks…', 'Putting it together…'];
+  let h = 0;
+  const cycle = setInterval(() => {
+    const hint = turn.querySelector('.ct-hint');
+    if (!hint) { clearInterval(cycle); return; }
+    hint.textContent = hints[++h % hints.length];
+  }, 1100);
   root.append(turn);
   document.getElementById('view-ask').classList.add('has-chat');
   scrollChatToEnd();
@@ -3832,7 +3816,7 @@ function chatAnswerHtml(a) {
     .map(n => `<p class="mini-label chat-note" role="note">${esc(n)}</p>`).join('');
   return `<p class="answer-text">${esc(text)}</p>${notices}
     ${cites.length ? `<details class="chat-src"><summary>${cites.length} source${cites.length > 1 ? 's' : ''}</summary>
-      ${cites.map(c => `<div class="conn-note"><span>${esc(c.title)}</span><small>${esc(friendlyDate(c.created_at))}${c.page ? ` · page ${c.page}` : ''}</small></div>`).join('')}
+      ${cites.map(c => `<button type="button" class="ghost conn-note chat-src-item" data-item="${Number(c.item_id)}"><span>${esc(c.title)}</span><small>${esc(friendlyDate(c.created_at))}${c.page ? ` · page ${c.page}` : ''}</small></button>`).join('')}
     </details>` : ''}`;
 }
 
@@ -3867,10 +3851,10 @@ function renderChatReply(body, message, data, past = {}) {
       });
     }
     const settle = () => options && options.remove();
-    const yes = actionButton(CONFIRM_LABELS[p.type] || 'Yes', 'btn-shiny', async () => {
+    const yes = actionButton(CONFIRM_LABELS[p.type] || 'Yes', 'ghost chat-btn', async () => {
       if (await confirmProposal(send(), actions)) settle();
     });
-    const no = actionButton('Not now', 'ghost chat-dismiss', () => {
+    const no = actionButton('Not now', 'ghost chat-btn', () => {
       settle();
       actions.innerHTML = '<span class="mini-label">Okay, nothing changed.</span>';
       keepOutcome(body, 'Okay, nothing changed.');
@@ -3878,11 +3862,9 @@ function renderChatReply(body, message, data, past = {}) {
     actions.append(yes, no);
     if (past.outcome) { settle(); actions.innerHTML = `<span class="mini-label">${esc(past.outcome)}</span>`; return; }
   }
-  // Three weights: the main choice shines, the other real choice is a quiet button, "not now" is just text
-  (data.options || []).forEach((option, i) => {
-    const dismiss = (option.proposal && option.proposal.type === 'ack') || /^not now$/i.test(option.label);
-    const look = dismiss ? 'ghost chat-dismiss' : i === 0 && option.proposal ? 'btn-shiny' : 'secondary';
-    const button = actionButton(option.label, look, () => {
+  // Every choice in a reply looks the same: a soft button that brightens on hover
+  (data.options || []).forEach(option => {
+    const button = actionButton(option.label, 'ghost chat-btn', () => {
       actions.querySelectorAll('button').forEach(b => { b.disabled = true; });
       if (option.proposal) return confirmProposal(option.proposal, actions);
       // "Which task?": the picked task becomes "that", then the same request runs again
@@ -3936,7 +3918,6 @@ async function confirmProposal(proposal, actions) {
 // ---- Chat history: every conversation is kept (privately, on the server) so it can be opened again,
 // searched, renamed or deleted from the sidebar. A chat starts with your first question.
 let currentChatId = null;
-const CHAT_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>';
 const PENCIL_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>';
 const MORE_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="18" cy="12" r="1.4"/></svg>';
 const TRASH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
@@ -4006,10 +3987,8 @@ async function loadChatList() {
     <p class="chat-group">${label}</p>
     ${rows.map(c => `
       <div class="chat-row${c.id === currentChatId ? ' is-active' : ''}" data-id="${Number(c.id)}">
-        <button type="button" class="ghost chat-open" aria-label="Open chat: ${esc(c.title)}">
-          <span class="cr-ic">${CHAT_ICON}</span>
-          <span class="cr-text"><span class="cr-top"><b class="cr-title">${esc(c.title)}</b><time>${esc(chatWhen(c.updated_at))}</time></span>
-          ${c.preview ? `<span class="cr-prev">${esc(c.preview)}</span>` : ''}</span>
+        <button type="button" class="ghost chat-open" aria-label="Open chat: ${esc(c.title)}" title="${esc(c.title)}">
+          <span class="cr-text"><span class="cr-top"><b class="cr-title">${esc(c.title)}</b><time>${esc(chatWhen(c.updated_at))}</time></span></span>
         </button>
         <button type="button" class="ghost cr-more" data-act="menu" aria-label="Chat options" aria-haspopup="menu" title="Options">${MORE_ICON}</button>
       </div>`).join('')}`).join('');
@@ -4171,25 +4150,113 @@ function confirmDeleteChat(row, id) {
   row.querySelector('.cr-keep').focus();
 }
 
-// The composer sits under the conversation column, not under the chats sidebar.
+// On a wide screen the Ask layout fills the screen under the navbar, so the page has nothing to scroll.
+// (The composer needs no positioning: it is sticky at the bottom of the conversation column.)
 function syncAskDock() {
-  const dock = document.querySelector('.ask-dock');
-  const main = document.getElementById('askMain');
-  if (!dock || !main || document.documentElement.dataset.view !== 'ask') return;
-  if (askScroller()) {
-    // the layout fills the screen below the navbar, so the page has nothing to scroll
-    if (window.scrollY) window.scrollTo({top: 0, behavior: 'instant'});
-    const layout = document.querySelector('.ask-layout');
-    layout.style.setProperty('--ask-top', `${Math.round(layout.getBoundingClientRect().top)}px`);
-  }
-  const r = main.getBoundingClientRect();
-  if (!r.width) return;
-  dock.style.left = `${Math.max(0, r.left)}px`;
-  dock.style.right = `${Math.max(0, window.innerWidth - r.right)}px`;
+  if (document.documentElement.dataset.view !== 'ask' || !askScroller()) return;
+  if (window.scrollY) window.scrollTo({top: 0, behavior: 'instant'});
+  // Where the layout starts, measured without the page's entrance animation (offsetTop ignores
+  // transforms), so its height is the same on every visit and the composer never shifts.
+  const layout = document.querySelector('.ask-layout');
+  let top = 0;
+  for (let el = layout; el; el = el.offsetParent) top += el.offsetTop;
+  layout.style.setProperty('--ask-top', `${Math.round(top)}px`);
 }
 window.addEventListener('resize', syncAskDock);
 window.addEventListener('hashchange', () => requestAnimationFrame(() => { syncAskDock(); if (location.hash === '#ask') loadChatList(); }));
 setTimeout(syncAskDock, 300);
+
+// ---- Ask, smoother: a reply appears word by word, each word easing in (a soft fade, a little blur, a small
+// rise) at a calm reading pace; long answers are capped so nobody waits. Then its card, buttons and sources
+// fade in. The animation runs in CSS, so it stays smooth. Skipped for people who prefer less motion.
+const WORD_MS = 45, WORDS_MAX_MS = 2800, WORD_EASE_MS = 520;
+function typeOut(body, done) {
+  const finish = () => { if (done) done(); };
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { finish(); return; }
+  const texts = [...body.querySelectorAll(':scope > .answer-text')];
+  const rest = [...body.children].filter(el => !texts.includes(el));
+  if (!texts.length) { finish(); return; }
+  rest.forEach(el => el.classList.add('is-later'));
+  let i = 0;
+  const next = () => {
+    const p = texts[i++];
+    if (!p) { rest.forEach(el => el.classList.remove('is-later')); finish(); return; }
+    const full = p.textContent;
+    const parts = full.split(/(\s+)/);
+    const count = parts.filter(w => w && !/^\s+$/.test(w)).length;
+    const gap = Math.min(WORD_MS, WORDS_MAX_MS / Math.max(1, count));
+    let n = 0;
+    p.innerHTML = parts.map(w => (!w || /^\s+$/.test(w)) ? esc(w) : `<span class="tw" style="--d:${Math.round(n++ * gap)}ms">${esc(w)}</span>`).join('');
+    setTimeout(() => {
+      if (!p.isConnected) return;
+      p.textContent = full;  // plain text again once it has arrived
+      next();
+    }, Math.round((count - 1) * gap) + WORD_EASE_MS);
+  };
+  next();
+}
+
+// ---- Ask, smarter: after an answer, one or two useful next steps. Only questions it answers well are
+// offered, plus "Open" for the note an answer came from. They sit under the newest reply only.
+function addFollowUps(body, message, data) {
+  document.querySelectorAll('#askOutput .chat-next').forEach(el => el.remove());
+  if (!body.isConnected || data.mode === 'proposal' || (data.options || []).length) return;
+  const asked = message.toLowerCase();
+  const kind = data.intent && data.intent.kind;
+  const picks = [];
+  const cite = data.answer && (data.answer.citations || [])[0];
+  if (cite && cite.item_id) picks.push({label: `Open “${clip(firstWords(cite.title), 32)}”`, note: cite.item_id});
+  if (kind !== 'plan_day' && !/do today/.test(asked)) picks.push({label: 'What should I do today?'});
+  if (kind !== 'overall_status' && !/overall/.test(asked)) picks.push({label: 'How am I doing overall?'});
+  if (!picks.length) return;
+  const row = document.createElement('div');
+  row.className = 'chat-next';
+  picks.slice(0, 2).forEach(p => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'ghost chat-next-btn';
+    b.textContent = p.label;
+    b.addEventListener('click', () => {
+      if (p.note) { openNoteById(p.note, b); return; }
+      row.remove();
+      document.getElementById('askQuestion').value = p.label;
+      document.getElementById('askForm').requestSubmit();
+    });
+    row.append(b);
+  });
+  body.append(row);
+}
+function firstWords(text) { return String(text || '').split('\n')[0].trim(); }
+function clip(text, n) { return text.length > n ? `${text.slice(0, n - 1).replace(/\s+\S*$/, '')}…` : text; }
+
+// Sources in an answer open the note they came from
+document.getElementById('askOutput')?.addEventListener('click', event => {
+  const src = event.target.closest('.chat-src-item');
+  if (src && src.dataset.item) openNoteById(Number(src.dataset.item), src);
+});
+
+// ↑ in an empty composer brings back the last question, to fix or ask again
+document.getElementById('askQuestion')?.addEventListener('keydown', event => {
+  const input = event.currentTarget;
+  if (event.key !== 'ArrowUp' || input.value) return;
+  const last = [...chatHistory].reverse().find(t => t.role === 'user');
+  if (!last) return;
+  event.preventDefault();
+  input.value = last.text;
+  requestAnimationFrame(() => input.setSelectionRange(input.value.length, input.value.length));
+});
+
+// Under the composer: whether answers come from a model or from the built-in rules
+async function showAskEngine() {
+  const foot = document.querySelector('.ask-foot');
+  if (!foot) return;
+  let info;
+  try { info = await fetchJson('/api/privacy', undefined, 'privacy'); } catch { return; }
+  const on = info.ai_configured && info.ai_enabled;
+  const name = info.ai_provider === 'claude' ? 'Claude' : info.ai_provider === 'openai' ? 'OpenAI' : 'AI';
+  foot.innerHTML = `<span class="ask-engine${on ? ' is-on' : ''}" title="${on ? 'A language model writes answers from your notes.' : 'No AI key is set, so answers come from built-in search and rules. Add a key to use a model.'}"><i></i>${on ? `${esc(name)} answers` : 'Built-in answers'}</span> · Only from what you saved. It asks before changing anything.`;
+}
+showAskEngine();
 
 async function sendToAssistant(message) {
   const body = chatTurnShell(message);
@@ -4203,6 +4270,7 @@ async function sendToAssistant(message) {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.detail || 'Unable to answer that.');
     renderChatReply(body, message, data);
+    typeOut(body, () => { addFollowUps(body, message, data); scrollChatToEnd(); });
     scrollChatToEnd();
     setStatus('askStatus', '');
     await keptQuestion;
@@ -5214,3 +5282,154 @@ window.addEventListener('popstate', () => {
   setInterval(check, 30000);
   document.addEventListener('visibilitychange', check);
 })();
+
+// ---- Notifications (the navbar bell): reminders that went off, what is overdue or due today, tasks
+// Organize found, and heads-ups. Built on the server from your own data; "read" is remembered there.
+const ALERT_GROUPS = [
+  ['Reminders', ['reminder']],
+  ['Needs you', ['overdue', 'today']],
+  ['Waiting for you', ['proposal']],
+  ['Heads-up', ['heads-up']]
+];
+const ALERT_ICONS = {
+  reminder: '<path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20a2 2 0 0 0 4 0"/>',
+  overdue: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+  today: '<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/>',
+  proposal: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
+  'heads-up': '<path d="M12 4a6 6 0 0 0-3.5 10.9V17h7v-2.1A6 6 0 0 0 12 4z"/><path d="M10 20h4"/>'
+};
+let alertsState = {items: [], unread: 0};
+
+function alertWhen(alert) {
+  if (alert.kind !== 'reminder') return '';
+  const mins = Math.round((Date.now() - new Date(alert.when).getTime()) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.round(mins / 60);
+  return hours < 24 ? `${hours} h ago` : `${Math.round(hours / 24)} d ago`;
+}
+
+function renderAlerts() {
+  const badge = document.getElementById('bellBadge');
+  const list = document.getElementById('bellList');
+  if (!badge || !list) return;
+  const {items, unread} = alertsState;
+  badge.hidden = !unread;
+  badge.textContent = unread > 9 ? '9+' : String(unread);
+  document.getElementById('bellButton').setAttribute('aria-label', unread ? `Notifications, ${unread} new` : 'Notifications');
+  document.getElementById('bellReadAll').hidden = !unread;
+  if (!items.length) {
+    list.innerHTML = `<div class="bp-empty"><span class="bp-empty-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg></span>
+      <b>You’re all caught up</b><small>Reminders and anything due will show up here.</small></div>`;
+    return;
+  }
+  list.innerHTML = ALERT_GROUPS.map(([label, kinds]) => {
+    const rows = items.filter(a => kinds.includes(a.kind));
+    if (!rows.length) return '';
+    return `<p class="bp-group">${label}</p>${rows.map(a => `
+      <div class="bp-row${a.read ? '' : ' is-new'}" data-key="${esc(a.key)}" data-go="${esc(a.go)}" role="button" tabindex="0">
+        <span class="bp-ic bp-${esc(a.kind)}"><svg viewBox="0 0 24 24" aria-hidden="true">${ALERT_ICONS[a.kind] || ''}</svg></span>
+        <span class="bp-text"><b>${esc(a.title)}</b><small>${esc(a.detail)}${alertWhen(a) ? ` · ${esc(alertWhen(a))}` : ''}</small></span>
+        ${a.task_id ? `<button type="button" class="ghost bp-done" data-task="${Number(a.task_id)}" aria-label="Mark “${esc(a.title)}” done" title="Mark done"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg></button>` : ''}
+        ${a.read ? '' : '<i class="bp-dot" aria-hidden="true"></i>'}
+      </div>`).join('')}`;
+  }).join('');
+}
+
+async function loadAlerts() {
+  let data;
+  try { data = await fetchJson('/api/alerts', undefined, 'alerts'); } catch { return; }
+  const before = alertsState.unread;
+  alertsState = data;
+  renderAlerts();
+  if (data.unread > before) {
+    const bell = document.getElementById('bellButton');
+    bell.classList.remove('ring');
+    void bell.offsetWidth;  // restart the little ring
+    bell.classList.add('ring');
+  }
+}
+
+async function markAlertsRead(body) {
+  try {
+    alertsState = await fetchJson('/api/alerts/read', {
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+    }, 'alerts');
+    renderAlerts();
+  } catch { /* stays unread; nothing else depends on it */ }
+}
+
+function placeBellPanel() {
+  const panel = document.getElementById('bellPanel');
+  const r = document.getElementById('bellButton').getBoundingClientRect();
+  const width = Math.min(380, window.innerWidth - 24);
+  panel.style.width = `${width}px`;
+  panel.style.left = `${Math.max(12, Math.min(r.right - width, window.innerWidth - width - 12))}px`;
+  if (r.top > window.innerHeight / 2) { panel.style.top = 'auto'; panel.style.bottom = `${window.innerHeight - r.top + 10}px`; }
+  else { panel.style.bottom = 'auto'; panel.style.top = `${r.bottom + 12}px`; }
+}
+
+function toggleBell(open) {
+  const panel = document.getElementById('bellPanel');
+  const button = document.getElementById('bellButton');
+  if (!panel) return;
+  const show = open === undefined ? panel.hidden : open;
+  panel.hidden = !show;
+  button.setAttribute('aria-expanded', String(show));
+  if (show) { placeBellPanel(); loadAlerts(); }
+}
+
+(function wireBell() {
+  const button = document.getElementById('bellButton');
+  const panel = document.getElementById('bellPanel');
+  if (!button || !panel) return;
+  button.addEventListener('click', event => { event.stopPropagation(); toggleBell(); });
+  button.addEventListener('animationend', () => button.classList.remove('ring'));
+  document.getElementById('bellReadAll').addEventListener('click', () => markAlertsRead({all: true}));
+  panel.addEventListener('click', async event => {
+    event.stopPropagation();
+    const done = event.target.closest('.bp-done');
+    if (done) {
+      const id = Number(done.dataset.task);
+      done.disabled = true;
+      try {
+        await fetchJson(`/api/tasks/${id}/complete`, {method: 'POST'}, 'Unable to complete the task.');
+        offerUndo('Marked done.', () => undoTask(id).then(loadAlerts));
+        loadTasks({quiet: true});
+        loadAttention({quiet: true});
+      } catch { done.disabled = false; }
+      loadAlerts();
+      return;
+    }
+    const row = event.target.closest('.bp-row');
+    if (!row) return;
+    if (row.classList.contains('is-new')) markAlertsRead({keys: [row.dataset.key]});
+    toggleBell(false);
+    location.hash = `#${row.dataset.go}`;
+  });
+  panel.addEventListener('keydown', event => {
+    const row = event.target.closest('.bp-row');
+    if (row && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); row.click(); }
+  });
+  document.addEventListener('click', event => { if (!panel.hidden && !panel.contains(event.target)) toggleBell(false); });
+  document.addEventListener('keydown', event => { if (event.key === 'Escape' && !panel.hidden) { toggleBell(false); button.focus(); } });
+  window.addEventListener('resize', () => { if (!panel.hidden) placeBellPanel(); });
+  window.addEventListener('focus', loadAlerts);
+  window.addEventListener('hashchange', () => setTimeout(loadAlerts, 400));
+  setInterval(loadAlerts, 60000);
+  loadAlerts();
+})();
+
+// The mouse wheel over the navbar, the notifications panel or a small menu never scrolls the page
+// behind it. A list inside that can scroll (the notifications) scrolls on its own, and stops at its ends.
+document.addEventListener('wheel', event => {
+  const zone = event.target.closest && event.target.closest('.sidebar, .bell-panel, .chat-menu, .pick-layer, .account-pop');
+  if (!zone) return;
+  for (let el = event.target; el && el !== zone.parentElement; el = el.parentElement) {
+    if (el.scrollHeight <= el.clientHeight + 1 || !/(auto|scroll)/.test(getComputedStyle(el).overflowY)) continue;
+    const canMove = event.deltaY < 0 ? el.scrollTop > 0 : el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+    if (canMove) { event.stopPropagation(); return; }  // this list scrolls; the page does not
+  }
+  event.preventDefault();
+  event.stopPropagation();
+}, {capture: true, passive: false});

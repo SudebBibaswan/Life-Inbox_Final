@@ -588,6 +588,8 @@ def test_non_local_without_session_fails_closed(app_env, monkeypatch):
         ("POST", "/api/items/1/back-on", None),
         ("POST", "/api/items/1/transcribe", None),
         ("GET", "/api/auth/me", None),
+        ("GET", "/api/alerts", None),
+        ("POST", "/api/alerts/read", {"all": True}),
         ("GET", "/api/chats", None),
         ("POST", "/api/chats", {"title": "anonymous"}),
         ("GET", "/api/chats/1", None),

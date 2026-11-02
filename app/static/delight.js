@@ -58,7 +58,7 @@
     el.innerHTML = '<span class="toast-icon">' + ICONS[kind] + '</span><span class="toast-text"></span>' +
       (hasAction ? '<button type="button" class="toast-action"></button><span class="toast-timer"></span>' : '');
     el.querySelector('.toast-text').textContent = message;
-    const life = hasAction ? (opts.duration || 6000) : (kind === 'error' ? 5200 : 3000);
+    const life = hasAction ? (opts.duration || 4500) : (kind === 'error' ? 5200 : 3000);
     let closed = false;
     let acted = false;
     let timer = setTimeout(close, life);
@@ -71,7 +71,7 @@
       const at = undoable.indexOf(fire);
       if (at >= 0) undoable.splice(at, 1);
       el.classList.add('out');
-      setTimeout(function () { el.remove(); }, 380);
+      setTimeout(function () { el.remove(); }, 240);
     }
     function fire() {
       if (closed) return;
@@ -88,7 +88,7 @@
       if (opts.undoable !== false) undoable.push(fire); // only real Undo offers answer Cmd/Ctrl+Z
       // Hovering keeps the toast open so there is time to reach the button
       el.addEventListener('mouseenter', function () { clearTimeout(timer); el.classList.add('paused'); });
-      el.addEventListener('mouseleave', function () { el.classList.remove('paused'); timer = setTimeout(close, 1800); });
+      el.addEventListener('mouseleave', function () { el.classList.remove('paused'); timer = setTimeout(close, 1200); });
     } else {
       el.addEventListener('click', close);
     }

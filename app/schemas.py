@@ -310,6 +310,13 @@ class ChatOutcome(BaseModel):
     outcome: str = Field(min_length=1, max_length=400)
 
 
+class AlertsRead(BaseModel):
+    """Mark notifications as read: these keys, or everything shown right now."""
+
+    keys: List[str] = Field(default_factory=list, max_length=100)
+    all: bool = False
+
+
 class CalendarPreviewRequest(BaseModel):
     task_id: int
     title: Optional[str] = Field(default=None, max_length=200)

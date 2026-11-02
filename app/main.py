@@ -139,6 +139,7 @@ from app.schemas import (
     TaskReminderRequest,
     CaptureTaskRequest,
     ProposalDecision,
+    AlertsRead,
     ChatCreate,
     ChatMessageIn,
     ChatOutcome,
@@ -1347,6 +1348,62 @@ def snooze_task(task_id: int, payload: TaskSnoozeRequest):
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found.")
     return task
+
+
+# ---- Notifications (the navbar bell): what needs you now, built from your own tasks and notes ----
+ALERTS_READ_KEY = "alerts_read"
+ALERTS_READ_KEEP = 400
+
+
+def _read_alert_keys() -> list[str]:
+    from app.database import get_preference_value
+
+    try:
+        keys = json.loads(get_preference_value(ALERTS_READ_KEY) or "[]")
+    except ValueError:
+        keys = []
+    return [str(k) for k in keys if isinstance(k, str)]
+
+
+def _current_alerts() -> list[dict]:
+    from datetime import datetime as _dt, timezone as _tz
+
+    from app.attention.alerts import build_alerts
+    from app.attention.dates import today_in_configured_tz
+    from app.attention.headsup import build_heads_up
+    from app.notifications import current_settings
+    from app.reminders import reminder_log
+
+    today = today_in_configured_tz()
+    tasks = list_tasks_from_db("all")
+    settings = current_settings()
+    heads = []
+    if settings["heads_up"]:
+        heads = build_heads_up(list_items_from_db(limit=None), tasks, today=today)["heads_up"][: settings["heads_up_max"]]
+    return build_alerts(
+        tasks=tasks, reminders=reminder_log(), proposals=list_task_proposals(), heads_up=heads,
+        now=_dt.now(_tz.utc), today=today,
+    )
+
+
+@app.get("/api/alerts")
+def alerts_feed():
+    from app.attention.alerts import with_read_state
+
+    return with_read_state(_current_alerts(), set(_read_alert_keys()))
+
+
+@app.post("/api/alerts/read")
+def mark_alerts_read(payload: AlertsRead):
+    from app.attention.alerts import with_read_state
+    from app.database import set_preference
+
+    alerts = _current_alerts()
+    shown = {a["key"] for a in alerts}
+    newly = shown if payload.all else {k for k in payload.keys if k in shown}
+    kept = [k for k in _read_alert_keys() if k not in newly] + sorted(newly)
+    set_preference(ALERTS_READ_KEY, json.dumps(kept[-ALERTS_READ_KEEP:]), "Read notifications", "settings")
+    return with_read_state(alerts, set(kept))
 
 
 # ---- Ask conversations: kept per person, opened again from the sidebar, renamed or deleted ----
