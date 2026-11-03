@@ -2552,8 +2552,9 @@ async function checkReminders() {
     fired[task.id] = task.reminder_at;
     if (now - due > 86400000) continue; // long past: do not replay old reminders
     if (window.lifeInboxToast) {
-      window.lifeInboxToast(`Reminder: ${task.text}`, 'success', {
-        actionLabel: 'View', duration: 12000, onAction: () => { location.hash = '#tasks'; }
+      // short and quick: the bell, a few words of the task, View
+      window.lifeInboxToast(clip(String(task.text), 36), 'reminder', {
+        actionLabel: 'View', duration: 5000, undoable: false, onAction: () => { location.hash = '#tasks'; }
       });
     }
     if (notifySettings.browser && 'Notification' in window && Notification.permission === 'granted') {
@@ -5503,8 +5504,14 @@ function toggleBell(open) {
   const show = open === undefined ? panel.hidden : open;
   panel.hidden = !show;
   button.setAttribute('aria-expanded', String(show));
-  if (show) { placeBellPanel(); loadAlerts(); }
+  if (show) {
+    // only one menu at a time: the account menu (or any other) closes as this opens
+    document.dispatchEvent(new CustomEvent('popup:open', {detail: 'bell'}));
+    placeBellPanel();
+    loadAlerts();
+  }
 }
+document.addEventListener('popup:open', event => { if (event.detail !== 'bell') toggleBell(false); });
 
 (function wireBell() {
   const button = document.getElementById('bellButton');
@@ -5550,7 +5557,7 @@ function toggleBell(open) {
 // The mouse wheel over the navbar, the notifications panel or a small menu never scrolls the page
 // behind it. A list inside that can scroll (the notifications) scrolls on its own, and stops at its ends.
 document.addEventListener('wheel', event => {
-  let zone = event.target.closest && event.target.closest('.sidebar, .bell-panel, .chat-menu, .pick-layer, .account-pop, .ia-layer, .note-sheet, .img-viewer');
+  let zone = event.target.closest && event.target.closest('.sidebar, .bell-panel, .chat-menu, .pick-layer, .account-pop, .ia-layer, .note-sheet, .img-viewer, .cop-panel');
   // Ask on a wide screen fills the screen: its chat list and conversation scroll, the page never does
   if (!zone && askScroller()) zone = event.target.closest && event.target.closest('.ask-layout');
   if (!zone) return;

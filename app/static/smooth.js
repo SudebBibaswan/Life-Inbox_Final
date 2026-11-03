@@ -55,6 +55,39 @@
     }
   }, {passive: false});
 
+  // ---- The same glide inside small scrolling panels (notifications, the copilot, the chats list).
+  // It runs before the page's wheel guards, and only while the list can still move that way; at an end the
+  // wheel is left to them (so the page behind never scrolls).
+  const INNER = '.bp-list, .cop-body, .ask-side-list';
+  const INNER_EASE = 0.16;
+  const glides = new WeakMap();
+  function glide(box, g) {
+    const now = performance.now();
+    const dt = Math.min(64, now - g.last);
+    g.last = now;
+    g.current += (g.target - g.current) * (1 - Math.pow(1 - INNER_EASE, dt / 16.667));
+    if (Math.abs(g.target - g.current) < 0.35) g.current = g.target;
+    box.scrollTop = g.current;
+    if (g.current === g.target) { g.running = false; return; }
+    requestAnimationFrame(() => glide(box, g));
+  }
+  window.addEventListener('wheel', function (e) {
+    if (e.defaultPrevented || e.ctrlKey || e.metaKey || !fine.matches || calm.matches || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+    const box = e.target.closest && e.target.closest(INNER);
+    if (!box || box.scrollHeight <= box.clientHeight + 1) return;
+    let g = glides.get(box);
+    if (!g) { g = {current: box.scrollTop, target: box.scrollTop, running: false, last: 0}; glides.set(box, g); }
+    if (!g.running) g.current = g.target = box.scrollTop;
+    const max = box.scrollHeight - box.clientHeight;
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? box.clientHeight : 1;
+    const next = Math.max(0, Math.min(max, g.target + e.deltaY * unit));
+    if (next === g.target && !g.running) return;  // at the end already: the page's guard keeps the page still
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    g.target = next;
+    if (!g.running) { g.running = true; g.last = performance.now(); requestAnimationFrame(() => glide(box, g)); }
+  }, {passive: false, capture: true});
+
   // Anything else that moves the page (keys, scrollbar, a link, switching screens) takes over at once
   window.addEventListener('scroll', function () {
     if (!running) { current = target = window.scrollY; return; }

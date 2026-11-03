@@ -106,36 +106,18 @@
             </div>
             <div class="acct-section">
               <div class="acct-label">Your data</div>
-              <div class="acct-row" title="Download everything you saved">
+              <a class="acct-item" href="/api/export?format=markdown" download title="Every note as readable text">
                 <span class="acct-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg></span>
-                <span class="acct-text">
-                  <b>Export</b>
-                  <small>Download everything you saved</small>
-                  <span class="acct-chips">
-                    <a class="acct-chip" href="/api/export?format=json" download>JSON</a>
-                    <a class="acct-chip" href="/api/export?format=markdown" download>Markdown</a>
-                  </span>
-                </span>
-              </div>
-              <div class="acct-row" title="Bring in a Life Inbox JSON backup, or .md / .txt notes">
-                <span class="acct-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 19h14"/></svg></span>
-                <span class="acct-text">
-                  <b>Import</b>
-                  <small>Bring in a Life Inbox JSON backup, or .md / .txt notes</small>
-                  <span class="acct-chips">
-                    <button type="button" class="acct-chip" id="importButton">Choose files</button>
-                    <input type="file" id="importFile" accept=".json,.md,.txt,text/markdown,text/plain,application/json" multiple hidden />
-                  </span>
-                </span>
-              </div>
-              <div class="acct-row" title="Drag the button to your bookmarks bar to save any page">
+                <span class="acct-item-text">Export notes</span><span class="acct-hint">.md</span>
+              </a>
+              <a class="acct-item" href="/api/export?format=json" download title="A full backup: notes, tasks and topics">
+                <span class="acct-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="3"/><path d="M8 10h8M8 14h5"/></svg></span>
+                <span class="acct-item-text">Download a backup</span><span class="acct-hint">.json</span>
+              </a>
+              <a class="acct-item acct-drag" id="bookmarkletLink" href="#" draggable="true" title="Drag this to your bookmarks bar, then click it on any page to save that page">
                 <span class="acct-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h10v16l-5-3.5L7 20V4z"/></svg></span>
-                <span class="acct-text">
-                  <b>Save a page</b>
-                  <small>Drag this to your bookmarks bar</small>
-                  <span class="acct-chips"><a class="acct-chip acct-drag" id="bookmarkletLink" href="#" draggable="true" title="Drag me to your bookmarks bar">＋ Life Inbox</a></span>
-                </span>
-              </div>
+                <span class="acct-item-text">Save web pages</span><span class="acct-hint">Drag</span>
+              </a>
             </div>
             <div class="account-actions">
               <a id="openSettingsButton" class="ghost acct-link" data-icon="sliders" href="#settings" onclick="document.getElementById('accountPop').hidden = true">Settings</a>
@@ -471,7 +453,16 @@
         <div class="ask-dock">
           <form id="askForm" class="ask-form ask-composer" onsubmit="askInbox(event)">
             <label for="askQuestion" class="sr">Question</label>
-            <input id="askQuestion" type="search" maxlength="500" autocomplete="off" placeholder="Ask or tell it anything…" required />
+            <span class="ask-input-wrap">
+              <input id="askQuestion" type="search" maxlength="500" autocomplete="off" placeholder="Ask or tell it anything…" required />
+              <!-- While you speak: soft bars, how long, and × to throw it away. It sits over the box, so nothing moves. -->
+              <span class="ask-voice" id="askVoice" aria-live="polite">
+                <span class="av-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+                <span class="av-text" id="askVoiceText">Listening…</span>
+                <span class="av-time" id="askVoiceTime" aria-hidden="true"></span>
+                <button type="button" class="ghost av-cancel" id="askVoiceCancel" aria-label="Cancel" title="Cancel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+              </span>
+            </span>
             <div class="ask-tools">
               <div class="ask-scope" id="askScope" hidden>
                 <span class="ask-scope-text"></span>
@@ -479,6 +470,7 @@
                   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
                 </button>
               </div>
+              <button type="button" class="ghost ask-mic" id="askMic" aria-label="Speak" title="Speak" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>
               <button type="submit" id="askButton" class="btn-shiny">Ask</button>
             </div>
           </form>
@@ -724,10 +716,51 @@
     </div>
   </div>
 
+  <!-- Copilot: say (or type) what you want; it makes notes, tasks and reminders, opens notes and pages -->
+  <button type="button" class="ghost cop-orb" id="copOrb" aria-label="Copilot" aria-expanded="false" aria-controls="copPanel" title="Copilot (⌘J)">
+    <span class="cop-orb-glow" aria-hidden="true"></span>
+    <span class="cop-orb-label" aria-hidden="true">Copilot<kbd>⌘J</kbd></span>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg>
+  </button>
+  <section class="cop-panel" id="copPanel" role="dialog" aria-modal="false" aria-labelledby="copTitle" hidden>
+    <header class="cop-head">
+      <span class="cop-title" id="copTitle"><span class="cop-spark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 3v4M17 5h4"/></svg></span>Copilot</span>
+      <span class="cop-head-actions">
+        <button type="button" class="ghost cop-icon" id="copSpeak" aria-pressed="true" aria-label="Read replies aloud" title="Read replies aloud"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10v4h4l5 4V6L8 10z"/><path class="cop-wave" d="M16 9.5a3.5 3.5 0 0 1 0 5M18.5 7a7 7 0 0 1 0 10"/></svg></button>
+        <button type="button" class="ghost cop-icon" id="copClose" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+      </span>
+    </header>
+    <div class="cop-body" id="copBody">
+      <div class="cop-hello" id="copHello">
+        <p class="cop-hi" id="copHi">How can I help?</p>
+        <div class="cop-try" id="copTry">
+          <button type="button" class="ghost cop-chip">Remind me at 5pm to call Papa</button>
+          <button type="button" class="ghost cop-chip">Open my Goa notes</button>
+        </div>
+      </div>
+      <div class="cop-log" id="copLog" aria-live="polite"></div>
+    </div>
+    <div class="cop-live" id="copLive" aria-live="polite">
+      <span class="cop-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
+      <span class="cop-heard" id="copHeard">Listening…</span>
+      <span class="cop-clock" id="copClock" aria-hidden="true"></span>
+      <button type="button" class="ghost cop-live-btn cop-cancel" id="copCancel" aria-label="Cancel" title="Cancel"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
+      <button type="button" class="ghost cop-live-btn cop-done" id="copDone">Done</button>
+    </div>
+    <form class="cop-form" id="copForm" autocomplete="off">
+      <button type="button" class="ghost cop-mic" id="copMic" aria-label="Speak" title="Speak"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21"/></svg></button>
+      <input id="copText" type="text" maxlength="500" placeholder="Ask or tell me anything" aria-label="Tell the copilot" />
+      <button type="submit" class="ghost cop-send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+    </form>
+    <p class="cop-foot" id="copFoot"></p>
+  </section>
+
   <script src="/static/pagination_state.js"></script>
   <script src="/static/app.js"></script>
   <script src="/static/spelling.js"></script>
   <script src="/static/writing.js"></script>
+  <script src="/static/voice.js"></script>
+  <script src="/static/copilot.js"></script>
   <script src="/static/nav.js"></script>
   <script src="/static/auth_ui.js"></script>
   <script src="/static/delight.js"></script>

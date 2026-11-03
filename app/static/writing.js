@@ -154,15 +154,22 @@
             last = {start: from, original: head.slice(from), fixed: '', boundary, doubled: true};
             say(`Removed the second “${word}” · Backspace to undo`);
           } else {
-            const fixed = model.speller.correct(word, {prev, sentenceStart: !before.trim() || /[.!?\n]\s*$/.test(before)});
-            if (fixed) {
-              replace(start, pos - 1, fixed);
-              const caret = start + fixed.length + 1;
-              ta.setSelectionRange(caret, caret);
+            // Worked out just after this keystroke is drawn, so typing never waits on it. It is applied only if
+            // the word is still there as typed; anything typed meanwhile stays, and the cursor moves with it.
+            const sentenceStart = !before.trim() || /[.!?\n]\s*$/.test(before);
+            setTimeout(() => {
+              const fixed = model.speller.correct(word, {prev, sentenceStart});
+              if (!fixed || ta.value.slice(start, start + word.length + 1) !== word + boundary) return;
+              const caretWas = ta.selectionStart, endWas = ta.selectionEnd;
+              const shift = fixed.length - word.length;
+              replace(start, start + word.length, fixed);
+              const at = c => (c > start + word.length ? c + shift : c);
+              ta.setSelectionRange(at(caretWas), at(endWas));
               last = {start, original: word, fixed, boundary};
               flashed = {start, end: start + fixed.length};
               say(`“${word}” → “${fixed}” · Backspace to undo`);
-            }
+              render();
+            }, 0);
           }
         }
       }

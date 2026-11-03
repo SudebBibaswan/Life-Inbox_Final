@@ -460,6 +460,22 @@ class AssistantRequest(BaseModel):
     history: List[AssistantTurn] = Field(default_factory=list, max_length=12)
 
 
+class CopilotRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message: str = Field(min_length=2, max_length=500)
+    history: List[AssistantTurn] = Field(default_factory=list, max_length=12)
+    tz: Optional[str] = Field(default=None, max_length=64, pattern=r"^[A-Za-z_]+(?:/[A-Za-z0-9_+-]+){0,2}$")
+    request_id: Optional[str] = Field(default=None, pattern=r"^[A-Za-z0-9_-]{8,64}$")
+
+
+class CopilotUndo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: List[int] = Field(default_factory=list, max_length=5)
+    tasks: List[int] = Field(default_factory=list, max_length=5)
+
+
 ProposalType = Literal["create_task", "task_from_note", "reschedule", "complete", "save_preference", "save_note", "ack"]
 
 

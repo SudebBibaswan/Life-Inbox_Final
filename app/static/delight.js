@@ -42,12 +42,13 @@
   const toasts = document.getElementById('toasts');
   const ICONS = {
     success: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>',
-    error: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5M12 16.5v.01"/><circle cx="12" cy="12" r="9"/></svg>'
+    error: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5M12 16.5v.01"/><circle cx="12" cy="12" r="9"/></svg>',
+    reminder: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16v-5a6 6 0 1 1 12 0v5l1.5 2h-15L6 16zM10 20a2 2 0 0 0 4 0"/></svg>'
   };
   const undoable = [];   // newest last: what Ctrl/Cmd+Z will undo
   function toast(message, kind, opts) {
     if (!toasts || !message) return;
-    kind = kind === 'error' ? 'error' : 'success';
+    kind = kind === 'error' ? 'error' : kind === 'reminder' ? 'reminder' : 'success';
     opts = opts || {};
     const hasAction = Boolean(opts.actionLabel && opts.onAction);
     haptic(kind);

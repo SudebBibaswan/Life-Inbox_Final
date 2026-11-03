@@ -1,0 +1,4 @@
+# Optional: speech to text on this computer for the copilot (nothing is sent anywhere).
+# The first command downloads the Whisper "small" model (about 480 MB) from Hugging Face, once.
+faster-whisper==1.2.1
+av==15.1.0

@@ -48,3 +48,16 @@ def test_their_own_words_win_and_case_is_kept():
     mine = {"rohan": {"form": "Rohan", "n": 3}}
     assert correct([["rohna", None], ["MEETTING", None]], mine=mine) == ["Rohan", None]
     assert correct([["Meetting", {"sentenceStart": True}]]) == ["Meeting"]
+
+
+def test_harder_typos_far_keys_stray_keys_and_joined_words():
+    # two slips with a far key ("tomoorwo"), keys hit by accident at the end, and two words with no space
+    assert correct([["tomoorwo", {"sentenceStart": True}], ["dinnersfss", None], ["badmintonn", None],
+                    ["notesapp", None], ["apointmnet", None]]) == ["tomorrow", "dinners", "badminton", "notes app", "appointment"]
+    # a tail that could be a real word is never thrown away, and long unknown words are left alone
+    assert correct([["meetingtomorrow", None], ["screenshotting", None], ["zamindari", None]]) == [None, None, None]
+
+
+def test_a_misspelling_in_your_own_notes_does_not_block_the_fix():
+    mine = {"tommorow": {"form": "tommorow", "n": 3}, "tomorrow": {"form": "tomorrow", "n": 2}}
+    assert correct([["tomoorwo", None], ["tommorow", None]], mine=mine) == ["tomorrow", "tomorrow"]

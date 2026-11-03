@@ -353,7 +353,9 @@
   function setPop(open) {
     accountPop.hidden = !open;
     accountToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) document.dispatchEvent(new CustomEvent('popup:open', {detail: 'account'}));  // one menu at a time
   }
+  document.addEventListener('popup:open', function (e) { if (e.detail !== 'account' && !accountPop.hidden) setPop(false); });
   accountToggle.addEventListener('click', function (e) { e.stopPropagation(); setPop(accountPop.hidden); });
   document.addEventListener('click', function (e) {
     if (!accountPop.hidden && !accountPop.contains(e.target)) setPop(false);

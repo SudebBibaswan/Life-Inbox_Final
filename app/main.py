@@ -109,6 +109,8 @@ from app.organizer import MIN_SUMMARY_CHARS, analyze_inbox_with_openai, suggest_
 from app.retrieval.ask import build_grounded_answer
 from app.retrieval.search import search_passages
 from app.schemas import (
+    CopilotRequest,
+    CopilotUndo,
     DisplayNameUpdate,
     NotificationSettings,
     WritingSettings,
@@ -1363,6 +1365,66 @@ def snooze_task(task_id: int, payload: TaskSnoozeRequest):
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found.")
     return task
+
+
+# ---- The copilot: say what you want ("make a note and task", "open my Goa notes", "remind me at 5pm") ----
+@app.post("/api/copilot", dependencies=[Depends(cost_limit("ask"))])
+def copilot(payload: CopilotRequest):
+    from app.copilot import run
+
+    try:
+        return run(
+            payload.message, history=[t.model_dump() for t in payload.history], tz_name=payload.tz,
+            request_id=payload.request_id, preferences=list_preferences(), open_tasks=list_tasks_from_db("open"),
+        )
+    except OwnerRequiredError:
+        raise
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=f"{exc} Nothing was changed.") from exc
+
+
+@app.get("/api/copilot/voice")
+def copilot_voice():
+    """Which engine turns speech into text here ("local", "openai" or None: use the browser). Opening the
+    copilot asks this, which also starts loading the local model so the first command is quick."""
+    from app import speech
+
+    which = speech.engine()
+    if which == "local":
+        speech.warm_up()
+    return {"engine": which}
+
+
+@app.post("/api/copilot/listen", dependencies=[Depends(cost_limit("ask"))])
+async def copilot_listen(file: UploadFile = File(...)):
+    """Speech in, text out, for one copilot command. The audio is not kept."""
+    from app import speech
+    from app.capture.voice_extract import validate_audio_upload
+
+    data = await file.read(speech.MAX_COMMAND_BYTES + 1)
+    if len(data) > speech.MAX_COMMAND_BYTES:
+        raise HTTPException(status_code=413, detail="That was too long. Say one thing at a time.")
+    try:
+        name, mime, _ext = validate_audio_upload(file.filename or "command.webm", file.content_type, data)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        return speech.transcribe(data, filename=name, mime=mime)
+    except LookupError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception("Copilot speech to text failed")
+        raise HTTPException(status_code=502, detail="I couldn't make out the words. Try again, or type it.") from exc
+
+
+@app.post("/api/copilot/undo")
+def copilot_undo(payload: CopilotUndo):
+    """Take back what the copilot just made: its tasks first, then its notes. Only your own."""
+    from app.database import delete_item_from_db, delete_task_from_db
+
+    tasks = sum(1 for t in payload.tasks if delete_task_from_db(t))
+    items = sum(1 for i in payload.items if delete_item_from_db(i))
+    return {"tasks": tasks, "items": items}
 
 
 # ---- Help while writing a note: the next word from your own notes, and autocorrect for clear typos ----

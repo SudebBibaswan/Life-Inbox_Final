@@ -340,6 +340,8 @@ After every capture the app organizes quietly in the background, so a new note l
 
 Image and scanned-PDF text recognition is separate from the API key. It needs the Tesseract program on your computer (on a Mac: `brew install tesseract`); the `pytesseract` package is already in `requirements.txt`. Without Tesseract, an image still uploads and says OCR isn't set up, and a scanned PDF explains why it can't be read yet. Image “vision” (a model describing the picture) is off unless you set `LIFE_INBOX_ENABLE_VISION=1` together with a key.
 
+The Copilot (the round button bottom-right, or ⌘J) understands speech best when Whisper runs on your computer: `pip install -r requirements-voice.txt`. The first spoken command downloads the Whisper "small" model (about 480 MB) once; after that, speech is turned into text in about a second and never leaves the machine. Set `LIFE_INBOX_WHISPER_MODEL=base` for a smaller, quicker, less accurate model. Without it, the Copilot uses OpenAI Whisper when a key is set, or the browser's own speech recognition (which Brave does not offer), and typing always works.
+
 Optional, in the same terminal as Uvicorn:
 
 macOS and Linux:

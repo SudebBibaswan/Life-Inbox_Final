@@ -2944,6 +2944,21 @@ def _items_with_capture_tasks(session, owner_id: int) -> set[int]:
     )
 
 
+def delete_task_from_db(task_id: int) -> bool:
+    """Remove one of this owner's tasks entirely (the copilot's Undo), with its source links and reminder logs."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        task = _owned_task(session, task_id, owner_id)
+        if task is None:
+            return False
+        for model in (TaskSourceItemRecord, ReminderDeliveryRecord, CalendarActionReceiptRecord):
+            for row in session.scalars(select(model).where(model.task_id == task_id)).all():
+                session.delete(row)
+        session.delete(task)
+        session.commit()
+        return True
+
+
 def get_task_for_owner(task_id: int) -> Optional[dict]:
     owner_id = require_owner_id()
     with SessionLocal() as session:

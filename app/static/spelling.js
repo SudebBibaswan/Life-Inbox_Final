@@ -45,8 +45,9 @@
     return tiers;
   }
 
-  // Every word one slip away, with how likely that slip is as a typo (1 = very)
-  function slips(word) {
+  // Every word one slip away, with how likely that slip is as a typo (1 = very). With anyKey, a wrong key
+  // anywhere on the keyboard counts too (rarer, so it weighs little); used only for long words, two slips deep.
+  function slips(word, anyKey = false) {
     const out = new Map();
     const add = (w, weight) => { if (w && (out.get(w) || 0) < weight) out.set(w, weight); };
     for (let i = 0; i < word.length; i++) {
@@ -58,6 +59,7 @@
         const near = NEAR[word[i]] && NEAR[word[i]].has(c);
         const vowels = VOWELS.includes(c) && VOWELS.includes(word[i]);
         if (near || vowels) add(word.slice(0, i) + c + word.slice(i + 1), near ? 0.85 : 0.7);
+        else if (anyKey) add(word.slice(0, i) + c + word.slice(i + 1), 0.45);
       }
     }
     for (let i = 0; i <= word.length; i++) {
@@ -69,7 +71,7 @@
   // Every word two slips away (only for long words, and only real, common words count)
   function twoSlips(word) {
     const out = new Map();
-    for (const [once, w1] of slips(word)) {
+    for (const [once, w1] of slips(word, true)) {   // a far key is allowed for one of the two slips
       for (const [twice, w2] of slips(once)) {
         const weight = w1 * w2 * 0.6;
         if ((out.get(twice) || 0) < weight) out.set(twice, weight);
@@ -87,10 +89,13 @@
    */
   function createSpeller({dict = new Map(), mine = new Map(), next = {}, fixes = {}, keep = []} = {}) {
     const kept = new Set([...keep].map(w => w.toLowerCase()));
+    // A misspelling saved in your notes ("tommorow") is not one of your words
+    mine = new Map([...mine].filter(([w]) => !fixes[w]));
 
     const score = (candidate, prev) => {
       const own = mine.get(candidate);
-      let s = own && own.n >= 2 ? 100 + own.n : TIER_SCORE[dict.get(candidate)] || 0;
+      // your own words win; a real word you use beats a made-up one you use as often
+      let s = own && own.n >= 2 ? 100 + own.n + (dict.has(candidate) ? 20 : 0) : TIER_SCORE[dict.get(candidate)] || 0;
       if (prev && s) {
         const follows = (next[prev] || []).find(([w]) => w.toLowerCase() === candidate);
         if (follows) s += 40;
@@ -114,6 +119,22 @@
       return ranked[0][0];
     };
 
+    const common = w => { const own = mine.get(w); return (own && own.n >= 2) || (dict.get(w) || 9) <= 2; };
+    // "dinnersfss" (a real word, then a few keys hit by accident) -> "dinners";
+    // "notesapp" (two words, no space) -> "notes app"
+    function tidyTail(low) {
+      for (let cut = low.length - 1; cut >= 4 && low.length - cut <= 3; cut--) {
+        const head = low.slice(0, cut), tail = low.slice(cut);
+        const headOk = common(head) || (dict.get(head) === 3 && head.length >= 6);
+        if (!headOk) continue;
+        if (tail.length >= 2 && (common(tail) || dict.has(tail) || kept.has(tail))) return `${head} ${tail}`;
+        // only keys hit by accident are dropped: no vowel in them ("fss"), or one key held down ("sss")
+        if (!/[aeiouy]/.test(tail) || /^(.)\1+$/.test(tail)) return head;
+        return null;
+      }
+      return null;
+    }
+
     /** The corrected word, or null to leave it. sentenceStart: the word starts a sentence (or the note). */
     function correct(word, {prev = '', sentenceStart = false} = {}) {
       if (!word || !/^[A-Za-z][A-Za-z']*$/.test(word)) return null;
@@ -128,7 +149,9 @@
         if (low.length < 4 || dict.has(low) || mine.has(low)) return null;
         prev = (prev || '').toLowerCase();
         fixed = best(slips(low), prev, {commonOnly: low.length < 6});
-        if (!fixed && low.length >= 7) fixed = best(twoSlips(low), prev, {commonOnly: true});
+        // two slips deep only for 7 to 11 letters: longer words would make typing stutter
+        if (!fixed && low.length >= 7 && low.length <= 11) fixed = best(twoSlips(low), prev, {commonOnly: true});
+        if (!fixed && low.length >= 7) fixed = tidyTail(low);
         if (!fixed) return null;
         const own = mine.get(fixed);
         if (own && own.form !== fixed) fixed = own.form;  // a name keeps its capital
