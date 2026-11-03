@@ -80,6 +80,9 @@ def test_alerts_show_what_needs_you_and_read_state_sticks(client):
 
 def test_alerts_respect_the_heads_up_switch(client):
     client.post("/api/auth/dev-login", json={"email": "carol-alerts@example.com"})
+    # heads-ups are off until the person turns them on
+    assert client.get("/api/heads-up").json()["paused"] is True
+    client.put("/api/notifications", json={"heads_up": True})
     note = client.post("/api/items", json={"raw_text": "Rahul hasn't confirmed the dates for the Jaipur trip yet."}).json()
     from app import database as db
 

@@ -308,6 +308,7 @@ def _(x):
 
 @scenario(T, "A deadline in two days is a heads-up; one due today is under Needs you now")
 def _(x):
+    x.c.put("/api/notifications", json={"heads_up": True})  # heads-ups are opt-in
     x.task("send the report in 2 days")
     x.task("pay the electricity bill today")
     heads = [h["short"] for h in x.c.get("/api/heads-up").json()["heads_up"]]

@@ -14,7 +14,7 @@ from datetime import datetime, time
 from typing import Optional
 
 DEFAULTS = {
-    "heads_up": True,
+    "heads_up": False,  # proactive suggestions are opt-in: the person turns them on
     "heads_up_max": 6,
     "quiet_start": None,
     "quiet_end": None,

@@ -356,3 +356,22 @@ def test_someone_elses_note_is_never_found(client):
     assert "found" not in reply and "odessy" not in str(reply).lower()
     note = client.post("/api/items", json={"raw_text": "bob's own note"}).json()
     assert confirm(client, {"type": "task_from_note", "item_id": note["id"] - 1, "text": "Steal"}).status_code == 404
+
+
+def test_a_feeling_gets_a_kind_reply_not_a_task(client):
+    """P2: an emotional expression is its own intent. Nothing is created, and it never offers to make a task."""
+    for message in ("I'm feeling really stressed today", "ugh this week is so overwhelming", "today was so exhausting"):
+        reply = say(client, message)
+        assert reply["intent"]["kind"] == "feeling", message
+        assert reply["proposal"] is None and [o["label"] for o in reply["options"]] == ["Keep it as a note", "Not now"]
+        assert "task" not in reply["reply"].lower()
+    happy = say(client, "I'm so happy today!")
+    assert happy["intent"]["kind"] == "feeling" and happy["reply"].startswith("That's lovely")
+    assert client.get("/api/tasks").json() == [] and client.get("/api/items").json() == []
+
+
+def test_a_request_inside_a_feeling_is_still_the_request(client):
+    reply = say(client, "I'm stressed, remind me to call the doctor")
+    assert reply["intent"]["kind"] == "create_task" and reply["proposal"]["text"] == "Call the doctor"
+    assert say(client, "I should rest, I'm exhausted")["intent"]["kind"] == "tentative_plan"
+    assert say(client, "I want to feel happier")["intent"]["kind"] == "aspiration"

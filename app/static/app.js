@@ -4834,6 +4834,22 @@ function renderHeadsUp(data) {
   const section = document.getElementById('headsUpSection');
   const list = document.getElementById('headsUpList');
   const items = (data && data.heads_up) || [];
+  // Heads-ups are opt-in: while they are off, one quiet card says what they are and turns them on
+  if (data && data.paused) {
+    section.hidden = false;
+    document.getElementById('headsUpMeta').textContent = '';
+    list.innerHTML = `<div class="suggest-row hu-optin"><span class="s-main rem-main"><span class="hu-text">Heads-ups are off</span><small>Coming deadlines, people you wait on, things you said you'd do.</small></span></div>`;
+    const row = list.querySelector('.hu-optin');
+    row.append(actionButton('Turn on', 'secondary hu-on', async () => {
+      try {
+        const r = await fetch('/api/notifications', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({heads_up: true})});
+        if (!r.ok) throw new Error();
+        loadAttention({quiet: true});
+        if (typeof loadAlerts === 'function') loadAlerts();
+      } catch { setStatus('briefingStatus', 'Couldn’t turn heads-ups on. Try again in Settings.', true); }
+    }));
+    return;
+  }
   section.hidden = !items.length;
   if (!items.length) return;
   document.getElementById('headsUpMeta').textContent = `${items.length}`;

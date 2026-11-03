@@ -117,7 +117,8 @@ def test_send_log_is_private(client, monkeypatch):
 
 def test_notification_defaults_and_validation(client):
     defaults = client.get("/api/notifications").json()
-    assert defaults == {"heads_up": True, "heads_up_max": 6, "quiet_start": None, "quiet_end": None,
+    # proactive heads-ups are opt-in: off until the person turns them on
+    assert defaults == {"heads_up": False, "heads_up_max": 6, "quiet_start": None, "quiet_end": None,
                         "browser": True, "email": False}
     assert client.put("/api/notifications", json={"quiet_start": "22:00"}).status_code == 422
     assert client.put("/api/notifications", json={"quiet_start": "25:00", "quiet_end": "08:00"}).status_code == 422
@@ -145,6 +146,8 @@ def test_quiet_hours_hold_reminders_until_they_end(client, monkeypatch):
 
 
 def test_heads_up_can_be_paused_or_capped(client):
+    assert client.get("/api/heads-up").json()["paused"] is True  # off until turned on
+    client.put("/api/notifications", json={"heads_up": True})
     for text in ("Pay the electricity bill in 2 days", "Renew car insurance in 3 days", "Send the report in 4 days"):
         proposal = client.post("/api/assistant", json={"message": f"Create a task: {text}"}).json()["proposal"]
         client.post("/api/assistant/confirm", json={"proposal": proposal})
@@ -159,7 +162,18 @@ def test_heads_up_can_be_paused_or_capped(client):
 
 def test_notification_settings_are_per_person(client):
     client.post("/api/auth/dev-login", json={"email": "alice-notify@example.com"})
-    client.put("/api/notifications", json={"email": True, "heads_up": False})
+    client.put("/api/notifications", json={"email": True, "heads_up": True})
     client.post("/api/auth/dev-login", json={"email": "bob-notify@example.com"})
     assert client.get("/api/notifications").json()["email"] is False
-    assert client.get("/api/heads-up").json()["paused"] is False
+    assert client.get("/api/heads-up").json()["paused"] is True
+
+
+def test_proactive_heads_ups_are_opt_in(client):
+    """S7: nothing proactive is shown until the person turns heads-ups on, and turning them off stops them again."""
+    proposal = client.post("/api/assistant", json={"message": "Create a task: Send the report in 2 days"}).json()["proposal"]
+    client.post("/api/assistant/confirm", json={"proposal": proposal})
+    off = client.get("/api/heads-up").json()
+    assert off["paused"] is True and off["heads_up"] == []
+    assert not any(a["kind"] == "heads-up" for a in client.get("/api/alerts").json()["items"])
+    client.put("/api/notifications", json={"heads_up": True})
+    assert [h["short"] for h in client.get("/api/heads-up").json()["heads_up"]] == ["Send the report"]

@@ -42,6 +42,7 @@ INTENT_LABELS = {
     "blockers": "What's holding it up",
     "explain": "Why",
     "already_saved": "Already saved",
+    "feeling": "How you feel",
 }
 _PLAN_DAY = re.compile(
     r"\b(plan (?:my|the|out my) day|plan (?:for )?today|today'?s plan|what should i (?:do|work on) today|my day plan|what'?s due|what is due|due this week|due today|due tomorrow|tasks? (?:due|pending|open)|open tasks?|pending tasks?|what(?:'s| is) on my schedule|schedule tomorrow|schedule today)\b", re.I
@@ -81,6 +82,11 @@ _CREATE = re.compile(
     r")(?P<text>.+)$",
     re.I,
 )
+# "I'm stressed, remind me to call the doctor": a request after a comma or "and" is still the request
+_CREATE_INSIDE = re.compile(
+    r"(?:[,.;!]\s*|\band\s+|\bbut\s+)(?:please\s+|can you\s+|could you\s+)?(?:remind me(?:\s+to)?|remember to|don'?t forget to)\s+(?P<text>.+)$",
+    re.I,
+)
 _ACTION_START = re.compile(
     r"^\s*(?:please\s+)?(?:buy|call|email|phone|message|text|pay|book|clean|submit|send|schedule|order|pick up|meet|finish|complete|read|study|fix|check|write|update|renew|prepare|go to|visit)\b",
     re.I,
@@ -97,6 +103,19 @@ _QUESTION = re.compile(
     r"\?\s*$|^\s*(?:what|which|when|who|where|how|why|do i|did i|have i|am i|is there|summari[sz]e|tell me|show me|find)\b",
     re.I,
 )
+# "I'm so stressed", "feeling really tired today", "ugh, this week is overwhelming", "I'm happy today!"
+_LOW = r"stressed|stressful|anxious|nervous|sad|down|low|tired|tiring|exhausted|exhausting|drained|overwhelmed|overwhelming|burnt out|burned out|lonely|upset|angry|frustrated|worried|scared|hurt|bored|lost|stuck|sick|unwell"
+_UP = r"happy|excited|grateful|thankful|proud|relieved|great|good|amazing|fantastic|calm|peaceful|motivated"
+_FEELING = re.compile(
+    r"\b(?:i(?:'m| am)|im|i feel|i'm feeling|i am feeling|feeling|i've been|ive been|i have been)\s+(?:so\s+|really\s+|very\s+|quite\s+|a bit\s+|kind of\s+|super\s+|pretty\s+|totally\s+)*"
+    rf"(?P<mood>{_LOW}|{_UP})\b"
+    rf"|^\s*(?:ugh+|uff+|sigh)\b.*\b(?P<mood2>{_LOW}|hard|rough|much|long)\b"
+    rf"|\b(?:(?:this|the) (?:week|day|month)|today)\b.{{0,20}}\b(?:is|was|has been)\s+(?:so\s+|really\s+)?(?P<mood3>{_LOW}|hard|rough|crazy|hectic|long|great|amazing|good)\b",
+    re.I,
+)
+_GOOD_MOODS = set(_UP.split("|")) | {"great", "amazing", "good"}
+
+
 # "I already created a note", "I've saved it", "already added that"
 _ALREADY = re.compile(
     r"\balready\b.{0,30}\b(?:note|noted|saved?|created|made|added|wrote|written|have it|there)\b"
@@ -166,6 +185,10 @@ def detect_intent(message: str) -> Optional[str]:
         return "greeting"
     if _ALREADY.search(m) and not _QUESTION.search(m):
         return "already_saved"
+    # Only how they feel, with nothing asked of the app (a request or plan in the same words wins)
+    asks = re.search(r"\b(?:remind me|create (?:a )?task|add (?:a )?task|make (?:a )?task|move|reschedule)\b", m, re.I)
+    if _FEELING.search(m) and not (asks or _CREATE.match(m) or _ACTION_START.search(m) or _TENTATIVE.search(m) or _ASPIRATION.search(m)):
+        return "feeling"
     if _DELETE.search(m):
         return "delete_request"
     if _OVERALL.search(m):
@@ -176,7 +199,7 @@ def detect_intent(message: str) -> Optional[str]:
         return "blockers"
     if _WHY.match(m):
         return "explain"
-    if _CREATE.match(m):
+    if _CREATE.match(m) or _CREATE_INSIDE.search(m):
         return "create_task"
     if _ACTION_START.search(m) and not _QUESTION.search(m):
         return "create_task"
@@ -335,6 +358,12 @@ def _found_reply(kind: str, found: dict, *, said_already: bool = False) -> Optio
     )
 
 
+def _today_iso() -> str:
+    from app.attention.dates import today_in_configured_tz
+
+    return today_in_configured_tz().isoformat()
+
+
 def _reply(kind: str, mode: str, text: str, **extra) -> dict:
     return {
         "intent": {"kind": kind, "label": INTENT_LABELS[kind]},
@@ -435,6 +464,24 @@ def _handle(kind, message, history, preferences, open_tasks, route) -> dict:
             ],
         )
 
+    if kind == "feeling":
+        # A feeling is not a task. Acknowledge it, offer to keep it, and point at the lightest next step.
+        match = _FEELING.search(message)
+        mood = ((match and (match.group("mood") or match.group("mood2") or match.group("mood3"))) or "").lower()
+        due_today = [t for t in open_tasks if (t.get("due_on") or "")[:10] <= _today_iso() and t.get("due_on")]
+        if mood in _GOOD_MOODS:
+            text = "That's lovely to hear. Want to keep it as a note, so you can look back on days like this?"
+        elif due_today:
+            n = len(due_today)
+            text = (f"That sounds like a lot. You have {n} thing{'s' if n > 1 else ''} due. "
+                    "One at a time is enough; “What should I do today?” shows just the first few.")
+        else:
+            text = "That sounds hard. Nothing is due today, so it's okay to take it slow. Want to keep this as a note?"
+        return _reply(kind, "clarify", text, options=[
+            {"label": "Keep it as a note", "proposal": {"type": "save_note", "text": message[:500]}},
+            {"label": "Not now", "proposal": {"type": "ack", "text": "Okay. I'm here when you need me."}},
+        ])
+
     if kind == "delete_request":
         return _reply(
             kind,
@@ -443,7 +490,7 @@ def _handle(kind, message, history, preferences, open_tasks, route) -> dict:
         )
 
     if kind == "create_task":
-        match = _CREATE.match(message)
+        match = _CREATE.match(message) or _CREATE_INSIDE.search(message)
         text, timing = split_timing(_without_joining_words(match.group("text")) if match else message)
         proposal = _task_proposal(text, timing, None)
         return _reply(kind, "proposal", f"Add this task? “{text}”", proposal=proposal)

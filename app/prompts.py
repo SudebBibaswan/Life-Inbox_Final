@@ -153,13 +153,14 @@ $evidence
 """,
     ),
     "intent_classify": (
-        1,
+        2,
         """Classify the user's message to a personal task assistant. Reply with ONLY JSON:
-{"intent": "<one of: create_task, change_plan, aspiration, tentative_plan, memory_question, preference, other>"}
+{"intent": "<one of: create_task, change_plan, aspiration, tentative_plan, memory_question, preference, feeling, other>"}
 
 create_task: a clear request to add a task. change_plan: move, reschedule or finish an existing task.
 aspiration: a wish or goal with no concrete action. tentative_plan: something they should or might do.
 memory_question: asks about what they saved. preference: asks to always or never do something.
+feeling: they say how they feel (stressed, tired, sad, happy) and ask for nothing.
 
 $data_rule
 
