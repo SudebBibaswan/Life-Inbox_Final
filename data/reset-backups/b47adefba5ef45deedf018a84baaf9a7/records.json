@@ -1,0 +1,184 @@
+{
+  "activity_history": [
+    {
+      "owner_user_id": 1,
+      "cleared_at": "2026-10-24T19:45:07.583564+00:00"
+    }
+  ],
+  "analysis_runs": [
+    {
+      "id": 1,
+      "started_at": "2026-10-17T07:50:50.139760+00:00",
+      "completed_at": "2026-10-17T07:50:50.148438+00:00",
+      "status": "succeeded",
+      "mode": "empty_inbox",
+      "result_json": "{\"buckets\": [], \"todos\": [], \"priority_view\": {\"High\": [], \"Medium\": [], \"Low\": []}, \"mode\": \"empty_inbox\", \"inbox_fingerprint\": \"4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945\"}",
+      "owner_user_id": 1
+    }
+  ],
+  "assistant_embeddings": [],
+  "email_alert_deliveries": [],
+  "email_alert_preferences": [],
+  "inbox_items": [],
+  "personal_preferences": [],
+  "tasks": [],
+  "topics": [
+    {
+      "id": 5,
+      "name": "Health",
+      "description": null,
+      "owner_user_id": 1,
+      "created_at": "2026-01-01T00:00:00+00:00",
+      "updated_at": "2026-01-01T00:00:00+00:00",
+      "archived": 0
+    },
+    {
+      "id": 7,
+      "name": "Ideas",
+      "description": null,
+      "owner_user_id": 1,
+      "created_at": "2026-01-01T00:00:00+00:00",
+      "updated_at": "2026-01-01T00:00:00+00:00",
+      "archived": 0
+    },
+    {
+      "id": 3,
+      "name": "Learning",
+      "description": null,
+      "owner_user_id": 1,
+      "created_at": "2026-01-01T00:00:00+00:00",
+      "updated_at": "2026-01-01T00:00:00+00:00",
+      "archived": 0
+    },
+    {
+      "id": 2,
+      "name": "Money & Admin",
+      "description": null,
+      "owner_user_id": 1,
+      "created_at": "2026-01-01T00:00:00+00:00",
+      "updated_at": "2026-01-01T00:00:00+00:00",
+      "archived": 0
+    },
+    {
+      "id": 8,
+      "name": "People",
+      "description": null,
+      "owner_user_id": 1,
+      "created_at": "2026-01-01T00:00:00+00:00",
+      "updated_at": "2026-01-01T00:00:00+00:00",
+      "archived": 0
+    },
+    {
+      "id": 9,
+      "name": "Personal / Reference",
+      "description": null,
+      "owner_user_id": 1,
+      "created_at": "2026-01-01T00:00:00+00:00",
+      "updated_at": "2026-01-01T00:00:00+00:00",
+      "archived": 0
+    },
+    {
+      "id": 4,
+      "name": "Shopping & Errands",
+      "description": null,
+      "owner_user_id": 1,
+      "created_at": "2026-01-01T00:00:00+00:00",
+      "updated_at": "2026-01-01T00:00:00+00:00",
+      "archived": 0
+    },
+    {
+      "id": 6,
+      "name": "Travel",
+      "description": null,
+      "owner_user_id": 1,
+      "created_at": "2026-01-01T00:00:00+00:00",
+      "updated_at": "2026-01-01T00:00:00+00:00",
+      "archived": 0
+    },
+    {
+      "id": 1,
+      "name": "Work",
+      "description": null,
+      "owner_user_id": 1,
+      "created_at": "2026-01-01T00:00:00+00:00",
+      "updated_at": "2026-01-01T00:00:00+00:00",
+      "archived": 0
+    }
+  ],
+  "assistant_exchanges": [
+    {
+      "id": 1,
+      "owner_user_id": 1,
+      "request_key": "295b6d7f-9f08-43cf-a553-56537b1bd509",
+      "user_text": "Meet deepesh for monring jog at 5 am",
+      "reply_text": "Saved to your memory. No new commitments were suggested; matching confirmed plans stay unchanged.",
+      "mode": "capture_local",
+      "source_item_id": null,
+      "citations_json": "[]",
+      "meta_json": "{\"provider\": \"local\"}",
+      "created_at": "2026-10-17T08:32:43.675758+00:00"
+    },
+    {
+      "id": 2,
+      "owner_user_id": 1,
+      "request_key": "1a755312-29ad-477a-b091-cfd8d01e2c90",
+      "user_text": "What am I waiting for?",
+      "reply_text": "No confirmed commitments match that view. Suggestions still awaiting your review are in Today → To review.",
+      "mode": "ask_commitments",
+      "source_item_id": null,
+      "citations_json": "[]",
+      "meta_json": "{}",
+      "created_at": "2026-10-17T08:34:10.234230+00:00"
+    },
+    {
+      "id": 3,
+      "owner_user_id": 1,
+      "request_key": "e269cdf4-87b7-430a-b4e8-28a684951299",
+      "user_text": "Need to preparefor staats quiz",
+      "reply_text": "Saved. Review 1 suggested plan(s) before adding them to your day.",
+      "mode": "capture_local",
+      "source_item_id": null,
+      "citations_json": "[]",
+      "meta_json": "{\"provider\": \"local\"}",
+      "created_at": "2026-10-17T08:34:42.491431+00:00"
+    },
+    {
+      "id": 4,
+      "owner_user_id": 1,
+      "request_key": "f649cd85-f110-4b32-9e68-cf02fb64c86e",
+      "user_text": "The book Priya recommended is The Design of Everyday Things.",
+      "reply_text": "Saved to your memory. No new commitments were suggested; matching confirmed plans stay unchanged.",
+      "mode": "capture_local",
+      "source_item_id": null,
+      "citations_json": "[]",
+      "meta_json": "{\"provider\": \"local\"}",
+      "created_at": "2026-10-17T08:44:28.760674+00:00"
+    }
+  ],
+  "note_categories": [],
+  "assistant_commitments": [
+    {
+      "id": 1,
+      "owner_user_id": 1,
+      "exchange_id": 3,
+      "source_item_id": null,
+      "title": "Need to preparefor staats quiz",
+      "context": "",
+      "kind": "commitment",
+      "status": "open",
+      "timing_text": null,
+      "due_on": null,
+      "details_json": "{\"evidence\": \"Need to preparefor staats quiz\", \"provider\": \"local\", \"dependency\": \"\"}",
+      "target_commitment_id": null,
+      "created_at": "2026-10-17T08:34:42.499487+00:00",
+      "updated_at": "2026-10-17T08:34:54.175102+00:00"
+    }
+  ],
+  "work_progress": [],
+  "work_sessions": [],
+  "item_insights": [],
+  "item_relations": [],
+  "task_source_items": [],
+  "calendar_action_receipts": [],
+  "notes": []
+}

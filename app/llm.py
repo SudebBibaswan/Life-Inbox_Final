@@ -1,33 +1,259 @@
 """One door to a language model, so no feature cares which one answers.
 
-* OPENAI_API_KEY set: OpenAI (OPENAI_MODEL, default gpt-5-mini). This is the hosted setup.
-* LIFE_INBOX_LLM=claude: the Claude Code program on this computer, signed in with its own
-  login, using the small Haiku model (LIFE_INBOX_CLAUDE_MODEL). For trying the app locally
-  without an API key. It is sent only our prompt: no tools, no project files, no history.
-* Neither: no model. Every feature keeps working with its built-in rules.
+OpenAI, Gemini, and Claude are optional. A Gemini key added in Settings is held only
+in this process's memory and scoped to the signed-in owner. Environment keys remain
+available for local/server configuration. With no provider, features use local rules.
 
-Whatever is sent has already gone through app.privacy.prepare (private details hidden).
+Text sent to a model has already gone through app.privacy.prepare.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
+import time
 from typing import Optional
 
 CLAUDE_SYSTEM = "You are a precise assistant inside a personal notes app. Follow the instructions exactly. When asked for JSON, reply with JSON only."
 _CLAUDE_ENV_DROP = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
+_GEMINI_KEYS_BY_OWNER: dict[int, str] = {}
+_GEMINI_MODELS_BY_OWNER: dict[int, str] = {}
+
+
+class GeminiNoTextError(Exception):
+    """The Gemini API accepted a request but returned no usable text."""
+
+
+class GeminiAPIError(Exception):
+    def __init__(self, status_code: Optional[int], public_message: str):
+        self.status_code = status_code
+        self.public_message = public_message
+        super().__init__(public_message)
+
+
+def _current_owner_id() -> Optional[int]:
+    try:
+        from app.database import get_current_owner_id
+
+        return get_current_owner_id()
+    except Exception:
+        return None
+
+
+def gemini_key(owner_id: Optional[int] = None) -> str:
+    """Return this owner's session key, falling back to the server environment."""
+    owner_id = _current_owner_id() if owner_id is None else owner_id
+    if owner_id is not None and owner_id in _GEMINI_KEYS_BY_OWNER:
+        return _GEMINI_KEYS_BY_OWNER[owner_id]
+    return os.getenv("GEMINI_API_KEY", "").strip()
+
+
+def set_gemini_key(owner_id: int, key: str) -> None:
+    _GEMINI_KEYS_BY_OWNER[owner_id] = key
+
+
+def set_gemini_model(owner_id: int, model: str) -> None:
+    _GEMINI_MODELS_BY_OWNER[owner_id] = normalize_gemini_model(model)
+
+
+def normalize_gemini_model(model: Optional[str]) -> str:
+    value = (model or "").strip()
+    if value.startswith("models/"):
+        value = value[len("models/"):]
+    if not value:
+        value = os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", value):
+        raise ValueError("Use a Gemini model ID such as gemini-3.8-flash.")
+    return value
+
+
+def clear_gemini_key(owner_id: int) -> None:
+    _GEMINI_KEYS_BY_OWNER.pop(owner_id, None)
+    _GEMINI_MODELS_BY_OWNER.pop(owner_id, None)
+
+
+def has_session_gemini_key(owner_id: Optional[int] = None) -> bool:
+    owner_id = _current_owner_id() if owner_id is None else owner_id
+    return owner_id is not None and owner_id in _GEMINI_KEYS_BY_OWNER
 
 
 def provider() -> Optional[str]:
+    # A key explicitly connected in Settings takes priority for that owner.
+    if has_session_gemini_key():
+        return "gemini"
+    selected = os.getenv("LIFE_INBOX_LLM", "").strip().lower()
+    if selected == "gemini" and os.getenv("GEMINI_API_KEY", "").strip():
+        return "gemini"
+    if selected == "openai" and os.getenv("OPENAI_API_KEY", "").strip():
+        return "openai"
+    if selected == "claude" and shutil.which("claude"):
+        return "claude"
     if os.getenv("OPENAI_API_KEY", "").strip():
         return "openai"
-    if os.getenv("LIFE_INBOX_LLM", "").strip().lower() == "claude" and shutil.which("claude"):
-        return "claude"
+    if os.getenv("GEMINI_API_KEY", "").strip():
+        return "gemini"
     return None
+
+
+def provider_source() -> Optional[str]:
+    if has_session_gemini_key():
+        return "session"
+    return "environment" if provider() is not None else None
+
+
+def model_name(which: Optional[str] = None) -> str:
+    which = which or provider()
+    if which == "gemini":
+        owner_id = _current_owner_id()
+        if owner_id is not None and owner_id in _GEMINI_MODELS_BY_OWNER:
+            return _GEMINI_MODELS_BY_OWNER[owner_id]
+        return os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
+    if which == "claude":
+        return os.getenv("LIFE_INBOX_CLAUDE_MODEL", "haiku").strip() or "haiku"
+    return os.getenv("OPENAI_MODEL", "gpt-5-mini").strip() or "gpt-5-mini"
+
+
+def test_gemini_key(key: str, model: Optional[str] = None) -> None:
+    """Make one small, stateless request to check a key before keeping it in memory."""
+    _gemini_generate(
+        key,
+        "Reply with the single word READY.",
+        connection_check=True,
+        model=model,
+    )
+
+
+def _gemini_generate(
+    key: str,
+    prompt: str,
+    *,
+    connection_check: bool = False,
+    model: Optional[str] = None,
+) -> str:
+    """Call Gemini's text endpoint and extract its candidate text explicitly."""
+    from urllib.parse import quote
+
+    import requests
+
+    model = normalize_gemini_model(model or model_name("gemini"))
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{quote(model, safe='')}:generateContent"
+    request_body = {"contents": [{"parts": [{"text": prompt}]}]}
+    # Gemini 3 defaults to medium thinking, which is unnecessary for the one-word
+    # connection probe and can add substantial first-token latency to app requests.
+    if model.startswith("gemini-3"):
+        request_body["generationConfig"] = {
+            "thinkingConfig": {"thinkingLevel": "LOW"},
+        }
+        if connection_check:
+            request_body["generationConfig"]["maxOutputTokens"] = 32
+    try:
+        response = None
+        for attempt in range(3):
+            response = requests.post(
+                url,
+                headers={"x-goog-api-key": key},
+                json=request_body,
+                timeout=(8, 60),
+            )
+            if response.status_code != 503 or attempt == 2:
+                break
+            # 503 is a temporary capacity/service failure, not a bad key or quota.
+            time.sleep(0.5 * (2 ** attempt))
+    except requests.ConnectTimeout:
+        raise GeminiAPIError(
+            None,
+            "Could not connect to Google's Gemini API. Check internet access, VPN, firewall, or proxy settings, then try again.",
+        ) from None
+    except requests.ReadTimeout:
+        raise GeminiAPIError(
+            None,
+            "Google's Gemini API connected but did not answer within 60 seconds. Try again; if it repeats, check Google AI Studio API status and project quota.",
+        ) from None
+    except requests.Timeout:
+        raise GeminiAPIError(None, "The Gemini API request timed out. Check your connection and try again.") from None
+    except requests.RequestException:
+        raise GeminiAPIError(None, "Gemini could not be reached. Check your connection and try again.") from None
+
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = {}
+    if not response.ok:
+        error = payload.get("error") or {}
+        error_status = str(error.get("status", "")).upper()
+        error_message = str(error.get("message", "")).lower()
+        details = error.get("details") or []
+        error_reasons = {
+            str(detail.get("reason", "")).upper()
+            for detail in details
+            if isinstance(detail, dict)
+        }
+        if response.status_code == 401 or "API_KEY_INVALID" in error_reasons or "api key not valid" in error_message or "invalid api key" in error_message:
+            message = (
+                "Google says this Gemini API key is invalid. Copy a key from the AI Studio API Keys page "
+                "and paste the raw value without quotes. If it still fails, recreate the key and check "
+                "that it is enabled for the Gemini API. A Google AI Pro subscription is not an API key."
+            )
+        elif "API_KEY_SERVICE_BLOCKED" in error_reasons:
+            message = (
+                "This API key is restricted from calling the Gemini API. In the key's Google Cloud "
+                "project, allow the Gemini API (generativelanguage.googleapis.com), or create a new "
+                "key in Google AI Studio."
+            )
+        elif response.status_code == 403:
+            message = (
+                "Google denied this API project's access to Gemini. Check the API key's project "
+                "and Gemini API access in Google AI Studio. A Google AI Pro subscription does "
+                "not include Gemini API access or quota."
+            )
+        elif response.status_code == 429 or error_status == "RESOURCE_EXHAUSTED":
+            message = "Gemini API quota is unavailable. Check the API project's quota and billing in Google AI Studio. A Google AI Pro subscription does not include Gemini API quota."
+        elif response.status_code == 503 or error_status == "UNAVAILABLE":
+            message = (
+                "Google's Gemini API is temporarily overloaded or unavailable (503). "
+                "The app retried the request twice; this is a Google service-side issue, "
+                "not a model setting or quota problem. Wait a little and try again, or "
+                "check the Gemini API status page."
+            )
+        elif response.status_code == 404:
+            message = (
+                f"Gemini API could not serve {model} for this key/project. The model ID is valid, "
+                "but model availability depends on the API project. Check the API key's project "
+                "and available models in Google AI Studio."
+            )
+        elif response.status_code == 400 and "model" in error_message:
+            message = (
+                f"Gemini model {model} is unavailable for generateContent on this API project. "
+                "Choose a model listed for the key's project in Google AI Studio."
+            )
+        else:
+            message = "Gemini rejected the request. Check the model setting and try again."
+        raise GeminiAPIError(response.status_code, message)
+    if not isinstance(payload, dict):
+        raise GeminiNoTextError("Gemini returned an unreadable response. Try again.") from None
+    candidates = payload.get("candidates") or []
+    if candidates:
+        parts = (candidates[0].get("content") or {}).get("parts") or []
+        text = "".join(
+            part.get("text", "") if isinstance(part.get("text"), str) else ""
+            for part in parts if isinstance(part, dict)
+        ).strip()
+        if text:
+            return text
+        finish_reason = candidates[0].get("finishReason")
+        if finish_reason and finish_reason != "STOP":
+            raise GeminiNoTextError(f"Gemini returned no text ({finish_reason}).")
+    feedback = payload.get("promptFeedback") or {}
+    block_reason = feedback.get("blockReason")
+    if block_reason and block_reason != "BLOCK_REASON_UNSPECIFIED":
+        raise GeminiNoTextError(f"Gemini blocked the request ({block_reason}).")
+    raise GeminiNoTextError(
+        f"Google accepted the key, but model {model} returned no text. Check model access in Google AI Studio."
+    )
 
 
 def available() -> bool:
@@ -43,8 +269,10 @@ def complete(prompt: str, *, model: Optional[str] = None, timeout: float = 90) -
     if which == "openai":
         from openai import OpenAI
 
-        response = OpenAI().responses.create(model=model or os.getenv("OPENAI_MODEL", "gpt-5-mini"), input=prompt)
+        response = OpenAI().responses.create(model=model or model_name("openai"), input=prompt)
         return getattr(response, "output_text", "") or ""
+    if which == "gemini":
+        return _gemini_generate(gemini_key(), prompt)
     if which == "claude":
         return _claude(prompt, timeout=timeout)
     raise RuntimeError("No language model is set up")

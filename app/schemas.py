@@ -5,6 +5,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SecretStr,
     field_validator,
     model_serializer,
     model_validator,
@@ -114,6 +115,8 @@ class ExtractedTextUpdate(BaseModel):
 Priority = Literal["High", "Medium", "Low"]
 AnalysisMode = Literal[
     "openai",
+    "gemini",
+    "claude",
     "fallback_no_api_call",
     "fallback_after_api_error",
     "empty_inbox",
@@ -574,4 +577,13 @@ class NotificationSettings(BaseModel):
 
 class PrivacyUpdate(BaseModel):
     ai_enabled: bool
+
+
+class GeminiConnectRequest(BaseModel):
+    api_key: SecretStr
+    model: Optional[str] = Field(default=None, min_length=1, max_length=128)
+
+
+class GeminiModelUpdate(BaseModel):
+    model: str = Field(min_length=1, max_length=128)
 

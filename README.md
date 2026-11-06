@@ -225,6 +225,17 @@ Start the server again. Type an email and click **Sign in**. A second person use
 
 **Secrets.** Never commit an API key. Never put one in source code. Never paste one into a coding-agent conversation. Put secrets in environment variables only, in the terminal that starts the app.
 
+**Try Gemini in the app.** Start Life Inbox, open **Settings → Privacy and AI → Connect Gemini**, get an API key from [Google AI Studio](https://aistudio.google.com/app/apikey), enter a model ID, and paste the key. Gemini's `generateContent` endpoint takes the model ID in the URL path; the app sends prompt and generation settings in the request body. Google AI Pro is a consumer subscription and does not include Gemini API usage; the key's AI Studio project needs Gemini API access and quota. The app checks the key, then keeps it in server memory until the server restarts. Use **Organize**, **Ask**, Copilot, or a note summary to try Gemini-backed features. The shared AI switch must be on. The app sends the redacted text prompt for the feature you use; Gemini does not currently handle voice transcription or image descriptions.
+
+You can also configure Gemini from the same PowerShell terminal that starts the server:
+
+```powershell
+$env:GEMINI_API_KEY="your-key"
+$env:LIFE_INBOX_LLM="gemini"
+```
+
+Environment variables take precedence only while the terminal is open. `LIFE_INBOX_LLM` selects Gemini when both Gemini and OpenAI keys are set. The app does not load `.env` files automatically.
+
 On your own laptop, with the app open only at `127.0.0.1`, you may leave `LIFE_INBOX_SESSION_SECRET` unset. The app uses a built-in local value. If another person can open the app, or you deploy it, set a long private `LIFE_INBOX_SESSION_SECRET` in the environment and do not commit it.
 
 ### 8. Create the database tables

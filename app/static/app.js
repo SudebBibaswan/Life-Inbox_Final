@@ -3081,6 +3081,10 @@ async function renderSettings() {
       fetchJson('/api/auth/me', {}, 'Unable to load settings.')
     ]);
     const hidden = h => Object.entries(h || {}).map(([k, n]) => `${n} ${k}${n > 1 ? 's' : ''}`).join(', ');
+    const aiProviderName = ({openai: 'OpenAI', gemini: 'Gemini', claude: 'Claude'})[privacy.ai_provider] || 'AI model';
+    const aiHint = privacy.ai_configured
+      ? `${aiProviderName} is connected${privacy.ai_provider_source === 'session' ? ' for this server session' : ''}. ${privacy.ai_enabled ? 'AI is on.' : 'AI is off; built-in behavior is being used.'}`
+      : 'No model is connected, so built-in behavior is used.';
     const sent = privacy.last_sent.slice(0, 3).map(p => settingsRow(
       `${esc(FEATURE_NAMES[p.feature] || p.feature)} · ${esc(timeAgo(p.sent_at))}`,
       `${p.items ? `${p.items} item${p.items > 1 ? 's' : ''} · ` : ''}${p.chars} characters${hidden(p.hidden) ? ` · hidden: ${esc(hidden(p.hidden))}` : ''}${p.preview ? `<br>“${esc(p.preview)}”` : ''}`
@@ -3095,8 +3099,27 @@ async function renderSettings() {
       </section>
       <section class="panel set-card">
         <h2>Privacy and AI</h2>
-        ${settingsRow('Use AI for organizing, Ask and summaries', privacy.ai_configured ? 'Off still works, with built-in rules.' : 'No AI key on this server, so built-in rules are used either way.',
+        ${settingsRow('Use AI for organizing, Ask, Copilot and summaries', aiHint,
           `<input type="checkbox" id="setAi" ${privacy.ai_enabled ? 'checked' : ''} aria-label="Use AI">`)}
+        ${settingsRow('Gemini', 'Connect Google Gemini to try model-backed features.',
+          `<button type="button" class="ai-connect-trigger" id="setGemini" aria-expanded="false" aria-controls="geminiConnectPanel"><span aria-hidden="true">✦</span> ${privacy.ai_provider === 'gemini' ? 'Gemini connected' : 'Connect Gemini'}</button>`)}
+        <div class="gemini-connect-panel" id="geminiConnectPanel" hidden>
+          <p>Get an API key from <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>. Google AI Pro is a consumer subscription and does not include Gemini API access or quota; the API key's project must have Gemini API access. Connect checks it with one short request, which may use API quota. The key stays in this server's memory until it restarts; it isn't saved to your browser or database. When you use a text model feature, its redacted prompt is sent to Google Gemini. Voice transcription uses OpenAI. Image descriptions use OpenAI only when vision is enabled. Gemini currently handles text features only.</p>
+          <label class="gemini-key-label" for="geminiModel">Gemini model ID</label>
+          <div class="gemini-connect-controls gemini-model-controls">
+            <input type="text" id="geminiModel" maxlength="128" value="${esc(privacy.gemini_model || 'gemini-3.8-flash')}" spellcheck="false" placeholder="gemini-3.8-flash" aria-label="Gemini model ID">
+            ${privacy.ai_provider === 'gemini' ? '<button type="button" class="secondary" id="applyGeminiModel">Apply model</button>' : ''}
+          </div>
+          <small class="gemini-model-help">Gemini generateContent expects the model ID in its endpoint path. Enter an ID enabled for your API project.</small>
+          <label class="gemini-key-label" for="geminiApiKey">Gemini API key</label>
+          <div class="gemini-connect-controls">
+            <input type="password" id="geminiApiKey" autocomplete="off" spellcheck="false" placeholder="Paste your Gemini key" aria-label="Gemini API key">
+            <button type="button" class="secondary" id="connectGemini">Connect</button>
+            ${privacy.ai_provider === 'gemini' && privacy.ai_provider_source === 'session' ? '<button type="button" class="secondary" id="disconnectGemini">Forget key</button>' : ''}
+            <button type="button" class="gemini-cancel" id="cancelGemini">Cancel</button>
+          </div>
+          <small class="gemini-connect-status" id="geminiConnectStatus" role="status" aria-live="polite"></small>
+        </div>
         ${sent || settingsRow('Nothing sent to AI yet', 'When something is sent, it shows here, with phone numbers, emails and card numbers hidden.')}
         ${privacy.files_sent_when_used.length ? settingsRow('Sent only when you use it', esc(privacy.files_sent_when_used.join(' · '))) : ''}
         ${settingsRow('Never sent', esc(privacy.never_sent.join(' · ')))}
@@ -3151,6 +3174,71 @@ async function renderSettings() {
       }
     };
     body.querySelector('#setAi').addEventListener('change', e => save('/api/privacy', {ai_enabled: e.target.checked}, e.target.checked ? 'AI is on.' : 'AI is off. Built-in rules only.', e.target));
+    const geminiPanel = body.querySelector('#geminiConnectPanel');
+    const geminiInput = body.querySelector('#geminiApiKey');
+    const geminiModelInput = body.querySelector('#geminiModel');
+    const geminiStatus = body.querySelector('#geminiConnectStatus');
+    body.querySelector('#setGemini').addEventListener('click', () => {
+      geminiPanel.hidden = !geminiPanel.hidden;
+      body.querySelector('#setGemini').setAttribute('aria-expanded', String(!geminiPanel.hidden));
+      if (!geminiPanel.hidden) geminiInput.focus();
+      else geminiInput.value = '';
+    });
+    body.querySelector('#cancelGemini').addEventListener('click', () => {
+      geminiPanel.hidden = true;
+      geminiInput.value = '';
+      body.querySelector('#setGemini').setAttribute('aria-expanded', 'false');
+      geminiStatus.textContent = '';
+    });
+    body.querySelector('#connectGemini').addEventListener('click', async e => {
+      const button = e.currentTarget;
+      const key = geminiInput.value.trim();
+      if (!key) { geminiStatus.textContent = 'Paste your Gemini API key first.'; return; }
+      button.disabled = true;
+      geminiStatus.textContent = 'Checking the key with Gemini…';
+      try {
+        const r = await fetch('/api/ai/gemini/connect', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({api_key: key, model: geminiModelInput.value.trim()})});
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.detail || 'Gemini could not connect. Check the key and try again.');
+        geminiInput.value = '';
+        setStatus('settingsStatus', `Gemini connected for this session (${data.model}).`);
+        await renderSettings();
+      } catch (err) {
+        geminiInput.value = '';
+        geminiStatus.textContent = err.message || 'Gemini could not connect. Check the key and try again.';
+      } finally {
+        button.disabled = false;
+      }
+    });
+    body.querySelector('#applyGeminiModel')?.addEventListener('click', async e => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      geminiStatus.textContent = 'Checking this model with Gemini…';
+      try {
+        const r = await fetch('/api/ai/gemini/model', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({model: geminiModelInput.value.trim()})});
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(data.detail || 'Gemini could not use this model. Check its model ID and API project access.');
+        setStatus('settingsStatus', `Gemini model set to ${data.model}.`);
+        await renderSettings();
+      } catch (err) {
+        geminiStatus.textContent = err.message || 'Gemini could not use this model. Check its model ID and API project access.';
+      } finally {
+        button.disabled = false;
+      }
+    });
+    body.querySelector('#disconnectGemini')?.addEventListener('click', async e => {
+      e.currentTarget.disabled = true;
+      geminiStatus.textContent = 'Disconnecting Gemini…';
+      try {
+        const r = await fetch('/api/ai/gemini/connect', {method: 'DELETE'});
+        if (!r.ok) throw new Error();
+        setStatus('settingsStatus', 'Gemini disconnected.');
+        await renderSettings();
+      } catch {
+        e.currentTarget.disabled = false;
+        geminiStatus.textContent = 'Could not disconnect Gemini. Try again.';
+      }
+    });
     body.querySelector('#setHeads').addEventListener('change', e => save('/api/notifications', {heads_up: e.target.checked}, 'Saved.', e.target));
     body.querySelector('#setMax').addEventListener('change', e => save('/api/notifications', {heads_up_max: Number(e.target.value)}, 'Saved.', e.target));
     body.querySelector('#setBrowser').addEventListener('change', async e => {
@@ -4350,8 +4438,8 @@ async function showAskEngine() {
   let info;
   try { info = await fetchJson('/api/privacy', undefined, 'privacy'); } catch { return; }
   const on = info.ai_configured && info.ai_enabled;
-  const name = info.ai_provider === 'claude' ? 'Claude' : info.ai_provider === 'openai' ? 'OpenAI' : 'AI';
-  foot.innerHTML = `<span class="ask-engine${on ? ' is-on' : ''}" title="${on ? 'A language model writes answers from your notes.' : 'No AI key is set, so answers come from built-in search and rules. Add a key to use a model.'}"><i></i>${on ? `${esc(name)} answers` : 'Built-in answers'}</span> · Only from what you saved. It asks before changing anything.`;
+  const name = info.ai_provider === 'claude' ? 'Claude' : info.ai_provider === 'openai' ? 'OpenAI' : info.ai_provider === 'gemini' ? 'Gemini' : 'AI';
+  foot.innerHTML = `<span class="ask-engine${on ? ' is-on' : ''}" title="${on ? 'A language model writes answers from your notes.' : 'No model is connected, so answers come from built-in search and rules. Connect one in Settings to use a model.'}"><i></i>${on ? `${esc(name)} answers` : 'Built-in answers'}</span> · Only from what you saved. It asks before changing anything.`;
 }
 showAskEngine();
 

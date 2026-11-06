@@ -111,6 +111,8 @@ from app.retrieval.search import search_passages
 from app.schemas import (
     CopilotRequest,
     CopilotUndo,
+    GeminiConnectRequest,
+    GeminiModelUpdate,
     DisplayNameUpdate,
     NotificationSettings,
     WritingSettings,
@@ -2100,11 +2102,103 @@ def privacy_overview():
         "ai_enabled": get_preference_value("ai_enabled", "1") != "0",
         "ai_configured": llm.provider() is not None,
         "ai_provider": llm.provider(),
+        "ai_provider_source": llm.provider_source(),
+        "gemini_model": llm.model_name("gemini"),
         "vision_enabled": vision_on,
         "last_sent": list_ai_payloads(),
         "never_sent": NEVER_SENT,
         "files_sent_when_used": sent_when_used(key_set=key_set, vision_on=vision_on),
     }
+
+
+@app.post("/api/ai/gemini/connect", dependencies=[Depends(cost_limit("ask"))])
+def connect_gemini(payload: GeminiConnectRequest):
+    """Check a Gemini key, then keep it only in memory for this owner and server run."""
+    from app import llm
+
+    owner_id = require_owner_id()
+    key = payload.api_key.get_secret_value().strip()
+    # People often paste the quoted value from a .env example. Quotes are syntax
+    # there, but are not part of the API key sent to Google.
+    if len(key) >= 2 and key[0] == key[-1] and key[0] in {"'", '"'}:
+        key = key[1:-1].strip()
+    if not 20 <= len(key) <= 512:
+        raise HTTPException(status_code=422, detail="Enter a valid Gemini API key.")
+    try:
+        model = llm.normalize_gemini_model(payload.model)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        llm.test_gemini_key(key, model=model)
+    except Exception as exc:
+        # Do not log the provider exception: SDK errors may contain request details.
+        status_code = getattr(exc, "status_code", getattr(exc, "code", None))
+        safe_detail = (
+            exc.public_message if isinstance(exc, llm.GeminiAPIError)
+            else "Gemini connection failed before a response was received."
+        )
+        logger.warning(
+            "Gemini connection check failed (%s, status=%s): %s",
+            type(exc).__name__, status_code if isinstance(status_code, int) else "unknown",
+            safe_detail,
+        )
+        if isinstance(exc, llm.GeminiAPIError):
+            detail = exc.public_message
+        elif isinstance(exc, ModuleNotFoundError):
+            detail = "Gemini support is missing from this environment. Install requirements.txt and restart the app."
+        elif status_code in {401, 403}:
+            detail = "Gemini rejected the key or this key does not have Gemini API access."
+        elif status_code == 429:
+            detail = "Gemini quota is unavailable right now. Check your Google AI Studio usage and try again."
+        elif isinstance(exc, llm.GeminiNoTextError):
+            detail = str(exc)
+        else:
+            detail = "Gemini could not connect. Check the key, network, and model access, then try again."
+        raise HTTPException(
+            status_code=502,
+            detail=detail,
+        ) from None
+    llm.set_gemini_key(owner_id, key)
+    llm.set_gemini_model(owner_id, model)
+    return {
+        "connected": True,
+        "provider": "gemini",
+        "model": model,
+        "key_persists": False,
+    }
+
+
+@app.put("/api/ai/gemini/model", dependencies=[Depends(cost_limit("ask"))])
+def update_gemini_model(payload: GeminiModelUpdate):
+    """Check a different Gemini model using this owner's already-connected key."""
+    from app import llm
+
+    owner_id = require_owner_id()
+    key = llm.gemini_key(owner_id)
+    if not key:
+        raise HTTPException(status_code=409, detail="Connect a Gemini API key first.")
+    try:
+        model = llm.normalize_gemini_model(payload.model)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    try:
+        llm.test_gemini_key(key, model=model)
+    except llm.GeminiAPIError as exc:
+        logger.warning("Gemini model check failed (status=%s): %s", exc.status_code, exc.public_message)
+        raise HTTPException(status_code=502, detail=exc.public_message) from None
+    except llm.GeminiNoTextError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+    llm.set_gemini_model(owner_id, model)
+    return {"provider": "gemini", "model": model}
+
+
+@app.delete("/api/ai/gemini/connect")
+def disconnect_gemini():
+    """Forget the signed-in owner's Gemini key from this process's memory."""
+    from app import llm
+
+    llm.clear_gemini_key(require_owner_id())
+    return {"connected": False, "provider": llm.provider()}
 
 
 @app.put("/api/privacy")
@@ -2140,6 +2234,7 @@ def put_notification_settings(payload: NotificationSettings):
 @app.get("/api/quality")
 def quality_overview():
     """For the team: last benchmark run, which model answers what, and the prompt versions."""
+    from app import llm
     from app.database import route_summary
     from app.evals import RESULTS_PATH
     from app.prompts import _TEMPLATES
@@ -2149,12 +2244,13 @@ def quality_overview():
         results.pop("scenarios", None)
     except (FileNotFoundError, ValueError):
         results = None
+    active_model = llm.model_name() if llm.provider() else None
     return {
         "benchmark": results,
         "routes": [
             {"route": "rules", "used_for": "Intent, dates, lookups, filters, safety checks", "model": None},
-            {"route": "small_model", "used_for": "Wording the rules can't place", "model": os.getenv("OPENAI_MODEL", "gpt-5-mini")},
-            {"route": "main_model", "used_for": "Answers drawn from several notes, organizing", "model": os.getenv("OPENAI_MODEL", "gpt-5-mini")},
+            {"route": "small_model", "used_for": "Wording the rules can't place", "model": active_model},
+            {"route": "main_model", "used_for": "Answers drawn from several notes, organizing", "model": active_model},
         ],
         "budget": {"history_turns": 6, "chars_per_turn": 300, "evidence_passages": 5, "evidence_chars": 6000},
         "route_stats": route_summary(),

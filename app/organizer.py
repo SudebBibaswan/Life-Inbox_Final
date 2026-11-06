@@ -279,7 +279,7 @@ def analyze_inbox_with_openai(notes: list[dict], custom_topics=()) -> dict:
         prompt = prepare("organize", prompt, template=template, items=len(notes), preview=f"{len(notes)} notes to organize")
 
         result = extract_json_object(llm.complete(prompt, model=MODEL))
-        result["mode"] = "openai"  # a model organized it (whichever one is set up)
+        result["mode"] = llm.provider() or "openai"
         return validate_analysis_result(result, notes)
 
     except Exception:
