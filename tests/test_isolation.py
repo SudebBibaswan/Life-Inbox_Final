@@ -735,6 +735,18 @@ def test_bulk_task_actions_cannot_touch_the_other_users_tasks(two_users):
         assert all(t["status"] != "dismissed" for t in still)
 
 
+def test_delete_all_tasks_only_deletes_the_current_users_tasks(two_users):
+    mine_before = two_users.a.client.get("/api/tasks?status=all").json()
+    theirs_before = two_users.b.client.get("/api/tasks?status=all").json()
+
+    response = two_users.a.client.delete("/api/tasks")
+
+    assert response.status_code == 200
+    assert response.json() == {"deleted": len(mine_before)}
+    assert two_users.a.client.get("/api/tasks?status=all").json() == []
+    assert two_users.b.client.get("/api/tasks?status=all").json() == theirs_before
+
+
 def test_import_only_dedupes_against_your_own_notes(two_users):
     for viewer, other in _directions(two_users):
         theirs = other.client.get("/api/items").json()[0]["raw_text"]

@@ -814,6 +814,19 @@ def test_task_status_actions_return_404_for_unknown_id(client, action):
     assert response.json() == {"detail": "Task not found."}
 
 
+def test_delete_all_tasks_removes_tasks_but_keeps_source_items(client):
+    item = client.post("/api/items", json={"raw_text": "Call the team tomorrow"}).json()
+    analyze_and_add(client)
+    task = client.get("/api/tasks").json()[0]
+
+    response = client.delete("/api/tasks")
+
+    assert response.status_code == 200
+    assert response.json() == {"deleted": 1}
+    assert client.get("/api/tasks?status=all").json() == []
+    assert client.get(f"/api/items/{item['id']}").status_code == 200
+
+
 def test_task_list_rejects_invalid_status(client):
     response = client.get("/api/tasks?status=invalid")
 

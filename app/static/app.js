@@ -5587,6 +5587,38 @@ window.addEventListener('popstate', () => {
   });
 })();
 
+(function deleteAllTasks() {
+  const button = document.getElementById('deleteAllTasks');
+  if (!button) return;
+
+  button.addEventListener('click', async () => {
+    button.disabled = true;
+    try {
+      const tasks = await fetchJson('/api/tasks?status=all', undefined, 'Unable to load tasks.');
+      if (!tasks.length) {
+        setStatus('taskStatus', 'There are no tasks to delete.');
+        return;
+      }
+      const message = `Delete all ${tasks.length} task${tasks.length === 1 ? '' : 's'} permanently? This cannot be undone.`;
+      if (!window.confirm(message)) return;
+      const result = await fetchJson('/api/tasks', {method: 'DELETE'}, 'Unable to delete tasks.');
+      const deleted = result.deleted || 0;
+      if (window.lifeInboxToast) {
+        window.lifeInboxToast(`${deleted} task${deleted === 1 ? '' : 's'} deleted.`);
+      } else {
+        setStatus('taskStatus', `${deleted} task${deleted === 1 ? '' : 's'} deleted.`);
+      }
+      await loadTasks({quiet: true});
+      loadAttention({quiet: true});
+      loadDashboard();
+    } catch {
+      setStatus('taskStatus', 'Could not delete tasks. Nothing was changed.', true);
+    } finally {
+      button.disabled = false;
+    }
+  });
+})();
+
 
 /* ---------- Import notes from files ---------- */
 (function importNotes() {

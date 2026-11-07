@@ -61,6 +61,7 @@ from app.database import (
     create_topic_in_db,
     delete_item_from_db,
     delete_note_from_db,
+    delete_all_tasks_from_db,
     dismiss_relation_in_db,
     fail_analysis_run,
     fail_item_processing,
@@ -1318,6 +1319,19 @@ def get_tasks(
         raise HTTPException(
             status_code=500,
             detail="Unable to load tasks. Please try again.",
+        ) from exc
+
+
+@app.delete("/api/tasks")
+def delete_all_tasks():
+    """Permanently remove every task owned by the current person."""
+    try:
+        return {"deleted": delete_all_tasks_from_db()}
+    except Exception as exc:
+        logger.exception("Failed to delete tasks")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to delete tasks. Please try again.",
         ) from exc
 
 

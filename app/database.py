@@ -3154,6 +3154,29 @@ def delete_task_from_db(task_id: int) -> bool:
         return True
 
 
+def delete_all_tasks_from_db() -> int:
+    """Permanently remove all of the current owner's tasks and task-only records."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        task_ids = list(
+            session.scalars(
+                select(TaskRecord.id).where(TaskRecord.owner_user_id == owner_id)
+            )
+        )
+        if not task_ids:
+            return 0
+
+        for model in (TaskSourceItemRecord, ReminderDeliveryRecord, CalendarActionReceiptRecord):
+            for row in session.scalars(
+                select(model).where(model.task_id.in_(task_ids))
+            ).all():
+                session.delete(row)
+        for task_id in task_ids:
+            session.delete(session.get(TaskRecord, task_id))
+        session.commit()
+        return len(task_ids)
+
+
 def get_task_for_owner(task_id: int) -> Optional[dict]:
     owner_id = require_owner_id()
     with SessionLocal() as session:
