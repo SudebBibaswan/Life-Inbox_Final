@@ -12,7 +12,7 @@
 
   // The page is drawn at 90% on large screens (CSS zoom); measured pixels have to be mapped back
   function zf() { const z = parseFloat(getComputedStyle(document.documentElement).zoom); return z > 0 ? z : 1; }
-  const VIEWS = ['capture', 'library', 'ask', 'organize', 'today', 'tasks', 'settings'];
+  const VIEWS = ['home', 'capture', 'library', 'ask', 'organize', 'today', 'tasks', 'settings'];
   const views = document.querySelectorAll('.view');
   const links = document.querySelectorAll('#nav a');
 
@@ -48,10 +48,10 @@
 
   function currentView() {
     const name = location.hash.replace('#', '');
-    return VIEWS.includes(name) ? name : 'capture';
+    return VIEWS.includes(name) ? name : 'home';
   }
 
-  const TITLES = { capture: 'Capture', library: 'Library', ask: 'Ask', organize: 'Organize', today: 'Today', tasks: 'Tasks', settings: 'Settings' };
+  const TITLES = { home: 'Home', capture: 'Capture', library: 'Library', ask: 'Ask', organize: 'Organize', today: 'Today', tasks: 'Tasks', settings: 'Settings' };
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let firstView = true;
 
@@ -96,11 +96,6 @@
   }
 
   window.addEventListener('hashchange', function () { show(currentView()); });
-  if (!location.hash) {
-    let saved = null;
-    try { saved = sessionStorage.getItem('lifeInboxView'); } catch (e) { /* ignore */ }
-    if (VIEWS.includes(saved)) history.replaceState(null, '', '#' + saved);
-  }
   show(currentView());
 
   // Capture type switcher
@@ -223,6 +218,7 @@
     const meta = document.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute('content', light ? '#f6f5f2' : '#030303');
   }
+  themeToggle.hidden = false;
   themeToggle.addEventListener('click', function () {
     const light = document.documentElement.dataset.theme === 'light';
     if (light) delete document.documentElement.dataset.theme;

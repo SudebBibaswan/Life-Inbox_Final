@@ -21,6 +21,7 @@ ALLOWED_IMAGE_MIMES = {
     "image/webp",
     "image/gif",
 }
+MAX_IMAGE_PIXELS = 40_000_000
 
 # Magic / signature sniffing for common image types.
 _SIGNATURES: list[tuple[bytes, str, str]] = [
@@ -101,11 +102,17 @@ def make_thumbnail_bytes(data: bytes, *, max_size: int = 640) -> bytes:
 
     try:
         with Image.open(io.BytesIO(data)) as image:
+            if image.width * image.height > MAX_IMAGE_PIXELS:
+                raise ValueError(
+                    f"Image exceeds the {MAX_IMAGE_PIXELS // 1_000_000}-megapixel processing limit."
+                )
             image = image.convert("RGB")
             image.thumbnail((max_size, max_size))
             out = io.BytesIO()
             image.save(out, format="JPEG", quality=85)
             return out.getvalue()
+    except ValueError:
+        raise
     except Exception as exc:
         raise ValueError("Unable to read this image for preview.") from exc
 

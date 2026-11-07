@@ -65,6 +65,11 @@ def test_home_page_loads(client):
     assert "text/html" in response.headers["content-type"]
     assert "<title>Life Inbox</title>" in response.text
     assert "Analyze Entire Inbox with AI" in response.text
+    assert 'id="view-home"' in response.text
+    assert 'href="#home" data-view="home"' in response.text
+    assert 'id="homeCaptureForm"' in response.text
+    assert 'id="homeCalendarGrid"' in response.text
+    assert 'id="themeToggle"' in response.text
 
 
 @pytest.mark.parametrize(
@@ -1156,6 +1161,7 @@ def test_topics_and_dashboard_after_analysis(client):
     assert dashboard["topics"]
     assert dashboard["recently_captured"]
     assert dashboard["open_tasks"]
+    assert dashboard["item_count"] == 2
     assert any(
         rel["relation_type"] in {"duplicate", "near_duplicate", "related"}
         for rel in dashboard["related_items"]
@@ -2318,6 +2324,20 @@ def test_tomorrow_keeps_the_day_it_was_written_even_when_confirmed_later(client,
     ).json()
     assert edited["timing_anchor"] == "2026-11-09"
     assert edited["due_on"] == "2026-11-10"
+
+
+def test_task_keeps_the_timezone_used_to_resolve_its_original_phrase(client, monkeypatch):
+    monkeypatch.setenv("LIFE_INBOX_TIMEZONE", "Asia/Kolkata")
+    client.post("/api/items", json={"raw_text": "Book train tickets tomorrow"})
+    analyze_and_add(client)
+    task = next(t for t in client.get("/api/tasks").json() if "ticket" in t["text"].lower())
+    assert task["timing_timezone"] == "Asia/Kolkata"
+
+    monkeypatch.setenv("LIFE_INBOX_TIMEZONE", "America/Los_Angeles")
+    analyze_and_add(client)
+    again = next(t for t in client.get("/api/tasks").json() if t["id"] == task["id"])
+    assert again["timing_timezone"] == "Asia/Kolkata"
+    assert again["due_on"] == task["due_on"]
 
 
 def test_deleting_a_note_leaves_no_derived_data_behind(client):

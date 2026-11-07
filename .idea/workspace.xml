@@ -5,13 +5,29 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="28316077-6ad2-46e7-aec8-9ca6aad98103" name="Changes" comment="">
+      <change afterPath="$PROJECT_DIR$/RUN.txt" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.env.example" beforeDir="false" afterPath="$PROJECT_DIR$/.env.example" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/assistant.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/assistant.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/capture/image_extract.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/capture/image_extract.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/capture/pdf_extract.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/capture/pdf_extract.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/database.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/database.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/llm.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/llm.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/main.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/main.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/organizer.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/organizer.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/prompts.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/prompts.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/retrieval/ask.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/retrieval/ask.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/retrieval/search.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/retrieval/search.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/schemas.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/schemas.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/static/app.js" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/app.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/static/auth_ui.js" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/auth_ui.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/static/nav.js" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/nav.js" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/static/styles.css" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/styles.css" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/templates/index.html" beforeDir="false" afterPath="$PROJECT_DIR$/app/templates/index.html" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/test_api.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_api.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/test_assistant.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_assistant.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/test_migrations.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_migrations.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/test_retrieval.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_retrieval.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -93,30 +109,31 @@
     <option name="hideEmptyMiddlePackages" value="true" />
     <option name="showLibraryContents" value="true" />
   </component>
-  <component name="PropertiesComponent"><![CDATA[{
-  "keyToString": {
-    "ModuleVcsDetector.initialDetectionPerformed": "true",
-    "RunOnceActivity.MCP Project settings loaded": "true",
-    "RunOnceActivity.ShowReadmeOnStart": "true",
-    "RunOnceActivity.git.unshallow": "true",
-    "RunOnceActivity.typescript.service.memoryLimit.init": "true",
-    "codeWithMe.voiceChat.enabledByDefault": "false",
-    "com.intellij.ml.llm.matterhorn.ej.ui.settings.DefaultModelSelectionForGA.v1": "true",
-    "git-widget-placeholder": "feature/premium-ui-and-auth-REPLICA",
-    "ignore.virus.scanning.warn.message": "true",
-    "junie.onboarding.icon.badge.shown": "true",
-    "kotlin-language-version-configured": "true",
-    "last_opened_file_path": "C:/Users/Asus/OneDrive/Desktop/MU/Term 1/Applied AI - Tarun Malhotra Sir/Life-Inbox-V1/life-inbox",
-    "node.js.detected.package.eslint": "true",
-    "node.js.detected.package.tslint": "true",
-    "node.js.selected.package.eslint": "(autodetect)",
-    "node.js.selected.package.tslint": "(autodetect)",
-    "nodejs_package_manager_path": "npm",
-    "to.speed.mode.migration.done": "true"
+  <component name="PropertiesComponent">{
+  &quot;keyToString&quot;: {
+    &quot;ModuleVcsDetector.initialDetectionPerformed&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.MCP Project settings loaded&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.git.unshallow&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.typescript.service.memoryLimit.init&quot;: &quot;true&quot;,
+    &quot;codeWithMe.voiceChat.enabledByDefault&quot;: &quot;false&quot;,
+    &quot;com.intellij.ml.llm.matterhorn.ej.ui.settings.DefaultModelSelectionForGA.v1&quot;: &quot;true&quot;,
+    &quot;git-widget-placeholder&quot;: &quot;feature/premium-ui-and-auth-REPLICA&quot;,
+    &quot;ignore.virus.scanning.warn.message&quot;: &quot;true&quot;,
+    &quot;junie.onboarding.icon.badge.shown&quot;: &quot;true&quot;,
+    &quot;kotlin-language-version-configured&quot;: &quot;true&quot;,
+    &quot;last_opened_file_path&quot;: &quot;C:/Users/Asus/OneDrive/Desktop/MU/Term 1/Applied AI - Tarun Malhotra Sir/Life-Inbox-V1/life-inbox&quot;,
+    &quot;node.js.detected.package.eslint&quot;: &quot;true&quot;,
+    &quot;node.js.detected.package.tslint&quot;: &quot;true&quot;,
+    &quot;node.js.selected.package.eslint&quot;: &quot;(autodetect)&quot;,
+    &quot;node.js.selected.package.tslint&quot;: &quot;(autodetect)&quot;,
+    &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;,
+    &quot;to.speed.mode.migration.done&quot;: &quot;true&quot;
   }
-}]]></component>
+}</component>
   <component name="RecentsManager">
     <key name="CopyFile.RECENT_KEYS">
+      <recent name="C:\Users\Asus\OneDrive\Desktop\MU\Term 1\Applied AI - Tarun Malhotra Sir\Life-Inbox-V1\life-inbox" />
       <recent name="C:\Users\Asus\OneDrive\Desktop\Life-Inbox-V1\life-inbox" />
     </key>
   </component>

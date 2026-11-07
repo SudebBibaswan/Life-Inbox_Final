@@ -15,6 +15,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     ForeignKey,
+    Index,
     Integer,
     Text,
     UniqueConstraint,
@@ -23,6 +24,7 @@ from sqlalchemy import (
     func,
     or_,
     select,
+    text,
 )
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import IntegrityError
@@ -120,6 +122,8 @@ class InboxItemRecord(Base):
     extracted_text = Column(Text, nullable=True)
     ai_description = Column(Text, nullable=True)
     pinned = Column(Integer, nullable=False, default=0, server_default="0")
+    is_parked = Column(Integer, nullable=False, default=0, server_default="0")
+    parked_at = Column(Text, nullable=True)
     reviewed_at = Column(Text, nullable=True)
     outdated_by_item_id = Column(Integer, nullable=True)
     outdated_at = Column(Text, nullable=True)
@@ -253,6 +257,7 @@ class TaskRecord(Base):
     due_on = Column(Text, nullable=True)
     due_confidence = Column(Text, nullable=True)
     timing_anchor = Column(Text, nullable=True)
+    timing_timezone = Column(Text, nullable=True)
     snoozed_until = Column(Text, nullable=True)
     reminder_at = Column(Text, nullable=True)
     status = Column(Text, nullable=False)
@@ -260,6 +265,27 @@ class TaskRecord(Base):
     owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(Text, nullable=False)
     updated_at = Column(Text, nullable=False)
+
+
+class FocusSessionRecord(Base):
+    __tablename__ = "focus_sessions"
+    __table_args__ = (
+        CheckConstraint("status IN ('running', 'paused', 'completed', 'cancelled')", name="ck_focus_sessions_status"),
+        CheckConstraint("planned_duration_seconds > 0", name="ck_focus_sessions_duration"),
+        Index("uq_focus_sessions_one_active_owner", "owner_user_id", unique=True,
+              sqlite_where=text("status IN ('running', 'paused')"),
+              postgresql_where=text("status IN ('running', 'paused')")),
+        {"sqlite_autoincrement": True},
+    )
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    task_id = Column(Integer, ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True)
+    planned_duration_seconds = Column(Integer, nullable=False)
+    elapsed_seconds = Column(Integer, nullable=False, default=0, server_default="0")
+    status = Column(Text, nullable=False)
+    segment_started_at = Column(Text, nullable=True)
+    created_at = Column(Text, nullable=False)
+    completed_at = Column(Text, nullable=True)
 
 
 class ReminderDeliveryRecord(Base):
@@ -667,6 +693,8 @@ def _item_to_dict(item: InboxItemRecord) -> dict:
         "extracted_text": item.extracted_text,
         "ai_description": item.ai_description,
         "pinned": bool(item.pinned),
+        "is_parked": bool(item.is_parked),
+        "parked_at": item.parked_at,
         "owner_user_id": item.owner_user_id,
         "created_at": item.created_at,
         "updated_at": item.updated_at,
@@ -751,6 +779,154 @@ def set_item_pinned(item_id: int, pinned: bool) -> Optional[dict]:
         item.pinned = 1 if pinned else 0
         session.commit()
         return _item_to_dict(item)
+
+
+def set_item_parked(item_id: int, parked: bool) -> Optional[dict]:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        item = _owned_item(session, item_id, owner_id)
+        if item is None:
+            return None
+        if parked and not item.is_parked:
+            item.is_parked = 1
+            item.parked_at = datetime.now(timezone.utc).isoformat()
+        elif not parked:
+            item.is_parked = 0
+            item.parked_at = None
+        session.commit()
+        return _item_to_dict(item)
+
+
+def list_parked_items(search: str | None = None, limit: int = 100) -> list[dict]:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        statement = select(InboxItemRecord).where(
+            InboxItemRecord.owner_user_id == owner_id,
+            InboxItemRecord.is_parked == 1,
+        )
+        if search and search.strip():
+            statement = statement.where(_text_contains(search.strip()))
+        rows = session.scalars(statement.order_by(InboxItemRecord.parked_at.desc(), InboxItemRecord.id.desc()).limit(limit)).all()
+        result = [_item_to_dict(item) for item in rows]
+        for row in result:
+            insight = session.get(ItemInsightRecord, row["id"])
+            topic_id = insight.user_topic_id if insight and insight.user_topic_id is not None else (insight.topic_id if insight else None)
+            topic = session.get(TopicRecord, topic_id) if topic_id else None
+            row["topic"] = topic.name if topic and topic.owner_user_id == owner_id and not topic.archived else None
+        return result
+
+
+def parking_overview() -> dict:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        count = session.scalar(select(func.count(InboxItemRecord.id)).where(
+            InboxItemRecord.owner_user_id == owner_id, InboxItemRecord.is_parked == 1,
+        )) or 0
+    return {"count": count, "items": list_parked_items(limit=3)}
+
+
+def _focus_dict(session, record: FocusSessionRecord, now: datetime | None = None) -> dict:
+    now = now or datetime.now(timezone.utc)
+    elapsed = int(record.elapsed_seconds or 0)
+    if record.status == "running" and record.segment_started_at:
+        started = datetime.fromisoformat(record.segment_started_at.replace("Z", "+00:00"))
+        if started.tzinfo is None:
+            started = started.replace(tzinfo=timezone.utc)
+        elapsed += max(0, int((now - started.astimezone(timezone.utc)).total_seconds()))
+    elapsed = min(elapsed, record.planned_duration_seconds)
+    task = session.get(TaskRecord, record.task_id) if record.task_id else None
+    return {
+        "id": record.id, "task_id": record.task_id,
+        "task_title": task.text if task and task.owner_user_id == record.owner_user_id else None,
+        "task_priority": task.priority if task and task.owner_user_id == record.owner_user_id else None,
+        "task_due_on": task.due_on if task and task.owner_user_id == record.owner_user_id else None,
+        "planned_duration_seconds": record.planned_duration_seconds,
+        "elapsed_seconds": elapsed,
+        "remaining_seconds": max(0, record.planned_duration_seconds - elapsed),
+        "status": record.status, "segment_started_at": record.segment_started_at,
+        "created_at": record.created_at, "completed_at": record.completed_at,
+    }
+
+
+def focus_overview() -> dict:
+    owner_id = require_owner_id()
+    now = datetime.now(timezone.utc)
+    today = now.date().isoformat()
+    with SessionLocal() as session:
+        active = session.scalar(select(FocusSessionRecord).where(
+            FocusSessionRecord.owner_user_id == owner_id,
+            FocusSessionRecord.status.in_(("running", "paused")),
+        ).order_by(FocusSessionRecord.id.desc()))
+        completed = session.scalars(select(FocusSessionRecord).where(
+            FocusSessionRecord.owner_user_id == owner_id,
+            FocusSessionRecord.status == "completed",
+            FocusSessionRecord.completed_at >= today,
+        ).order_by(FocusSessionRecord.completed_at.desc())).all()
+        recent = session.scalar(select(FocusSessionRecord).where(
+            FocusSessionRecord.owner_user_id == owner_id,
+            FocusSessionRecord.status == "completed",
+        ).order_by(FocusSessionRecord.completed_at.desc()))
+        return {
+            "active": _focus_dict(session, active, now) if active else None,
+            "focus_seconds_today": sum(min(s.elapsed_seconds, s.planned_duration_seconds) for s in completed),
+            "completed_sessions_today": len(completed),
+            "recent": _focus_dict(session, recent, now) if recent else None,
+        }
+
+
+def focus_transition(action: str, *, duration_seconds: int | None = None, task_id: int | None = None, session_id: int | None = None) -> tuple[str, dict | None]:
+    owner_id = require_owner_id()
+    now = datetime.now(timezone.utc)
+    stamp = now.isoformat()
+    with SessionLocal() as session:
+        record = None
+        if session_id is not None:
+            record = session.scalar(select(FocusSessionRecord).where(
+                FocusSessionRecord.id == session_id,
+                FocusSessionRecord.owner_user_id == owner_id,
+            ))
+            if record is None:
+                return "not_found", None
+        if action == "start":
+            active = session.scalar(select(FocusSessionRecord).where(
+                FocusSessionRecord.owner_user_id == owner_id,
+                FocusSessionRecord.status.in_(("running", "paused")),
+            ).limit(1))
+            if active:
+                return "active_exists", _focus_dict(session, active, now)
+            if task_id is not None:
+                task = _owned_task(session, task_id, owner_id)
+                if task is None or task.status != "open":
+                    return "invalid_task", None
+            record = FocusSessionRecord(owner_user_id=owner_id, task_id=task_id,
+                planned_duration_seconds=duration_seconds, elapsed_seconds=0,
+                status="running", segment_started_at=stamp, created_at=stamp)
+            session.add(record)
+            session.flush()
+        else:
+            if record is None:
+                return "not_found", None
+            if action == "pause" and record.status == "running":
+                record.elapsed_seconds = _focus_dict(session, record, now)["elapsed_seconds"]
+                record.status, record.segment_started_at = "paused", None
+            elif action == "resume" and record.status == "paused":
+                record.status, record.segment_started_at = "running", stamp
+            elif action == "finish" and record.status in ("running", "paused"):
+                record.elapsed_seconds = _focus_dict(session, record, now)["elapsed_seconds"]
+                record.status, record.segment_started_at, record.completed_at = "completed", None, stamp
+            elif action == "cancel" and record.status in ("running", "paused"):
+                record.elapsed_seconds = _focus_dict(session, record, now)["elapsed_seconds"]
+                record.status, record.segment_started_at = "cancelled", None
+            elif action == "finish" and record.status == "completed":
+                return "ok", _focus_dict(session, record, now)
+            else:
+                return "invalid_state", _focus_dict(session, record, now)
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            return "active_exists", focus_overview().get("active")
+        return "ok", _focus_dict(session, record, now)
 
 
 def _last_touched(item: InboxItemRecord) -> str:
@@ -1041,6 +1217,7 @@ def list_items_from_db(
     limit: Optional[int] = 100,
     offset: int = 0,
     pinned: Optional[bool] = None,
+    parked: Optional[bool] = None,
     created_after: Optional[str] = None,
     created_before: Optional[str] = None,
     item_id: Optional[int] = None,
@@ -1053,6 +1230,8 @@ def list_items_from_db(
         )
         if pinned is not None:
             statement = statement.where(InboxItemRecord.pinned == (1 if pinned else 0))
+        if parked is not None:
+            statement = statement.where(InboxItemRecord.is_parked == (1 if parked else 0))
         if created_after:
             statement = statement.where(InboxItemRecord.created_at >= created_after)
         if created_before:
@@ -1103,7 +1282,10 @@ def list_items_from_db(
             order = (touched.desc(), InboxItemRecord.id.desc())
         else:
             order = (InboxItemRecord.id.asc(),)
-        statement = statement.order_by(InboxItemRecord.pinned.desc(), *order)
+        if parked is True:
+            statement = statement.order_by(InboxItemRecord.parked_at.desc(), InboxItemRecord.id.desc())
+        else:
+            statement = statement.order_by(InboxItemRecord.pinned.desc(), *order)
         if meaning_search:
             from app.retrieval.meaning import explain_match, text_matches
 
@@ -1567,6 +1749,7 @@ def complete_analysis_run(run_id: int, result: dict) -> dict:
                     due_on=parsed_timing.normalized_iso,
                     due_confidence=parsed_timing.confidence,
                     timing_anchor=anchor,
+                    timing_timezone=_timing_timezone_name(),
                     status=TASK_PROPOSED,  # waits on Organize until the person adds it
                     dedup_key=dedup_key,
                     owner_user_id=owner_id,
@@ -1593,6 +1776,7 @@ def complete_analysis_run(run_id: int, result: dict) -> dict:
                     task.timing_text = todo["when"]
                     if phrase_changed:
                         task.timing_anchor = _today_iso()
+                        task.timing_timezone = _timing_timezone_name()
                     parsed_timing = parse_timing_phrase(
                         todo.get("when"), reference=_anchor_date(task)
                     )
@@ -1789,6 +1973,12 @@ def _anchor_date(task: TaskRecord) -> date:
     return date.fromisoformat(_today_iso())
 
 
+def _timing_timezone_name() -> str:
+    from app.attention.dates import configured_timezone
+
+    return configured_timezone().key
+
+
 def _task_to_dict(session, task: TaskRecord) -> dict:
     _ensure_task_due_fields(task)
     source_item_ids = session.scalars(
@@ -1806,6 +1996,7 @@ def _task_to_dict(session, task: TaskRecord) -> dict:
         "due_on": task.due_on,
         "due_confidence": task.due_confidence,
         "timing_anchor": (task.timing_anchor or (task.created_at or "")[:10]) or None,
+        "timing_timezone": task.timing_timezone,
         "snoozed_until": task.snoozed_until,
         "reminder_at": task.reminder_at,
         "status": task.status,
@@ -2155,6 +2346,7 @@ def confirm_task_timing(
         if timing_text is not None and (said_today or timing_text != task.timing_text):
             task.timing_text = timing_text
             task.timing_anchor = _today_iso()
+            task.timing_timezone = _timing_timezone_name()
         parsed = parse_timing_phrase(task.timing_text, reference=_anchor_date(task))
         task.due_on = parsed.normalized_iso
         task.due_confidence = "high" if parsed.due_date else parsed.confidence
@@ -2707,6 +2899,7 @@ def get_organization_dashboard() -> dict:
         relations = list_relations_from_db()
         return {
             "topics": topics,
+            "item_count": len(items),
             "high_priority": high_priority[:20],
             "open_tasks": open_tasks[:20],
             "recently_captured": items[:10],
@@ -2835,6 +3028,7 @@ def create_task_from_chat(
             due_on=parsed.normalized_iso,
             due_confidence="high" if parsed.due_date else parsed.confidence,
             timing_anchor=anchor,
+            timing_timezone=_timing_timezone_name(),
             status=TASK_OPEN,
             dedup_key=dedup,
             owner_user_id=owner_id,
@@ -2886,6 +3080,7 @@ def create_task_for_item(
         task.due_on = due_on
         task.due_confidence = "high" if due_on else None
         task.timing_anchor = _today_iso()
+        task.timing_timezone = _timing_timezone_name()
         task.reminder_at = reminder_at
         task.updated_at = now
         session.flush()

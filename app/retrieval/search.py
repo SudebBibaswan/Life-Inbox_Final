@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import json
+import logging
 import math
+import os
 from collections import Counter
 from dataclasses import dataclass
 from typing import Optional
 
 from app.retrieval.documents import TextPassage, _tokenize, load_passages
 from app.retrieval.meaning import stem, variants
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -17,6 +22,7 @@ class RankedPassage:
     passage: TextPassage
     keyword_score: float
     semantic_score: float
+    embedding_score: Optional[float] = None
 
 
 def _idf(doc_freq: int, corpus_size: int) -> float:
@@ -67,6 +73,50 @@ def _keyword_score(query_tokens: list[str], passage: TextPassage) -> float:
     return hits / len(query_tokens)
 
 
+def _embedding_scores(query: str, candidates: list[TextPassage]) -> Optional[list[float]]:
+    """Rerank a small local candidate set only after an explicit opt-in."""
+    enabled = os.getenv("LIFE_INBOX_ENABLE_EMBEDDINGS", "").strip().lower() in {"1", "true", "yes"}
+    if not enabled or not os.getenv("OPENAI_API_KEY", "").strip():
+        return None
+    if not candidates:
+        return None
+    try:
+        from app.privacy import ai_enabled, prepare
+
+        if not ai_enabled():
+            return None
+        texts = [query[:500]] + [
+            f"{row.title[:160]}\n{row.passage[:700]}" for row in candidates
+        ]
+        safe_payload = prepare(
+            "search_embeddings",
+            json.dumps(texts, ensure_ascii=False),
+            items=len(candidates),
+            preview=query[:240],
+        )
+        safe_texts = json.loads(safe_payload)
+        from app import llm
+
+        vectors = llm.embed(safe_texts)
+        if len(vectors) != len(texts):
+            return None
+        query_vector = vectors[0]
+        q_norm = math.sqrt(sum(value * value for value in query_vector))
+        if not q_norm:
+            return None
+        scores = []
+        for vector in vectors[1:]:
+            if len(vector) != len(query_vector):
+                return None
+            norm = math.sqrt(sum(value * value for value in vector))
+            score = sum(a * b for a, b in zip(query_vector, vector)) / (q_norm * norm) if norm else 0.0
+            scores.append(max(0.0, min(1.0, score)))
+        return scores
+    except Exception:
+        logger.info("Embedding retrieval failed; keeping the local ranking.", exc_info=True)
+        return None
+
+
 def search_passages(
     query: str,
     *,
@@ -99,14 +149,12 @@ def search_passages(
         for alt in variants(token)[1:]:
             query_vec[alt] += 0.6
 
-    ranked: list[RankedPassage] = []
+    local: list[RankedPassage] = []
     for passage, vec in zip(passages, vectors):
         kw = _keyword_score(query_tokens, passage)
         sem = _cosine(query_vec, vec)
         score = 0.55 * kw + 0.45 * sem
-        if score < min_score:
-            continue
-        ranked.append(
+        local.append(
             RankedPassage(
                 score=score,
                 passage=passage,
@@ -114,5 +162,12 @@ def search_passages(
                 semantic_score=sem,
             )
         )
+    local.sort(key=lambda row: row.score, reverse=True)
+    embedding_scores = _embedding_scores(q, [row.passage for row in local[:32]])
+    if embedding_scores is not None:
+        for row, embedding_score in zip(local, embedding_scores):
+            row.embedding_score = embedding_score
+            row.score = 0.35 * row.keyword_score + 0.20 * row.semantic_score + 0.45 * embedding_score
+    ranked = [row for row in local if row.score >= min_score]
     ranked.sort(key=lambda row: row.score, reverse=True)
     return ranked[:limit]

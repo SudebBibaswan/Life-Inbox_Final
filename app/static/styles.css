@@ -2489,6 +2489,125 @@ html:not([data-theme="light"]) .feature, html:not([data-theme="light"]) .focus-c
 /* ---- Reserve the scrollbar's space on every page, so short screens (Ask) never shift the layout and navbar sideways ---- */
 html { scrollbar-gutter: stable; }
 
+/* ---- Life Inbox Home: the existing screens stay intact around a data-backed workspace ---- */
+@media (min-width: 961px) {
+  .sidebar, .sidebar.scrolled, html[data-theme="light"] .sidebar, html[data-theme="light"] .sidebar.scrolled {
+    inset: 16px auto 16px 16px; transform: none; width: 76px; max-width: none; height: auto;
+    display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 12px;
+    padding: 14px 8px; border-radius: 25px; background: var(--glass-strong); border-color: var(--border);
+    box-shadow: var(--shadow-md); backdrop-filter: blur(24px) saturate(150%); -webkit-backdrop-filter: blur(24px) saturate(150%);
+  }
+  .sidebar.is-hidden { transform: none; }
+  .brand { margin: 0; width: 42px; height: 42px; justify-content: center; }
+  .brand-name { display: none; }
+  .brand-mark { width: 32px; height: 32px; }
+  .nav { width: 100%; min-height: 0; flex: 1; flex-direction: column; justify-content: flex-start; gap: 5px; padding: 5px 0; background: transparent; box-shadow: none; overflow-y: auto; }
+  html[data-theme="light"] .nav { background: transparent; box-shadow: none; }
+  .nav-indicator { left: 0; right: 0; width: auto; border-radius: 15px; }
+  .nav a { width: 58px; min-height: 54px; padding: 7px 2px; flex-direction: column; justify-content: center; gap: 3px; border-radius: 15px; font-size: 9px; line-height: 1.1; }
+  .nav a svg { display: block; width: 19px; height: 19px; }
+  .nav .badge { top: 2px; right: 5px; }
+  .nav-tools { margin: auto 0 0; flex-direction: column; gap: 8px; }
+  .main { margin-left: 76px; padding: 44px clamp(28px, 4vw, 64px) 52px; }
+  .main > .view:not([hidden]) { margin-bottom: 30px; }
+  html[data-view="ask"] .main { padding-bottom: 0; }
+}
+
+.home-view { max-width: 1540px; margin: 0 auto; }
+.home-header { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin: 0 0 26px; }
+.home-eyebrow, .home-kicker { margin: 0 0 7px; color: var(--muted); font-size: 10px; font-weight: 650; letter-spacing: .13em; }
+.home-header h1 { margin: 0; font-size: clamp(30px, 3.1vw, 42px); font-weight: 560; letter-spacing: -.045em; line-height: 1.12; }
+.home-subtitle { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
+.home-capture-cta { flex: none; padding: 11px 16px; border-radius: 12px; background: #15845f; color: #fff; font-size: 12px; font-weight: 600; box-shadow: 0 8px 20px -12px rgba(16, 185, 129, .75); }
+.home-capture-cta:hover { background: #11966b; transform: translateY(-1px); }
+.home-layout { display: grid; grid-template-columns: minmax(220px, 265px) minmax(0, 1fr); align-items: start; gap: 20px; }
+.home-side, .home-content { display: grid; gap: 16px; min-width: 0; }
+.home-card, .home-stat { min-width: 0; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); box-shadow: var(--shadow-sm); }
+.home-card { padding: 19px; }
+.home-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+.home-card-head h2 { margin: 0; font-size: 16px; font-weight: 580; letter-spacing: -.025em; }
+.home-kicker { margin-bottom: 4px; font-size: 9px; letter-spacing: .12em; }
+.home-card-icon, .home-spark { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 10px; background: color-mix(in srgb, #10b981 13%, transparent); color: #10b981; font-size: 19px; }
+.home-capture-form textarea { width: 100%; min-height: 94px; resize: vertical; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--ink); font: inherit; font-size: 12px; line-height: 1.5; }
+.home-capture-form textarea:focus { outline: 2px solid color-mix(in srgb, #10b981 48%, transparent); border-color: #10b981; }
+.home-capture-form textarea::placeholder { color: var(--muted); }
+.home-capture-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; color: var(--muted); font-size: 10px; }
+.home-capture-foot button { padding: 8px 10px; border-radius: 9px; background: color-mix(in srgb, #10b981 14%, var(--surface)); color: #10b981; font-size: 11px; font-weight: 600; }
+.home-capture-foot button:disabled { opacity: .55; cursor: wait; }
+.home-month-nav { display: flex; gap: 4px; }
+.home-month-nav button { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 8px; background: var(--surface-2); color: var(--ink); font-size: 19px; line-height: 1; }
+.home-month-nav button:disabled { opacity: .35; cursor: default; }
+.home-month-label { margin: 0 0 12px; font-size: 12px; font-weight: 550; }
+.home-calendar-week, .home-calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; text-align: center; }
+.home-calendar-week { margin-bottom: 6px; color: var(--muted); font-size: 9px; }
+.home-cal-day, .home-cal-blank { position: relative; display: grid; place-items: center; aspect-ratio: 1; min-width: 0; border-radius: 9px; }
+.home-cal-day { background: transparent; color: var(--ink); font-size: 10px; }
+.home-cal-day:hover { box-shadow: inset 0 0 0 1px var(--border-strong); }
+.home-cal-day.is-today { outline: 1px solid #10b981; outline-offset: -1px; font-weight: 700; }
+.home-cal-day.heat-1 { background: rgba(16, 185, 129, .14); }
+.home-cal-day.heat-2 { background: rgba(16, 185, 129, .24); }
+.home-cal-day.heat-3 { background: rgba(16, 185, 129, .38); }
+.home-cal-day.heat-4 { background: rgba(16, 185, 129, .56); color: #052e22; }
+.home-cal-day i { position: absolute; right: 2px; bottom: 1px; color: color-mix(in srgb, #10b981 75%, var(--ink)); font-size: 7px; font-style: normal; line-height: 1; }
+.home-calendar-hint { min-height: 30px; margin: 9px 0 0; color: var(--muted); font-size: 9px; line-height: 1.5; }
+.home-topic-list { display: grid; gap: 3px; }
+.home-topic { display: flex; align-items: center; gap: 9px; min-height: 31px; padding: 4px 6px; border-radius: 8px; color: var(--ink); font-size: 11px; text-decoration: none; }
+.home-topic:hover { background: var(--surface-2); }
+.home-topic-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: #10b981; }
+.home-small-link { color: var(--muted); font-size: 10px; text-decoration: none; white-space: nowrap; }
+.home-small-link:hover { color: #10b981; }
+.home-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.home-stat { display: grid; gap: 5px; padding: 15px 17px; color: var(--ink); text-decoration: none; transition: transform .2s ease, border-color .2s ease; }
+.home-stat:hover { transform: translateY(-2px); border-color: color-mix(in srgb, #10b981 45%, var(--border)); }
+.home-stat-label { color: var(--muted); font-size: 10px; }
+.home-stat strong { font-size: 27px; font-weight: 570; line-height: 1.2; letter-spacing: -.04em; }
+.home-stat-foot { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 9px; }
+.home-stat-foot i { color: #10b981; font-size: 12px; font-style: normal; }
+.home-content-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
+.home-task-list, .home-recent-list { display: grid; }
+.home-task-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 0; border-top: 1px solid var(--border); }
+.home-task-mark { width: 9px; height: 9px; flex: none; border: 1px solid #10b981; border-radius: 50%; }
+.home-task-copy { display: grid; min-width: 0; flex: 1; gap: 2px; }
+.home-task-copy > a:first-child { overflow: hidden; color: var(--ink); font-size: 11px; font-weight: 520; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+.home-task-copy > a:first-child:hover { color: #10b981; }
+.home-task-source { color: var(--muted); font-size: 9px; text-decoration: none; }
+.home-task-source:hover { color: #10b981; }
+.home-task-date { flex: none; color: var(--muted); font-size: 9px; }
+.home-empty { margin: 0; padding: 8px 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.home-recent-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 0; border-top: 1px solid var(--border); color: var(--ink); text-decoration: none; }
+.home-recent-row:hover .home-recent-copy b { color: #10b981; }
+.home-recent-type { display: grid; place-items: center; width: 29px; height: 29px; flex: none; border-radius: 9px; background: var(--surface-2); color: #10b981; font-size: 11px; }
+.home-recent-copy { display: grid; min-width: 0; flex: 1; gap: 2px; }
+.home-recent-copy b { overflow: hidden; font-size: 10px; font-weight: 540; text-overflow: ellipsis; white-space: nowrap; }
+.home-recent-copy small { color: var(--muted); font-size: 9px; }
+.home-recent-arrow { color: var(--muted); font-size: 12px; }
+.home-insight-card { background: color-mix(in srgb, #10b981 5%, var(--surface)); }
+.home-insight-text { margin: 0 0 12px; color: var(--ink); font-size: 12px; line-height: 1.7; }
+.home-insight-source { display: flex; justify-content: space-between; gap: 10px; padding-top: 11px; border-top: 1px solid var(--border); color: #10b981; font-size: 10px; text-decoration: none; }
+.home-insight-source span { flex: none; }
+
+@media (max-width: 1100px) {
+  .home-layout { grid-template-columns: minmax(200px, 230px) minmax(0, 1fr); gap: 14px; }
+  .home-card { padding: 15px; }
+  .home-content-grid { gap: 10px; }
+}
+@media (max-width: 960px) {
+  .home-layout { grid-template-columns: minmax(0, 1fr); }
+  .home-side { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .home-topics-card { grid-column: 1 / -1; }
+}
+@media (max-width: 640px) {
+  .home-header { align-items: flex-start; flex-direction: column; gap: 14px; }
+  .home-header h1 { font-size: 30px; }
+  .home-capture-cta { padding: 9px 12px; }
+  .home-side, .home-content-grid { grid-template-columns: minmax(0, 1fr); }
+  .home-topics-card { grid-column: auto; }
+  .home-stats { gap: 7px; }
+  .home-stat { padding: 12px 10px; }
+  .home-stat-label, .home-stat-foot { font-size: 8px; }
+  .home-stat strong { font-size: 23px; }
+}
+
 /* ---- Switching screens: no size-morph between pages of different height, just a clean fade and a small rise ---- */
 ::view-transition-group(content) { animation: none; }
 ::view-transition-image-pair(content) { isolation: auto; }
@@ -2617,6 +2736,133 @@ button.sp-item.is-on { color: var(--ink) !important; }
   .sidebar, .sidebar.scrolled, .sidebar.is-hidden { top: 20px; width: min(1180px, calc(100vw - 48px)); padding: 9px 12px 9px 22px; transform: translateX(-50%); }
   .brand { padding: 6px 14px 6px 8px; margin-left: -8px; }
   .nav-tools { padding: 4px; }
+}
+
+/* Keep the dashboard rail geometry after the legacy wide-navbar rules above. */
+@media (min-width: 961px) {
+  .shell > .sidebar,
+  .shell > .sidebar.scrolled,
+  .shell > .sidebar.is-hidden {
+    inset: 16px auto 16px 16px;
+    width: 176px;
+    min-width: 176px;
+    max-width: 176px;
+    height: auto;
+    transform: none;
+  }
+  .shell > .main { margin-left: 176px; }
+}
+
+/* Global button palettes are meant for actions, not calendar cells. */
+.home-view button.home-cal-day { background: transparent !important; box-shadow: none !important; }
+html[data-theme="light"] .home-view button.home-cal-day { color: var(--ink) !important; }
+.home-view button.home-cal-day.heat-1 { background: rgba(16, 185, 129, .14) !important; }
+.home-view button.home-cal-day.heat-2 { background: rgba(16, 185, 129, .24) !important; }
+.home-view button.home-cal-day.heat-3 { background: rgba(16, 185, 129, .38) !important; }
+.home-view button.home-cal-day.heat-4 { background: rgba(16, 185, 129, .56) !important; }
+html[data-theme="light"] .home-view button.home-cal-day.heat-4 { color: #052e22 !important; }
+
+/* The Home dashboard is a single desktop workspace; keep the page and rail still. */
+@media (min-width: 961px) and (min-height: 700px) {
+  html[data-view="home"], html[data-view="home"] body {
+    height: 100%;
+    overflow: hidden;
+    scrollbar-gutter: auto;
+  }
+  html[data-view="home"] .shell {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+  }
+  html[data-view="home"] .main {
+    height: 100dvh;
+    min-height: 0;
+    overflow: hidden;
+    padding-top: 30px;
+    padding-bottom: 18px;
+  }
+  html[data-view="home"] .home-view {
+    display: flex;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    min-height: 0;
+    flex-direction: column;
+  }
+  html[data-view="home"] .home-header { flex: none; margin-bottom: 16px; }
+  html[data-view="home"] .home-layout { flex: 1; min-height: 0; }
+  html[data-view="home"] .home-side { align-content: start; gap: 10px; }
+  html[data-view="home"] .home-card { padding: 14px; }
+  html[data-view="home"] .home-calendar-grid { gap: 2px; }
+  html[data-view="home"] .home-cal-day,
+  html[data-view="home"] .home-cal-blank { aspect-ratio: auto; height: 25px; }
+  html[data-view="home"] .home-topics-card .home-topic-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px 6px; }
+  html[data-view="home"] .home-topics-card .home-topic { min-height: 27px; }
+  html[data-view="home"] #nav { overflow: hidden; scrollbar-width: none; }
+  html[data-view="home"] #nav::-webkit-scrollbar { display: none; }
+  html[data-view="home"] #nav a { min-height: 45px; }
+}
+
+/* Desktop pages stay inside the app frame; long page content scrolls without a visible track. */
+@media (min-width: 961px) {
+  html, html body { overflow: hidden; }
+  html body, html body .shell { height: 100dvh; min-height: 0; }
+  html body .shell { overflow: hidden; }
+  html body .sidebar,
+  html body .sidebar.scrolled,
+  html body .sidebar.is-hidden {
+    left: 16px;
+    right: auto;
+    width: 176px;
+    min-width: 176px;
+    max-width: 176px;
+  }
+  html body .nav { width: 100%; overflow: hidden; scrollbar-width: none; }
+  html body .nav::-webkit-scrollbar { display: none; }
+  html body .nav a {
+    width: 100%;
+    min-width: 0;
+    min-height: 56px;
+    padding: 7px 2px;
+    overflow: visible;
+    white-space: nowrap;
+    font-size: 13.5px;
+    line-height: 1.2;
+  }
+  html body .nav a span { flex: 0 0 auto; width: auto; max-width: none; overflow: visible; text-overflow: clip; white-space: nowrap; }
+  html body .sidebar .account-pop {
+    top: auto;
+    right: auto;
+    bottom: 0;
+    left: calc(100% + 14px);
+    max-height: calc(100dvh - 32px);
+    overflow-y: auto;
+    scrollbar-width: none;
+    transform-origin: bottom left;
+  }
+  html body .sidebar .account-pop::-webkit-scrollbar { display: none; }
+  html body .sidebar .account-pop:not([hidden]) { animation-name: account-pop-up; }
+  @keyframes account-pop-up { from { opacity: 0; transform: translateY(8px) scale(0.96); } to { opacity: 1; transform: none; } }
+  html body .main {
+    height: 100dvh;
+    min-height: 0;
+    margin-left: 176px;
+    overflow: hidden;
+    padding-top: 34px;
+    padding-bottom: 20px;
+  }
+  html body .main > .view:not([hidden]) {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: 100%;
+    margin: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+  html body .main > .view:not([hidden])::-webkit-scrollbar { display: none; }
+  html[data-view="home"] body .main > .home-view { overflow: hidden; }
 }
 
 /* ---- Summaries on cards: a few quiet bullets in place of a long excerpt ---- */
@@ -2927,6 +3173,58 @@ button.tour-top:hover svg { transform: translateY(-3px); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
   .reveal { opacity: 1; transform: none; }
+}
+
+/* Parking Lot and Focus Capsule use the existing dashboard surfaces and theme tokens. */
+.parking-count { margin: -6px 0 8px; color: var(--muted); font-size: 12px; }
+.parking-card .home-empty { margin: 5px 0 0; }
+.focus-label { display: block; margin: 0 0 6px; color: var(--muted); font-size: 12px; }
+.focus-general { margin: 0; padding: 10px 13px; color: var(--ink); background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 11px; font-size: 13px; }
+.focus-select-wrap { position: relative; width: 100%; min-width: 0; }
+.focus-task-select { appearance: none; -webkit-appearance: none; display: block; width: 100%; min-width: 0; height: 42px; padding: 0 38px 0 13px; color: var(--ink); background: var(--surface-2); border: 1px solid var(--border-strong); border-radius: 11px; font: inherit; font-size: 13px; line-height: normal; cursor: pointer; box-shadow: none; }
+.focus-task-select:hover { border-color: var(--hover-border); background-color: color-mix(in srgb, var(--surface-2) 65%, var(--raise)); }
+.focus-task-select:focus-visible { outline: none; border-color: var(--accent-strong); box-shadow: 0 0 0 3px var(--accent-soft); }
+.focus-task-select option { color: #fafafa; background-color: #141416; }
+.focus-select-chevron { position: absolute; top: 50%; right: 13px; width: 15px; height: 15px; transform: translateY(-50%); fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.focus-timer { margin: 16px 0 3px; text-align: center; font-size: clamp(42px, 5vw, 62px); font-weight: 560; line-height: 1.1; letter-spacing: -.055em; font-variant-numeric: tabular-nums; color: var(--ink); }
+.focus-controls, .focus-session-actions { display: flex; align-items: center; justify-content: center; gap: 10px; }
+.focus-controls button, .focus-presets button, .focus-session-actions button { padding: 7px 12px; color: var(--ink); background: transparent; border: 1px solid var(--border); border-radius: 9px; cursor: pointer; font: inherit; }
+.focus-controls button { width: 34px; height: 34px; padding: 0; font-size: 19px; }
+.focus-controls button:not(:disabled) { background: var(--surface-2); transition: background-color .16s ease, transform .16s ease, border-color .16s ease; }
+.focus-controls button:not(:disabled):hover { background: var(--raise); border-color: var(--hover-border); }
+.focus-controls button:not(:disabled):active { transform: scale(.94); }
+.focus-controls span { min-width: 95px; text-align: center; color: var(--muted); font-size: 12px; }
+.focus-presets { display: flex; justify-content: center; gap: 6px; margin: 12px 0; }
+.focus-presets button { padding: 5px 9px; font-size: 11px; }
+.focus-session-actions { flex-wrap: wrap; }
+.focus-session-actions .home-capture-cta { color: #fff; border: 0; }
+.focus-status, .focus-history { min-height: 16px; margin: 9px 0 0; text-align: center; color: var(--muted); font-size: 11px; }
+.focus-this-task { flex: none; padding: 5px 8px; color: var(--muted); background: transparent; border: 1px solid var(--border); border-radius: 8px; cursor: pointer; font: inherit; font-size: 11px; }
+.focus-this-task:hover, .focus-controls button:hover, .focus-presets button:hover, .focus-session-actions button:hover { color: var(--ink); border-color: color-mix(in srgb, var(--ink) 30%, var(--border)); }
+.focus-controls button:disabled, .focus-task-select:disabled { opacity: .55; cursor: not-allowed; }
+html[data-theme="light"] .focus-task-select { background-color: #fff; }
+html[data-theme="light"] .focus-task-select option { color: #131316; background-color: #fff; }
+
+/* Keep dark sidebar labels on one line and give the rail room for full words. */
+@media (min-width: 961px) {
+  html:not([data-theme="light"]) body .nav a {
+    box-sizing: border-box;
+    align-items: center;
+    padding-inline: 8px;
+    overflow: visible;
+    font-size: 12px;
+    letter-spacing: 0;
+  }
+  html:not([data-theme="light"]) body .nav a span {
+    display: block;
+    flex: none;
+    width: auto;
+    max-width: none;
+    overflow: visible;
+    text-overflow: clip;
+    text-align: center;
+    white-space: nowrap;
+  }
 }
 
 

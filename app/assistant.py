@@ -562,7 +562,12 @@ def _handle(kind, message, history, preferences, open_tasks, route) -> dict:
             earlier = [t["text"] for t in history if t.get("role") == "user"]
             if earlier:
                 question = f"{message} {earlier[-1]}"[:500]
-        answer = build_grounded_answer(question, history=history, preferences=preferences)
+        answer = build_grounded_answer(
+            question,
+            history=history,
+            preferences=preferences,
+            active_tasks=open_tasks,
+        )
         answer["question"] = message
         route_out = (
             {"name": "main_model", "reason": "Answered from several notes with the main model."}
@@ -598,6 +603,11 @@ def apply_proposal(proposal: dict) -> dict:
     """Carry out one confirmed proposal, then read it back before saying it worked."""
     from app import database as db
 
+    def verified(result: dict) -> dict:
+        if not result.get("saved_check", {}).get("ok"):
+            raise ActionNotVerified("The persisted action did not match the confirmed proposal.")
+        return result
+
     kind = proposal["type"]
     if kind == "ack":
         return {"status": "done", "reply": proposal.get("text") or "Okay.", "saved_check": {"ok": True}}
@@ -611,12 +621,12 @@ def apply_proposal(proposal: dict) -> dict:
         if created and proposal.get("reminder_at"):
             db.set_task_reminder_in_db(task["id"], proposal["reminder_at"])
         back = db.get_task_for_owner(task["id"])
-        return {
+        return verified({
             "status": "done", "already_done": not created, "task": back,
-            "reply": f"Added {back['text']}." if created else "Already added. No duplicate made.",
+            "reply": (f"Added {back['text']}." if created else "Already added. No duplicate made.") if back else "Task was written but could not be read back.",
             "ref": {"task_id": task["id"]},
             "saved_check": {"ok": back is not None and back["text"] == proposal["text"]},
-        }
+        })
 
     if kind == "reschedule":
         task = db.confirm_task_timing(proposal["task_id"], proposal["timing_text"], said_today=True)
@@ -625,27 +635,27 @@ def apply_proposal(proposal: dict) -> dict:
         back = db.get_task_for_owner(task["id"])
         # Checked against the date the person was shown and agreed to, not against itself.
         wanted = proposal.get("due_on") or task["due_on"]
-        return {
+        return verified({
             "status": "done", "task": back, "ref": {"task_id": task["id"]},
-            "reply": f"Done. {back['text']} is now due {back['due_on']}.",
+            "reply": f"Done. {back['text']} is now due {back['due_on']}." if back else "Task was updated but could not be read back.",
             "saved_check": {"ok": back is not None and back["due_on"] == wanted},
-        }
+        })
 
     if kind == "complete":
         task = db.set_task_status(proposal["task_id"], "completed")
         if task is None:
             raise LookupError("Task not found.")
         back = db.get_task_for_owner(task["id"])
-        return {
+        return verified({
             "status": "done", "task": back, "ref": {"task_id": task["id"]},
-            "reply": f"Marked {back['text']} as done.",
+            "reply": f"Marked {back['text']} as done." if back else "Task was updated but could not be read back.",
             "saved_check": {"ok": back is not None and back["status"] == "completed"},
-        }
+        })
 
     if kind == "save_preference":
         saved = db.set_preference(proposal["key"], proposal["value"], proposal["label"], "chat")
         ok = any(p["key"] == saved["key"] and p["value"] == saved["value"] for p in db.list_preferences())
-        return {"status": "done", "preference": saved, "reply": f"I'll remember: {saved['label']}.", "saved_check": {"ok": ok}}
+        return verified({"status": "done", "preference": saved, "reply": f"I'll remember: {saved['label']}.", "saved_check": {"ok": ok}})
 
     if kind == "task_from_note":
         from app.attention.dates import parse_timing_phrase
@@ -658,18 +668,22 @@ def apply_proposal(proposal: dict) -> dict:
         if task is None:
             raise LookupError("Note not found.")
         back = db.get_task_for_owner(task["id"])
-        return {
+        return verified({
             "status": "done", "task": back, "ref": {"task_id": task["id"]},
-            "reply": f"Added {back['text']}, linked to the note.",
+            "reply": f"Added {back['text']}, linked to the note." if back else "Task was written but could not be read back.",
             "saved_check": {"ok": back is not None and proposal["item_id"] in back["source_item_ids"]},
-        }
+        })
 
     if kind == "save_note":
         item = db.add_item_to_db(proposal["text"])
         back = db.get_item_from_db(item["id"])
-        return {
+        return verified({
             "status": "done", "reply": "Saved as a note.", "item_id": item["id"],
             "saved_check": {"ok": back is not None and back["raw_text"] == proposal["text"]},
-        }
+        })
 
     raise ValueError("Unknown proposal type")
+
+
+class ActionNotVerified(RuntimeError):
+    """A write returned, but its persisted state did not match what the person approved."""

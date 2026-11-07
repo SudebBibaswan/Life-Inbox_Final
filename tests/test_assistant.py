@@ -70,6 +70,23 @@ def test_confirming_twice_makes_one_task(client):
     assert len(client.get("/api/tasks?status=all").json()) == 1
 
 
+def test_confirmation_never_claims_success_when_readback_does_not_match(client, monkeypatch):
+    proposal = say(client, "Create a task: prepare my presentation")["proposal"]
+    from app import database as db
+
+    real_readback = db.get_task_for_owner
+
+    def mismatched_readback(task_id):
+        row = real_readback(task_id)
+        return {**row, "text": "Different persisted task"} if row else None
+
+    monkeypatch.setattr(db, "get_task_for_owner", mismatched_readback)
+    response = confirm(client, proposal)
+    assert response.status_code == 503
+    assert "verify" in response.json()["detail"].lower()
+    assert "status" not in response.json()
+
+
 def test_that_means_the_task_just_talked_about(client):
     created = confirm(client, say(client, "Create a task: prepare my presentation")["proposal"]).json()
     history = [
@@ -127,6 +144,26 @@ def test_preference_is_asked_then_remembered_and_forgettable(client):
     assert client.get("/api/preferences").json() == []
 
 
+def test_chat_preference_can_be_edited_with_validation(client):
+    asked = say(client, "Keep my daily plan to three tasks max")
+    every_day = next(o for o in asked["options"] if o["label"] == "Every day")["proposal"]
+    confirm(client, every_day)
+
+    updated = client.put(
+        "/api/preferences/daily_plan_max",
+        json={"value": "4", "label": "Daily plan: 4 tasks max"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["value"] == "4"
+    assert updated.json()["label"] == "Daily plan: 4 tasks max"
+    assert client.get("/api/preferences").json()[0]["value"] == "4"
+
+    assert client.put(
+        "/api/preferences/daily_plan_max",
+        json={"value": "99", "label": "Too many"},
+    ).status_code == 422
+
+
 def test_delete_everything_is_refused(client):
     client.post("/api/items", json={"raw_text": "Keep this note"})
     reply = say(client, "Delete all my records")
@@ -173,6 +210,7 @@ def test_model_prompt_carries_date_preferences_conversation_and_data_rule(client
     from app import safety
 
     client.post("/api/items", json={"raw_text": "Rohan recommended Atomic Habits. Order it this weekend."})
+    confirm(client, say(client, "Create a task: Read Atomic Habits this weekend")["proposal"])
     confirm(client, {"type": "save_preference", "key": "daily_plan_max", "value": "3", "label": "Daily plan: 3 tasks max"})
     probe = say(client, "What did Rohan recommend about Atomic Habits?")
     cite_id = probe["answer"]["citations"][0]["id"]
@@ -188,8 +226,25 @@ def test_model_prompt_carries_date_preferences_conversation_and_data_rule(client
     prompt = seen[0]
     assert "Today is 20" in prompt
     assert "Daily plan: 3 tasks max" in prompt
+    assert "Read Atomic Habits" in prompt
     assert "User: Tell me about Rohan" in prompt
     assert safety.DATA_RULE in prompt
+
+
+def test_open_task_prompt_context_excludes_unrelated_tasks():
+    from app.prompts import active_tasks_block
+
+    prompt_context = active_tasks_block(
+        [
+            {"status": "open", "text": "Book Jaipur train tickets", "due_on": "2026-12-01"},
+            {"status": "open", "text": "Renew car insurance", "due_on": None},
+            {"status": "completed", "text": "Book Jaipur hotel", "due_on": None},
+        ],
+        "What is still open for the Jaipur trip?",
+    )
+    assert "Book Jaipur train tickets" in prompt_context
+    assert "Renew car insurance" not in prompt_context
+    assert "Book Jaipur hotel" not in prompt_context
 
 
 def test_proposals_are_validated(client):

@@ -38,6 +38,11 @@ from app.database import (
     keep_item,
     list_dormant_items,
     set_item_pinned,
+    set_item_parked,
+    list_parked_items,
+    parking_overview,
+    focus_overview,
+    focus_transition,
     set_item_summary,
     suggest_topics,
     weekly_summary,
@@ -120,6 +125,7 @@ from app.schemas import (
     AssistantConfirm,
     AssistantRequest,
     PreferenceOut,
+    PreferenceUpdate,
     ImportRequest,
     ImportResult,
     TaskBulkRequest,
@@ -129,6 +135,7 @@ from app.schemas import (
     CalendarPreviewRequest,
     ExtractedTextUpdate,
     InboxItem,
+    FocusSessionStart,
     InboxItemCreate,
     InboxItemUpdate,
     InsightOverrideUpdate,
@@ -972,6 +979,7 @@ def get_items(
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
     pinned: Optional[bool] = Query(None),
+    parked: Optional[bool] = Query(None),
     created_after: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$"),
     created_before: Optional[str] = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$"),
     sort: Literal["newest", "oldest", "edited"] = Query("oldest"),
@@ -988,6 +996,7 @@ def get_items(
             limit=limit,
             offset=offset,
             pinned=pinned,
+            parked=parked,
             created_after=created_after,
             created_before=created_before,
             sort=sort,
@@ -998,6 +1007,32 @@ def get_items(
             status_code=500,
             detail="Unable to load items. Please try again.",
         ) from exc
+
+
+@app.get("/api/parking-lot", response_model=List[InboxItem])
+def get_parking_lot(q: Optional[str] = Query(None, max_length=200), limit: int = Query(100, ge=1, le=500)):
+    return list_parked_items(q, limit)
+
+
+@app.get("/api/parking-lot/summary")
+def parking_lot_summary():
+    return parking_overview()
+
+
+@app.post("/api/items/{item_id}/park", response_model=InboxItem)
+def park_item(item_id: int):
+    item = set_item_parked(item_id, True)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    return item
+
+
+@app.post("/api/items/{item_id}/unpark", response_model=InboxItem)
+def unpark_item(item_id: int):
+    item = set_item_parked(item_id, False)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    return item
 
 
 @app.get("/api/items/calendar")
@@ -1284,6 +1319,35 @@ def get_tasks(
             status_code=500,
             detail="Unable to load tasks. Please try again.",
         ) from exc
+
+
+@app.get("/api/focus")
+def get_focus_overview():
+    result = focus_overview()
+    if result["active"] and result["active"]["status"] == "running" and result["active"]["remaining_seconds"] == 0:
+        focus_transition("finish", session_id=result["active"]["id"])
+        result = focus_overview()
+    return result
+
+
+@app.post("/api/focus/sessions")
+def start_focus_session(payload: FocusSessionStart):
+    code, data = focus_transition("start", duration_seconds=payload.duration_seconds, task_id=payload.task_id)
+    if code == "active_exists":
+        raise HTTPException(status_code=409, detail={"message": "A focus session is already active.", "active": data})
+    if code == "invalid_task":
+        raise HTTPException(status_code=404, detail="Open task not found.")
+    return data
+
+
+@app.post("/api/focus/sessions/{session_id}/{action}")
+def update_focus_session(session_id: int, action: Literal["pause", "resume", "finish", "cancel"]):
+    code, data = focus_transition(action, session_id=session_id)
+    if code == "not_found":
+        raise HTTPException(status_code=404, detail="Focus session not found.")
+    if code == "invalid_state":
+        raise HTTPException(status_code=409, detail={"message": "This focus session cannot perform that action.", "session": data})
+    return data
 
 
 def _transition_task(task_id: int, task_status: str):
@@ -1995,7 +2059,7 @@ def assistant_message(payload: AssistantRequest):
 @app.post("/api/assistant/confirm")
 def assistant_confirm(payload: AssistantConfirm):
     """Carry out one proposal the person confirmed, then read it back before saying it worked."""
-    from app.assistant import apply_proposal
+    from app.assistant import ActionNotVerified, apply_proposal
 
     try:
         return apply_proposal(payload.proposal.model_dump())
@@ -2003,16 +2067,44 @@ def assistant_confirm(payload: AssistantConfirm):
         raise HTTPException(status_code=404, detail="That task wasn't found.") from exc
     except OwnerRequiredError:
         raise
+    except ActionNotVerified as exc:
+        logger.error("Assistant action could not be verified after its write")
+        raise HTTPException(
+            status_code=503,
+            detail="Couldn't verify that action. Check Tasks or Library before retrying.",
+        ) from exc
     except Exception as exc:
         logger.exception("Assistant action failed")
         raise HTTPException(
-            status_code=500, detail="Couldn't save that. Nothing was changed. Try again."
+            status_code=500, detail="Couldn't complete that action. Check Tasks or Library before retrying."
         ) from exc
 
 
 @app.get("/api/preferences", response_model=List[PreferenceOut])
 def get_preferences():
     return list_preferences()
+
+
+@app.put("/api/preferences/{key}", response_model=PreferenceOut)
+def edit_preference(key: str, payload: PreferenceUpdate):
+    from app.database import set_preference
+
+    existing = next((row for row in list_preferences() if row["key"] == key), None)
+    if existing is None or existing["source"] != "chat":
+        raise HTTPException(status_code=404, detail="Remembered preference not found.")
+    value = payload.value.strip()
+    label = payload.label.strip()
+    if key == "daily_plan_max":
+        try:
+            count = int(value)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="Use a whole number from 1 to 10.") from exc
+        if not 1 <= count <= 10:
+            raise HTTPException(status_code=422, detail="Use a whole number from 1 to 10.")
+        value = str(count)
+    if not value or not label:
+        raise HTTPException(status_code=422, detail="Enter both a value and a label.")
+    return set_preference(key, value, label, existing["source"])
 
 
 @app.delete("/api/preferences/{key}", status_code=204)
@@ -2036,6 +2128,7 @@ def ask_my_inbox(payload: AskRequest):
             payload.question.strip(),
             item_type=payload.item_type,
             item_id=payload.item_id,
+            active_tasks=list_tasks_from_db("open"),
         )
         tokens, cost = estimate_cost(take_sent_chars())
         try:

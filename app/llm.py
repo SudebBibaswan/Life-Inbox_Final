@@ -269,13 +269,37 @@ def complete(prompt: str, *, model: Optional[str] = None, timeout: float = 90) -
     if which == "openai":
         from openai import OpenAI
 
-        response = OpenAI().responses.create(model=model or model_name("openai"), input=prompt)
+        response = OpenAI().responses.create(
+            model=model or model_name("openai"), input=prompt, timeout=timeout
+        )
         return getattr(response, "output_text", "") or ""
     if which == "gemini":
         return _gemini_generate(gemini_key(), prompt)
     if which == "claude":
         return _claude(prompt, timeout=timeout)
     raise RuntimeError("No language model is set up")
+
+
+def embed(texts: list[str], *, model: Optional[str] = None) -> list[list[float]]:
+    """Create OpenAI embeddings for an explicitly enabled retrieval request."""
+    if not os.getenv("OPENAI_API_KEY", "").strip():
+        raise RuntimeError("OpenAI embeddings require OPENAI_API_KEY.")
+    if not texts or len(texts) > 33:
+        raise ValueError("Embedding input must contain between 1 and 33 texts.")
+    from openai import OpenAI
+
+    response = OpenAI().embeddings.create(
+        model=model or os.getenv("LIFE_INBOX_EMBEDDING_MODEL", "text-embedding-3-small"),
+        input=texts,
+        timeout=30,
+    )
+    vectors = [
+        [float(value) for value in row.embedding]
+        for row in sorted(response.data, key=lambda item: item.index)
+    ]
+    if len(vectors) != len(texts) or any(not vector for vector in vectors):
+        raise RuntimeError("OpenAI returned an incomplete embedding response.")
+    return vectors
 
 
 def _claude(prompt: str, *, timeout: float) -> str:

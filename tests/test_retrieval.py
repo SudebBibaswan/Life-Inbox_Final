@@ -14,6 +14,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("LIFE_INBOX_AUTO_CREATE_TABLES", "1")
     monkeypatch.setenv("LIFE_INBOX_UPLOAD_DIR", str(tmp_path / "uploads"))
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("LIFE_INBOX_ENABLE_EMBEDDINGS", raising=False)
 
     for module_name in (
         "app.main",
@@ -78,6 +79,28 @@ def test_search_finds_keyword_matches(client):
     assert hits
     assert any("insurance" in hit["excerpt"].lower() for hit in hits)
     assert hits[0]["item_id"] > 0
+
+
+def test_opt_in_embedding_search_can_retrieve_a_paraphrase(client, monkeypatch):
+    home = client.post("/api/items", json={"raw_text": "Our quiet home is near the river."}).json()
+    client.post("/api/items", json={"raw_text": "The office is beside the station."})
+    monkeypatch.setenv("OPENAI_API_KEY", "configured-for-test")
+    monkeypatch.setenv("LIFE_INBOX_ENABLE_EMBEDDINGS", "1")
+
+    from app import llm
+
+    def fake_embed(texts):
+        assert "residential" in texts[0]
+        return [[1.0, 0.0]] + [
+            [1.0, 0.0] if "home" in text.lower() else [0.0, 1.0]
+            for text in texts[1:]
+        ]
+
+    monkeypatch.setattr(llm, "embed", fake_embed)
+    response = client.get("/api/search", params={"q": "residential"})
+    assert response.status_code == 200
+    hits = response.json()
+    assert hits and hits[0]["item_id"] == home["id"]
 
 
 def test_ask_returns_citations_for_known_question(client):

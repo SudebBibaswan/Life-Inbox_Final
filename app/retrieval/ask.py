@@ -10,7 +10,7 @@ from typing import Optional
 from app.organizer import extract_json_object
 from app.attention.dates import today_in_configured_tz
 from app.privacy import prepare
-from app.prompts import conversation_block, preferences_block, render
+from app.prompts import active_tasks_block, conversation_block, preferences_block, render
 from app.safety import NOTICE as SAFETY_NOTICE, any_injection
 from app.retrieval.search import RankedPassage, search_passages
 
@@ -185,6 +185,7 @@ def _synthesize_from_evidence(
     *,
     history: Optional[list[dict]] = None,
     preferences: Optional[list[dict]] = None,
+    active_tasks: Optional[list[dict]] = None,
 ) -> Optional[dict]:
     """Ask the model with retrieved evidence only. Returns validated fields or None."""
     evidence = _pack_evidence(citations)
@@ -198,6 +199,14 @@ def _synthesize_from_evidence(
         "memory_answer",
         today=str(today_in_configured_tz()),
         preferences=preferences_block(preferences),
+        active_tasks=active_tasks_block(
+            active_tasks,
+            " ".join(
+                [question]
+                + [str(turn.get("text") or "") for turn in (history or [])[-6:]]
+                + [f"{row.get('title') or ''} {row.get('excerpt') or ''}" for row in citations[:5]]
+            ),
+        ),
         conversation=conversation_block(history),
         question=question.strip()[:500],
         evidence=json.dumps(evidence, ensure_ascii=False),
@@ -225,12 +234,13 @@ def build_grounded_answer(
     item_id: Optional[int] = None,
     history: Optional[list[dict]] = None,
     preferences: Optional[list[dict]] = None,
+    active_tasks: Optional[list[dict]] = None,
 ) -> dict:
     from app.retrieval.timeparse import parse_time_window
 
     window = parse_time_window(question, today=today_in_configured_tz())
     payload = _grounded_payload(
-        question, limit, item_type, item_id, window, history, preferences
+        question, limit, item_type, item_id, window, history, preferences, active_tasks
     )
     payload["time_window"] = (
         {"label": window.label, "after": window.after, "before": window.before}
@@ -252,7 +262,7 @@ def build_grounded_answer(
 
 
 def _grounded_payload(
-    question, limit, item_type, item_id, window, history=None, preferences=None
+    question, limit, item_type, item_id, window, history=None, preferences=None, active_tasks=None
 ) -> dict:
     ranked = search_passages(
         question,
@@ -276,11 +286,11 @@ def _grounded_payload(
         return _insufficient_payload(question)
 
     top = ranked[0]
-    if top.score < 0.2 and top.keyword_score < 0.25:
+    if top.score < 0.2 and max(top.keyword_score, top.embedding_score or 0.0) < 0.25:
         return _insufficient_payload(question)
 
     citations = _build_citations(ranked)
-    payload = _answer_from(question, ranked, citations, history, preferences)
+    payload = _answer_from(question, ranked, citations, history, preferences, active_tasks)
     if left_out:
         payload["outdated_notice"] = (
             f"{left_out} plan{'s' if left_out > 1 else ''} left out: a newer note cancelled "
@@ -302,14 +312,18 @@ def _missing_terms(question: str, ranked: list[RankedPassage]) -> list[str]:
     return [t for t in tokens if t not in words and not any(v in words or stem(v) in stems for v in variants(t)[1:])]
 
 
-def _answer_from(question, ranked, citations, history, preferences) -> dict:
+def _answer_from(question, ranked, citations, history, preferences, active_tasks=None) -> dict:
 
     from app import llm
 
     if llm.available():
         try:
             synthesized = _synthesize_from_evidence(
-                question, citations, history=history, preferences=preferences
+                question,
+                citations,
+                history=history,
+                preferences=preferences,
+                active_tasks=active_tasks,
             )
             if synthesized is not None:
                 if synthesized["confidence"] == "insufficient":

@@ -371,6 +371,8 @@ $env:OPENAI_MODEL="gpt-5-mini"
 $env:OPENAI_TRANSCRIPTION_MODEL="whisper-1"
 ```
 
+**Optional embedding retrieval.** To improve search for paraphrases that are not in the built-in synonym list, set `LIFE_INBOX_ENABLE_EMBEDDINGS=1` in the same terminal as Uvicorn, with `OPENAI_API_KEY` configured and the app's AI switch on. Search first narrows results locally, then sends the question and up to 32 candidate titles/excerpts to OpenAI's embedding endpoint for ranking. This is opt-in because those snippets leave the machine; embeddings are not stored. Unset the flag to use local keyword/TF-IDF/synonym search only.
+
 ## What you are starting from
 
 You can capture text, URLs, PDFs, images, and voice. **Analyze Entire Inbox with AI** groups items and creates tasks that stay in the database. You can add topics yourself. Search and filters narrow the saved list. **Ask** answers from your items and shows sources. Attention groups open tasks by time. Reminders stay in the app. Calendar preview asks you to confirm; the default confirmation is a mock receipt on this computer, not a Google Calendar write.

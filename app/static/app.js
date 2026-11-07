@@ -9,6 +9,7 @@ const itemFilterFields = {
   priority: 'priorityFilter',
   processing_status: 'processingStatusFilter',
   pinned: 'pinnedFilter',
+  parked: 'parkedFilter',
   created_after: 'afterFilter',
   created_before: 'beforeFilter'
 };
@@ -156,6 +157,12 @@ function syncControlsFromUrl() {
       element.appendChild(option);
     }
     element.value = value;
+  }
+  const parkingChip = document.getElementById('parkingChip');
+  if (parkingChip) {
+    const parked = params.get('parked') === 'true';
+    parkingChip.classList.toggle('is-active', parked);
+    parkingChip.setAttribute('aria-pressed', String(parked));
   }
 
   const taskStatus = params.get('task_status');
@@ -312,6 +319,15 @@ function applyItemFilters(event) {
   updateUrl(values);
   loadNotes();
 }
+
+document.getElementById('parkingChip')?.addEventListener('click', () => {
+  const field = document.getElementById('parkedFilter');
+  field.value = field.value ? '' : 'true';
+  updateUrl({parked: field.value});
+  document.getElementById('parkingChip').classList.toggle('is-active', Boolean(field.value));
+  document.getElementById('parkingChip').setAttribute('aria-pressed', String(Boolean(field.value)));
+  loadNotes();
+});
 
 function clearItemFilters() {
   for (const elementId of Object.values(itemFilterFields)) {
@@ -1780,6 +1796,15 @@ function renderNote(note) {
 
   const actions = document.createElement('div');
   actions.className = 'note-actions';
+  actions.append(actionButton(note.is_parked ? 'Unpark' : 'Move to Parking Lot', 'secondary', async () => {
+    try {
+      await fetchJson(`/api/items/${note.id}/${note.is_parked ? 'unpark' : 'park'}`, {method: 'POST'}, 'Unable to update the Parking Lot.');
+      note.is_parked = !note.is_parked;
+      setStatus('noteStatus', note.is_parked ? 'Saved to your Parking Lot.' : 'Returned to your Library.');
+      if (document.getElementById('parkedFilter').value) loadNotes();
+      loadHomeDashboard();
+    } catch { setStatus('noteStatus', 'Could not update the Parking Lot.', true); }
+  }));
 
   if (note.item_type === 'text') {
     const editButton = actionButton('Edit', 'secondary', () => {
@@ -2628,6 +2653,13 @@ function renderTask(task) {
   if (foot.children.length) body.append(foot);
 
   if (task.status === 'open') {
+    actions.append(actionButton('Focus on this', 'secondary', () => {
+      location.hash = '#home';
+      setTimeout(() => {
+        const selector = document.getElementById('focusTaskSelect');
+        if (selector) { selector.value = String(task.id); selector.scrollIntoView({behavior: 'smooth', block: 'center'}); }
+      }, 160);
+    }));
     actions.append(
       actionButton('Snooze 1 day', 'secondary', async () => {
         const until = new Date();
@@ -3094,7 +3126,7 @@ async function renderSettings() {
         <h2>About you</h2>
         ${settingsRow('Your name', 'Ask greets you with it.', `<input type="text" id="setName" maxlength="60" autocomplete="name" value="${esc(me && me.display_name !== 'Local Owner' ? me.display_name : '')}" placeholder="Your first name" aria-label="Your name">`)}
         ${prefs.length ? prefs.map(p => settingsRow(esc(p.label), `From ${esc(p.source)} · ${esc(friendlyDate(p.updated_at))}`,
-          `<button type="button" class="secondary" data-forget="${esc(p.key)}">Forget</button>`)).join('')
+          `${p.source === 'chat' ? `<button type="button" class="secondary" data-edit-pref="${esc(p.key)}" data-value="${esc(p.value)}" data-label="${esc(p.label)}">Edit</button>` : ''} <button type="button" class="secondary" data-forget="${esc(p.key)}">Forget</button>`)).join('')
           : settingsRow('Nothing remembered yet', 'Tell Ask “keep my daily plan to three tasks” and it will ask before remembering.')}
       </section>
       <section class="panel set-card">
@@ -3146,6 +3178,22 @@ async function renderSettings() {
       </section>`;
     // The theme keeps its own switch (and the command menu's "Switch theme"); this row just presses it.
     body.querySelector('#setLight').addEventListener('change', () => document.getElementById('themeToggle').click());
+    body.querySelectorAll('[data-edit-pref]').forEach(b => b.addEventListener('click', async () => {
+      const value = window.prompt('Update this remembered preference', b.dataset.value);
+      if (value === null) return;
+      const label = window.prompt('Preference name shown in Settings', b.dataset.label);
+      if (label === null) return;
+      try {
+        const r = await fetch(`/api/preferences/${encodeURIComponent(b.dataset.editPref)}`, {
+          method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({value, label})
+        });
+        if (!r.ok) throw new Error();
+        setStatus('settingsStatus', 'Preference updated.');
+        renderSettings();
+      } catch {
+        setStatus('settingsStatus', 'Couldn’t update that preference.', true);
+      }
+    }));
     body.querySelectorAll('[data-forget]').forEach(b => b.addEventListener('click', async () => {
       b.disabled = true;
       try {
@@ -3770,6 +3818,294 @@ async function loadDashboard() {
     setStatus('dashboardStatus', 'We could not load the organized dashboard.', true);
   }
 }
+
+// ---- Home: a joined view of the existing inbox and task records, without creating dashboard copies.
+let homeMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
+let homeTasks = [];
+const HOME_MONTHS_AHEAD = 12;
+
+function homeDayKey(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function renderHomeCalendar(tasks) {
+  const grid = document.getElementById('homeCalendarGrid');
+  if (!grid) return;
+  const year = homeMonth.getFullYear(), month = homeMonth.getMonth();
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const monthTasks = new Map();
+  tasks.filter(task => task.status === 'open' && task.due_on).forEach(task => {
+    const key = String(task.due_on).slice(0, 10);
+    monthTasks.set(key, [...(monthTasks.get(key) || []), task]);
+  });
+  const firstOffset = (new Date(year, month, 1).getDay() + 6) % 7;
+  const days = new Date(year, month + 1, 0).getDate();
+  const cells = [];
+  for (let i = 0; i < firstOffset; i++) cells.push('<span class="home-cal-blank" aria-hidden="true"></span>');
+  for (let day = 1; day <= days; day++) {
+    const date = new Date(year, month, day), key = homeDayKey(date), due = monthTasks.get(key) || [];
+    const intensity = due.length ? Math.min(4, due.length) : 0;
+    const classes = ['home-cal-day', `heat-${intensity}`];
+    if (+date === +today) classes.push('is-today');
+    const label = `${date.toLocaleDateString([], {month: 'long', day: 'numeric'})}: ${due.length} open ${due.length === 1 ? 'task' : 'tasks'} due`;
+    cells.push(`<button type="button" class="${classes.join(' ')}" data-date="${key}" aria-label="${esc(label)}" title="${esc(label)}"><span>${day}</span>${due.length ? `<i>${due.length}</i>` : ''}</button>`);
+  }
+  while (cells.length % 7) cells.push('<span class="home-cal-blank" aria-hidden="true"></span>');
+  grid.innerHTML = cells.join('');
+  document.getElementById('homeMonthLabel').textContent = homeMonth.toLocaleDateString([], {month: 'long', year: 'numeric'});
+  const next = new Date(year, month + 1, 1);
+  document.getElementById('homeMonthNext').disabled = next > new Date(today.getFullYear() + HOME_MONTHS_AHEAD, today.getMonth(), 1);
+  grid.querySelectorAll('[data-date]').forEach(button => button.addEventListener('click', () => {
+    const due = monthTasks.get(button.dataset.date) || [];
+    const label = new Date(`${button.dataset.date}T12:00:00`).toLocaleDateString([], {month: 'long', day: 'numeric'});
+    document.getElementById('homeCalendarHint').textContent = due.length
+      ? `${due.length} open ${due.length === 1 ? 'task' : 'tasks'} due ${label}: ${due.slice(0, 2).map(t => t.text).join(' · ')}`
+      : `No open tasks due ${label}.`;
+  }));
+}
+
+function homeTaskRows(rootId, tasks, emptyText) {
+  const root = document.getElementById(rootId);
+  if (!root) return;
+  if (!tasks.length) {
+    root.innerHTML = `<p class="home-empty">${esc(emptyText)}</p>`;
+    return;
+  }
+  root.innerHTML = tasks.slice(0, 4).map(task => {
+    const when = task.due_on ? new Date(`${String(task.due_on).slice(0, 10)}T12:00:00`).toLocaleDateString([], {month: 'short', day: 'numeric'}) : 'No date';
+    const source = (task.source_item_ids || [])[0];
+    return `<div class="home-task-row" data-task-id="${Number(task.id)}"><span class="home-task-mark" aria-hidden="true"></span><div class="home-task-copy"><a href="#tasks" data-task-ref="${Number(task.id)}" title="Open this task">${esc(task.text || 'Untitled task')}</a>${source ? `<a class="home-task-source" href="#library" data-source-item="${Number(source)}">From note #${Number(source)}</a>` : ''}</div><span class="home-task-date">${esc(when)}</span><button type="button" class="focus-this-task" data-focus-task="${Number(task.id)}">Focus</button></div>`;
+  }).join('');
+}
+
+function renderParkingPreview(summary) {
+  const root = document.getElementById('homeParkingItems');
+  if (!root) return;
+  const items = summary.items || [];
+  const count = Number(summary.count || 0);
+  document.getElementById('parkingCount').textContent = `${count} ${count === 1 ? 'saved idea' : 'saved ideas'}`;
+  root.innerHTML = items.length ? items.slice(0, 3).map(item => {
+    const title = (item.title || item.raw_text || item.source_url || 'Saved item').split(/\r?\n/)[0].slice(0, 75);
+    const date = item.parked_at ? new Date(item.parked_at).toLocaleDateString([], {month: 'short', day: 'numeric'}) : '';
+    return `<a class="home-recent-row" href="#library" data-item-id="${Number(item.id)}"><span class="home-recent-type">${esc((item.item_type || 'note').slice(0, 1).toUpperCase())}</span><span class="home-recent-copy"><b>${esc(title)}</b><small>${esc(item.item_type || 'note')}${item.topic ? ` · ${esc(item.topic)}` : ''}${date ? ` · Parked ${esc(date)}` : ''}</small></span><span class="home-recent-arrow">↗</span></a>`;
+  }).join('') : '<p class="home-empty">Nothing parked yet. Save a thought to revisit later.</p>';
+}
+
+let focusDuration = 25 * 60;
+let focusSession = null;
+let focusTick = null;
+let focusSyncing = false;
+let focusActionBusy = false;
+function focusRemaining(session = focusSession) {
+  if (!session) return focusDuration;
+  let elapsed = Number(session.elapsed_seconds || 0);
+  if (session.status === 'running' && session.segment_started_at) elapsed += Math.max(0, Math.floor((Date.now() - new Date(session.segment_started_at).getTime()) / 1000));
+  return Math.max(0, Number(session.planned_duration_seconds) - elapsed);
+}
+function paintFocus() {
+  const seconds = focusRemaining();
+  document.getElementById('focusTimer').textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  document.getElementById('focusDurationLabel').textContent = `${Math.round(focusDuration / 60)} minutes`;
+  const active = focusSession && ['running', 'paused'].includes(focusSession.status);
+  document.getElementById('focusStart').hidden = Boolean(active);
+  document.getElementById('focusPause').hidden = !active || focusSession.status !== 'running';
+  document.getElementById('focusResume').hidden = !active || focusSession.status !== 'paused';
+  document.getElementById('focusFinish').hidden = !active;
+  document.getElementById('focusCancel').hidden = !active;
+  document.getElementById('focusCompleteTask').hidden = !(focusSession && focusSession.status === 'completed' && focusSession.task_id);
+  document.getElementById('focusMinus').disabled = Boolean(active);
+  document.getElementById('focusPlus').disabled = Boolean(active);
+  document.getElementById('focusDurationControls').hidden = Boolean(active);
+  document.getElementById('focusPresets').hidden = Boolean(active);
+  document.getElementById('focusTaskSelect').disabled = Boolean(active);
+  if (focusSession && focusSession.status === 'completed') document.getElementById('focusStatus').textContent = `Focus session complete! You dedicated ${Math.round(focusSession.elapsed_seconds / 60)} minutes${focusSession.task_title ? ` to ${focusSession.task_title}` : ''}. Take a 5-minute break, or start another session.`;
+  else if (active) document.getElementById('focusStatus').textContent = `${focusSession.status === 'paused' ? 'Paused' : 'Focusing'}${focusSession.task_title ? ` · ${focusSession.task_title}` : ' · General focus'}`;
+}
+async function syncFocus() {
+  if (focusSyncing) return;
+  focusSyncing = true;
+  try {
+    const data = await fetchJson('/api/focus', undefined, 'Unable to load Focus Capsule.');
+    focusSession = data.active || (focusSession?.status === 'completed' ? focusSession : data.recent || null);
+    const tasks = homeTasks.filter(task => task.status === 'open');
+    if (focusSession?.task_id && !tasks.some(task => task.id === focusSession.task_id)) {
+      tasks.push({id: focusSession.task_id, text: focusSession.task_title || 'Current task', due_on: focusSession.task_due_on});
+    }
+    const select = document.getElementById('focusTaskSelect');
+    const selected = focusSession?.task_id || select.value;
+    select.innerHTML = '<option value="">General focus</option>' + tasks.map(t => `<option value="${Number(t.id)}">${esc(t.text)}${t.due_on ? ` · due ${esc(t.due_on)}` : ''}</option>`).join('');
+    const hasTasks = tasks.length > 0;
+    document.getElementById('focusTaskChooser').hidden = !hasTasks;
+    document.getElementById('focusGeneral').hidden = hasTasks;
+    if (selected) select.value = String(selected);
+    const recent = data.recent ? ` · Last: ${Math.max(1, Math.round((data.recent.elapsed_seconds || 0) / 60))} min${data.recent.task_title ? ` on ${data.recent.task_title}` : ''}` : '';
+    document.getElementById('focusHistory').textContent = `${Math.floor((data.focus_seconds_today || 0) / 60)} minutes recorded today · ${data.completed_sessions_today || 0} completed ${data.completed_sessions_today === 1 ? 'session' : 'sessions'}${recent}`;
+    paintFocus();
+  } catch (error) { document.getElementById('focusStatus').textContent = error.message; }
+  finally { focusSyncing = false; }
+}
+async function focusAction(action) {
+  if (focusActionBusy) return;
+  focusActionBusy = true;
+  try {
+    if (action === 'start') {
+      const payload = {duration_seconds: focusDuration, task_id: Number(document.getElementById('focusTaskSelect').value) || null};
+      focusSession = await fetchJson('/api/focus/sessions', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)}, 'Unable to start focus session.');
+    } else {
+      focusSession = await fetchJson(`/api/focus/sessions/${focusSession.id}/${action}`, {method: 'POST'}, 'Unable to update focus session.');
+      if (action === 'cancel') { focusSession = null; document.getElementById('focusStatus').textContent = 'Session reset. You can begin again when ready.'; }
+    }
+    paintFocus();
+    await syncFocus();
+    try { localStorage.setItem('lifeInboxFocusSync', String(Date.now())); } catch (_) { /* cross-tab refresh is best effort */ }
+  } catch (error) { document.getElementById('focusStatus').textContent = error.message || 'Could not update the session.'; await syncFocus(); }
+  finally { focusActionBusy = false; }
+}
+document.getElementById('focusStart')?.addEventListener('click', () => focusAction('start'));
+document.getElementById('focusPause')?.addEventListener('click', () => focusAction('pause'));
+document.getElementById('focusResume')?.addEventListener('click', () => focusAction('resume'));
+document.getElementById('focusFinish')?.addEventListener('click', () => focusAction('finish'));
+document.getElementById('focusCancel')?.addEventListener('click', () => focusAction('cancel'));
+document.getElementById('focusCompleteTask')?.addEventListener('click', async () => {
+  if (!focusSession?.task_id) return;
+  try {
+    await fetchJson(`/api/tasks/${focusSession.task_id}/complete`, {method: 'POST'}, 'Unable to complete the task.');
+    document.getElementById('focusCompleteTask').hidden = true;
+    document.getElementById('focusStatus').textContent = 'Task marked complete.';
+    await loadTasks();
+    await loadHomeDashboard();
+  } catch (error) { document.getElementById('focusStatus').textContent = error.message || 'Could not complete the task.'; }
+});
+document.getElementById('focusMinus')?.addEventListener('click', () => { focusDuration = Math.max(60, focusDuration - 5 * 60); paintFocus(); });
+document.getElementById('focusPlus')?.addEventListener('click', () => { focusDuration = Math.min(3600, focusDuration + 5 * 60); paintFocus(); });
+document.querySelectorAll('[data-focus-minutes]').forEach(button => button.addEventListener('click', () => { focusDuration = Number(button.dataset.focusMinutes) * 60; paintFocus(); }));
+document.getElementById('homeDashboard')?.addEventListener('click', event => {
+  const focusButton = event.target.closest('[data-focus-task]');
+  if (focusButton) { document.getElementById('focusTaskSelect').value = focusButton.dataset.focusTask; document.getElementById('focusTaskSelect').scrollIntoView({behavior: 'smooth', block: 'center'}); }
+});
+document.getElementById('parkingViewAll')?.addEventListener('click', () => {
+  document.getElementById('parkedFilter').value = 'true';
+  updateUrl({parked: 'true'});
+  setTimeout(() => { document.getElementById('parkingChip').classList.add('is-active'); document.getElementById('parkingChip').setAttribute('aria-pressed', 'true'); loadNotes(); }, 0);
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncFocus(); });
+window.addEventListener('storage', event => { if (event.key === 'lifeInboxFocusSync') syncFocus(); });
+focusTick = setInterval(() => {
+  if (!focusSession) return;
+  paintFocus();
+  if (focusRemaining() <= 0 && focusSession.status === 'running') focusAction('finish');
+}, 500);
+setInterval(() => { if (!document.hidden) syncFocus(); }, 5000);
+
+function renderHomeRecent(items) {
+  const root = document.getElementById('homeRecent');
+  if (!root) return;
+  root.innerHTML = items.length ? items.slice(0, 5).map(item => {
+    const text = (item.title || item.raw_text || item.extracted_text || 'Saved item').trim();
+    const title = text.split(/\r?\n/)[0].slice(0, 88);
+    const kind = (item.item_type || 'note').replaceAll('_', ' ');
+    const date = item.created_at ? new Date(item.created_at).toLocaleDateString([], {month: 'short', day: 'numeric'}) : '';
+    return `<a class="home-recent-row" href="#library" data-item-id="${Number(item.id)}"><span class="home-recent-type">${esc(kind.slice(0, 1).toUpperCase())}</span><span class="home-recent-copy"><b>${esc(title)}</b><small>${esc(kind)}${date ? ` · ${esc(date)}` : ''}</small></span><span class="home-recent-arrow" aria-hidden="true">↗</span></a>`;
+  }).join('') : '<p class="home-empty">Your saved notes and captures will appear here.</p>';
+}
+
+function renderHomeInsight(data, briefing, heads) {
+  const root = document.getElementById('homeInsight');
+  const item = (data.high_priority || [])[0] || (data.needs_review || [])[0];
+  const head = (heads && heads.heads_up || [])[0];
+  if (item) {
+    const title = item.effective_title || item.title || item.raw_text || 'A saved item';
+    const reason = item.rationale || item.reason || 'This item may need a second look.';
+    root.innerHTML = `<p class="home-insight-text">${esc(reason)}</p><a class="home-insight-source" href="#library" data-item-id="${Number(item.id)}">${esc(String(title).split(/\r?\n/)[0].slice(0, 100))}<span>↗</span></a>`;
+  } else if (head) {
+    const sourceId = (head.evidence || []).find(e => e.kind === 'note')?.item_id;
+    root.innerHTML = `<p class="home-insight-text">${esc(head.title || head.why || 'Something in your inbox may need attention.')}</p>${sourceId ? `<a class="home-insight-source" href="#library" data-item-id="${Number(sourceId)}">Open the note<span>↗</span></a>` : '<a class="home-insight-source" href="#today">See today’s overview<span>↗</span></a>'}`;
+  } else {
+    root.innerHTML = `<p class="home-insight-text">${esc(briefing.summary || 'Your saved notes and open tasks will shape useful nudges here.')}</p><a class="home-insight-source" href="#today">See today’s overview<span>↗</span></a>`;
+  }
+}
+
+async function loadHomeDashboard() {
+  if (!document.getElementById('homeDashboard')) return;
+  const status = document.getElementById('homeStatus');
+  try {
+    const [data, tasks, briefing, attention, heads, parked] = await Promise.all([
+      fetchJson('/api/dashboard', undefined, 'Unable to load your dashboard.'),
+      fetchJson('/api/tasks?status=all', undefined, 'Unable to load your tasks.'),
+      fetchJson('/api/briefing', undefined, 'Unable to load your focus.'),
+      fetchJson('/api/attention', undefined, 'Unable to load upcoming tasks.'),
+      fetchJson('/api/heads-up', undefined, 'Unable to load inbox nudges.').catch(() => null),
+      fetchJson('/api/parking-lot/summary', undefined, 'Unable to load Parking Lot.')
+    ]);
+    homeTasks = tasks;
+    document.getElementById('homeItemCount').textContent = Number(data.item_count || 0).toLocaleString();
+    document.getElementById('homeOpenCount').textContent = tasks.filter(t => t.status === 'open').length.toLocaleString();
+    document.getElementById('homeDoneCount').textContent = tasks.filter(t => t.status === 'completed').length.toLocaleString();
+    const authName = document.getElementById('authUser')?.textContent;
+    document.getElementById('homeName').textContent = authName && authName !== 'Checking session…' && authName !== 'Not signed in' ? authName.split(' ')[0] : 'at a glance';
+    document.getElementById('homeDate').textContent = new Date().toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric'}).toUpperCase();
+    homeTaskRows('homeFocus', briefing.focus || [], 'No tasks need your attention today. Enjoy the space.');
+    homeTaskRows('homeUpcoming', attention.upcoming || [], 'Nothing scheduled ahead yet.');
+    renderHomeRecent(data.recently_captured || []);
+    renderParkingPreview(parked);
+    await syncFocus();
+    renderHomeInsight(data, briefing, heads);
+    renderHomeCalendar(tasks);
+    const topics = document.getElementById('homeTopics');
+    topics.innerHTML = (data.topics || []).slice(0, 6).map(topic => `<a class="home-topic" href="#organize"><span class="home-topic-dot" aria-hidden="true"></span>${esc(topic.name)}</a>`).join('') || '<p class="home-empty">Create a topic in Organize to group related notes.</p>';
+    setStatus('homeStatus', '');
+  } catch (error) {
+    setStatus('homeStatus', error.message || 'Could not load your dashboard.', true);
+  }
+}
+
+document.getElementById('homeMonthPrev')?.addEventListener('click', () => { homeMonth = new Date(homeMonth.getFullYear(), homeMonth.getMonth() - 1, 1); renderHomeCalendar(homeTasks); });
+document.getElementById('homeMonthNext')?.addEventListener('click', () => { homeMonth = new Date(homeMonth.getFullYear(), homeMonth.getMonth() + 1, 1); renderHomeCalendar(homeTasks); });
+document.getElementById('homeCaptureForm')?.addEventListener('submit', async event => {
+  event.preventDefault();
+  const field = document.getElementById('homeCaptureText');
+  const button = document.getElementById('homeCaptureButton');
+  const text = field.value.trim();
+  if (!text) { field.focus(); setStatus('homeStatus', 'Write something before saving.', true); return; }
+  button.disabled = true;
+  try {
+    const item = await fetchJson('/api/items', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({raw_text: text})}, 'Unable to save this note.');
+    field.value = '';
+    setStatus('homeStatus', 'Saved to your Library.');
+    await afterCapture(item);
+    await loadHomeDashboard();
+  } catch (error) {
+    setStatus('homeStatus', error.message || 'We could not save your note. Your text is still here.', true);
+  } finally { button.disabled = false; }
+});
+document.getElementById('homeDashboard')?.addEventListener('click', event => {
+  const noteLink = event.target.closest('a[data-item-id], a[data-source-item]');
+  if (noteLink && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.button === 0) {
+    event.preventDefault();
+    const id = Number(noteLink.dataset.itemId || noteLink.dataset.sourceItem);
+    if (Number.isInteger(id) && id > 0) openNoteById(id, noteLink);
+    return;
+  }
+  const taskLink = event.target.closest('a[data-task-ref]');
+  if (taskLink && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.button === 0) {
+    try { sessionStorage.setItem('lifeInboxFocusTask', taskLink.dataset.taskRef); } catch (_) { /* the task list still opens */ }
+  }
+});
+window.addEventListener('hashchange', () => { if (location.hash === '#home' || !location.hash) loadHomeDashboard(); });
+window.addEventListener('hashchange', () => {
+  if (location.hash !== '#tasks') return;
+  let id = null;
+  try { id = sessionStorage.getItem('lifeInboxFocusTask'); sessionStorage.removeItem('lifeInboxFocusTask'); } catch (_) { /* no stored focus */ }
+  if (!id) return;
+  setTimeout(() => {
+    const task = document.querySelector(`#tasks .task[data-task-id="${Number(id)}"]`);
+    if (!task) return;
+    task.tabIndex = -1;
+    task.scrollIntoView({behavior: 'smooth', block: 'center'});
+    task.focus({preventScroll: true});
+  }, 120);
+});
+document.addEventListener('auth:user', () => { if (location.hash === '#home' || !location.hash) loadHomeDashboard(); });
 
 // ---- Ask's opening screen: "Hi <name>", and questions worth asking, made from what you saved.
 // Only questions it answers well are offered: your plan for today (or what is due this week), how you
@@ -5132,6 +5468,7 @@ async function devLogin(event) {
       },
       'Unable to sign in.'
     );
+    location.hash = '#home';
     setStatus('authStatus', `Signed in as ${user.email}`);
     await loadAuthUser();
     await loadLatestAnalysis();
@@ -5139,6 +5476,7 @@ async function devLogin(event) {
     await loadTasks();
     await loadAttention();
     await loadDashboard();
+    await loadHomeDashboard();
   } catch {
     setStatus('authStatus', 'Sign-in failed (dev login may be disabled).', true);
   }

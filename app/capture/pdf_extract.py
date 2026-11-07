@@ -10,6 +10,8 @@ from pypdf import PdfReader
 
 from app.capture.storage import MAX_PDF_BYTES
 
+MAX_PDF_PAGES = 250
+
 PDF_MAGIC = b"%PDF"
 ALLOWED_PDF_MIMES = {
     "application/pdf",
@@ -86,6 +88,8 @@ def extract_pdf_text(
         raise ValueError(
             "This PDF is password-protected or encrypted and cannot be read."
         )
+    if len(reader.pages) > MAX_PDF_PAGES:
+        raise ValueError(f"PDF exceeds the {MAX_PDF_PAGES}-page processing limit.")
 
     meta_title = None
     if reader.metadata and reader.metadata.title:

@@ -86,6 +86,8 @@ class InboxItem(BaseModel):
     extracted_text: Optional[str] = None
     ai_description: Optional[str] = None
     pinned: bool = False
+    is_parked: bool = False
+    parked_at: Optional[str] = None
     owner_user_id: Optional[int] = None
     created_at: str
     updated_at: Optional[str]
@@ -101,6 +103,9 @@ class InboxItem(BaseModel):
         for key in ("match_reasons", "outdated", "capture_meta"):
             if data.get(key) is None:
                 data.pop(key, None)
+        if not data.get("is_parked"):
+            data.pop("is_parked", None)
+            data.pop("parked_at", None)
         return data
 
 
@@ -229,6 +234,7 @@ class Task(BaseModel):
     due_on: Optional[str] = None
     due_confidence: Optional[str] = None
     timing_anchor: Optional[str] = None
+    timing_timezone: Optional[str] = None
     snoozed_until: Optional[str] = None
     reminder_at: Optional[str] = None
     status: TaskStatus
@@ -240,6 +246,11 @@ class Task(BaseModel):
 
 class TaskTimingConfirm(BaseModel):
     timing_text: Optional[str] = Field(default=None, max_length=200)
+
+
+class FocusSessionStart(BaseModel):
+    duration_seconds: int = Field(ge=60, le=3600)
+    task_id: Optional[int] = Field(default=None, gt=0)
 
 
 def _require_iso_moment(value: str) -> str:
@@ -535,6 +546,11 @@ class PreferenceOut(BaseModel):
     label: str
     source: str
     updated_at: str
+
+
+class PreferenceUpdate(BaseModel):
+    value: str = Field(min_length=1, max_length=200)
+    label: str = Field(min_length=1, max_length=120)
 
 
 _HHMM = r"^([01]\d|2[0-3]):[0-5]\d$"

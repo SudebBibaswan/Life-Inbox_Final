@@ -1,0 +1,12 @@
+cd /d "C:\Users\Asus\OneDrive\Desktop\MU\Term 1\Applied AI - Tarun Malhotra Sir\Life-Inbox-V1\life-inbox"
+py -3.12 --version
+deactivate
+rmdir /s /q .venv
+py -3.12 -m venv .venv
+.venv\Scripts\activate
+python --version
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+set LIFE_INBOX_ENV=local
+set LIFE_INBOX_ALLOW_DEV_LOGIN=true
+python -m uvicorn app.main:app --reload

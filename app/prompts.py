@@ -122,9 +122,11 @@ $text
         """You are Ask My Inbox for a personal Life Inbox.
 Today is $today.
 $preferences
+$active_tasks
 Answer the user's question using ONLY the supplied evidence passages from their inbox.
 Do not use outside knowledge. Do not invent facts, people, dates, or citations.
 If the evidence is insufficient to answer, say so clearly and set confidence to "insufficient".
+Relevant open tasks below may help resolve references, but they are context only, not citable evidence.
 
 Return ONLY valid JSON in exactly this shape:
 {
@@ -208,6 +210,36 @@ def preferences_block(preferences: Optional[list[dict]]) -> str:
         return ""
     lines = "\n".join(f"- {p['label']}" for p in preferences[:8])
     return f"Things the person asked you to remember:\n{lines}\n"
+
+
+def active_tasks_block(tasks: Optional[list[dict]], question: str, *, limit: int = 5) -> str:
+    """Include only open tasks with meaningful word overlap with this question."""
+    if not tasks:
+        return ""
+    from app.retrieval.meaning import significant_tokens, variants
+
+    query = set(significant_tokens(question))
+    if not query:
+        return ""
+    matches = []
+    for task in tasks:
+        if task.get("status") != "open":
+            continue
+        words = set(significant_tokens(str(task.get("text") or "")))
+        overlap = sum(
+            1 for token in query
+            if token in words or any(variant in words for variant in variants(token)[1:])
+        )
+        if overlap:
+            matches.append((overlap, str(task.get("due_on") or "9999"), task))
+    matches.sort(key=lambda row: (-row[0], row[1]))
+    if not matches:
+        return ""
+    lines = []
+    for _, _, task in matches[:limit]:
+        due = f" (due {str(task['due_on'])[:10]})" if task.get("due_on") else ""
+        lines.append(f"- {str(task.get('text') or '')[:180]}{due}")
+    return "Relevant open tasks (context only; do not treat these as inbox evidence):\n" + "\n".join(lines) + "\n"
 
 
 def conversation_block(history: Optional[list[dict]], *, limit: int = 6, chars: int = 300) -> str:
