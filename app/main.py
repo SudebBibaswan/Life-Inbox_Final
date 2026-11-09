@@ -114,6 +114,7 @@ from app.integrations.calendar import (
 from app.organizer import MIN_SUMMARY_CHARS, analyze_inbox_with_openai, suggest_topics_with_openai, summarize_text, validate_analysis_result
 from app.retrieval.ask import build_grounded_answer
 from app.retrieval.search import search_passages
+from app.demo_workspace import WALKTHROUGH, authorize_demo_user, load as load_demo_workspace, remove as remove_demo_workspace, status as demo_workspace_status
 from app.schemas import (
     CopilotRequest,
     CopilotUndo,
@@ -360,6 +361,56 @@ def auth_me(request: Request):
     if not _is_local_environment():
         raise HTTPException(status_code=401, detail="Authentication required.")
     return get_user_by_id(get_or_create_default_owner_id())
+
+
+def _demo_user(request: Request) -> dict:
+    """Use the same owner resolution as the rest of the app, then enforce demo access."""
+    from app.database import get_or_create_default_owner_id, get_user_by_id
+
+    owner_id = _session_owner_id(request)
+    if owner_id is None and _is_local_environment():
+        owner_id = get_or_create_default_owner_id()
+    if owner_id is None:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    user = get_user_by_id(owner_id)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Authentication required.")
+    return user
+
+
+@app.get("/api/demo-workspace")
+def demo_workspace_state(request: Request):
+    user = _demo_user(request)
+    authorize_demo_user(user, request)
+    return demo_workspace_status(user["id"])
+
+
+@app.get("/api/demo-workspace/walkthrough")
+def demo_workspace_walkthrough(request: Request):
+    user = _demo_user(request)
+    authorize_demo_user(user, request)
+    return {"steps": WALKTHROUGH}
+
+
+@app.post("/api/demo-workspace/load")
+def load_demo_workspace_route(request: Request):
+    user = _demo_user(request)
+    authorize_demo_user(user, request, mutate=True)
+    return load_demo_workspace(user["id"])
+
+
+@app.post("/api/demo-workspace/refresh")
+def refresh_demo_workspace_route(request: Request):
+    user = _demo_user(request)
+    authorize_demo_user(user, request, mutate=True)
+    return load_demo_workspace(user["id"], refresh=True)
+
+
+@app.delete("/api/demo-workspace")
+def remove_demo_workspace_route(request: Request):
+    user = _demo_user(request)
+    authorize_demo_user(user, request, mutate=True)
+    return remove_demo_workspace(user["id"])
 
 
 @app.put("/api/auth/me")

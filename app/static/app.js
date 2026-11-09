@@ -5445,6 +5445,7 @@ async function loadAuthUser() {
     paintAvatars();
     document.getElementById('accountToggle').title = `${user.display_name} · ${user.email}`;
     document.dispatchEvent(new CustomEvent('auth:user', {detail: user}));
+    loadDemoWorkspace();
   } catch {
     document.getElementById('authUser').textContent = 'Not signed in';
     document.getElementById('authEmail').textContent = '';
@@ -5453,6 +5454,52 @@ async function loadAuthUser() {
     document.dispatchEvent(new CustomEvent('auth:anonymous'));
   }
 }
+
+async function loadDemoWorkspace() {
+  const menu = document.getElementById('demoWorkspaceMenu');
+  if (!menu) return;
+  try {
+    const state = await fetchJson('/api/demo-workspace', {}, '');
+    menu.hidden = false;
+    document.getElementById('demoWorkspaceStatus').textContent = state.loaded ? `DEMO DATA loaded · ${state.counts.items} items, ${state.counts.tasks} tasks` : 'Synthetic India data for a safe product walkthrough.';
+  } catch { menu.hidden = true; }
+}
+
+(function demoWorkspaceControls() {
+  const menu = document.getElementById('demoWorkspaceMenu');
+  if (!menu) return;
+  const status = document.getElementById('demoWorkspaceStatus');
+  const request = (url, method) => fetchJson(url, {method, headers: {'X-Life-Inbox-Demo': '1'}}, 'Demo Workspace action failed.');
+  menu.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-demo-action]');
+    if (!button) return;
+    const action = button.dataset.demoAction;
+    if (action === 'walkthrough') {
+      const data = await fetchJson('/api/demo-workspace/walkthrough', {}, 'Unable to load walkthrough.');
+      status.textContent = data.steps.join('  •  ');
+      return;
+    }
+    const messages = {
+      load: 'Load a complete Life Inbox demo workspace? This will add sample information to your account without removing your existing data.',
+      refresh: 'Refresh demo data? Demo-generated records and any edits to them will be replaced. Your other data stays untouched.',
+      remove: 'Remove demo-generated data only? Your existing personal notes, tasks and files will stay untouched.'
+    };
+    if (!window.confirm(messages[action])) return;
+    button.disabled = true;
+    try {
+      const data = await request(action === 'remove' ? '/api/demo-workspace' : `/api/demo-workspace/${action}`, action === 'remove' ? 'DELETE' : 'POST');
+      if (action === 'remove') status.textContent = data.removed ? 'Demo-generated records were removed.' : 'No demo workspace was loaded.';
+      else status.textContent = `Your demo workspace is ready. ${data.items} inbox items, ${data.tasks} tasks, ${data.topics} topics, ${data.parked} parked ideas, ${data.focus_sessions} focus sessions and ${data.relations} links created.`;
+      await Promise.all([loadNotes(), loadTasks(), loadTopics(), loadDashboard(), loadAttention(), loadHomeDashboard(), loadDemoWorkspace()]);
+    } catch (error) { status.textContent = error.message || 'Demo Workspace action failed.'; }
+    finally { button.disabled = false; }
+  });
+  document.addEventListener('keydown', event => {
+    if (event.ctrlKey && event.altKey && event.key.toLowerCase() === 'd' && !menu.hidden) {
+      event.preventDefault(); document.getElementById('accountToggle').click();
+    }
+  });
+})();
 
 async function devLogin(event) {
   event.preventDefault();

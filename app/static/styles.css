@@ -2125,6 +2125,8 @@ html:not([data-theme="light"]) .composer, html:not([data-theme="light"]) .note, 
 button.bulk-toggle { background: none !important; border: 0 !important; box-shadow: inset 0 0 0 1px var(--border-strong) !important; color: var(--muted) !important; transform: none; padding: 5px 14px; font-size: 13px; cursor: pointer; border-radius: 999px; transition: color .2s var(--ios), background-color .2s var(--ios); }
 button.bulk-toggle:hover { color: var(--ink) !important; background: var(--surface-2) !important; box-shadow: inset 0 0 0 1px var(--hover-border) !important; }
 button.bulk-toggle[aria-pressed="true"] { color: var(--accent-strong) !important; }
+
+.demo-badge { color: var(--accent-strong); font-size: 9px; letter-spacing: .08em; margin-left: 5px; }
 #view-tasks.selecting .task { cursor: pointer; }
 #view-tasks.selecting .task.is-selected { box-shadow: 0 0 0 1.5px var(--accent), var(--shadow-sm); }
 .bulk-bar { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 40; display: flex; align-items: center; gap: 8px; padding: 8px 10px 8px 16px; border-radius: 999px; background: var(--glass-strong); border: 1px solid var(--border-strong); box-shadow: var(--shadow-md); -webkit-backdrop-filter: blur(20px) saturate(1.4); backdrop-filter: blur(20px) saturate(1.4); animation: bulkIn .32s var(--ios) both; }
@@ -2862,7 +2864,9 @@ html[data-theme="light"] .home-view button.home-cal-day.heat-4 { color: #052e22 
     scrollbar-width: none;
   }
   html body .main > .view:not([hidden])::-webkit-scrollbar { display: none; }
-  html[data-view="home"] body .main > .home-view { overflow: hidden; }
+  /* Home can grow beyond one viewport when real tasks, captures, and insights
+     arrive.  It uses the same internal vertical scroller as every other page. */
+  html[data-view="home"] body .main > .home-view { overflow-y: auto; }
 }
 
 /* ---- Summaries on cards: a few quiet bullets in place of a long excerpt ---- */

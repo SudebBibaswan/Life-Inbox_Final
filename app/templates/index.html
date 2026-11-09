@@ -123,6 +123,14 @@
                 <span class="acct-item-text">Save web pages</span><span class="acct-hint">Drag</span>
               </a>
             </div>
+            <div class="acct-section" id="demoWorkspaceMenu" hidden>
+              <div class="acct-label">Demo Workspace <small class="demo-badge">DEMO DATA</small></div>
+              <button type="button" class="acct-item" data-demo-action="load"><span class="acct-item-text">Load demo data</span></button>
+              <button type="button" class="acct-item" data-demo-action="refresh"><span class="acct-item-text">Refresh demo data</span></button>
+              <button type="button" class="acct-item" data-demo-action="remove"><span class="acct-item-text">Remove demo data</span></button>
+              <button type="button" class="acct-item" data-demo-action="walkthrough"><span class="acct-item-text">Demo walkthrough</span></button>
+              <p class="status muted" id="demoWorkspaceStatus" role="status"></p>
+            </div>
             <div class="account-actions">
               <a id="openSettingsButton" class="ghost acct-link" data-icon="sliders" href="#settings" onclick="document.getElementById('accountPop').hidden = true">Settings</a>
               <button type="button" id="openAuthButton" class="ghost" data-icon="user" hidden>Sign in or create account</button>
