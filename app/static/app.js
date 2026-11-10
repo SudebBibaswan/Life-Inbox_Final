@@ -5947,6 +5947,8 @@ function paintAvatars() {
 async function loadAuthUser() {
   try {
     const user = await fetchJson('/api/auth/me', {}, 'Unable to load session.');
+    const engineering = document.getElementById('engineeringConsoleLink');
+    if (engineering) engineering.hidden = !user.engineering_console;
     document.getElementById('authUser').textContent = user.display_name;
     document.getElementById('authEmail').textContent = user.email;
     paintAvatars();
@@ -5954,6 +5956,8 @@ async function loadAuthUser() {
     document.dispatchEvent(new CustomEvent('auth:user', {detail: user}));
     loadDemoWorkspace();
   } catch {
+    const engineering = document.getElementById('engineeringConsoleLink');
+    if (engineering) engineering.hidden = true;
     document.getElementById('authUser').textContent = 'Not signed in';
     document.getElementById('authEmail').textContent = '';
     paintAvatars();

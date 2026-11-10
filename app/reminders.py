@@ -13,6 +13,7 @@ import logging
 import os
 import smtplib
 import threading
+from app.engineering.telemetry import observed
 from datetime import date, datetime, time, timedelta, timezone
 from email.message import EmailMessage
 from typing import Callable, Optional
@@ -80,6 +81,7 @@ def _channels(settings: dict) -> list[str]:
     return [CHANNEL_IN_APP] + ([CHANNEL_EMAIL] if settings.get("email") and _email_settings() else [])
 
 
+@observed("reminders.delivery_cycle")
 def run_due_reminders(
     now: Optional[datetime] = None,
     *,

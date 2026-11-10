@@ -385,6 +385,11 @@ While the server is stopped, `python -m scripts.seed_demo_notes` can insert samp
 
 ## Repository layout
 
+The optional developer-only [Engineering Console](docs/engineering-console.md)
+shows real request traffic, latency, errors, API contracts, database timings, job
+status and AI usage. It is disabled by default and requires an explicit operator
+grant on a password or Google account. Passwordless Dev Login cannot access it.
+
 ```text
 life-inbox/
 ├── app/

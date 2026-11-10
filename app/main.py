@@ -191,11 +191,16 @@ async def _lifespan(_app):
 
     register_job_handler("ai_analysis", _run_ai_analysis_job)
 
+    from app.engineering import telemetry
+    from app import database as db
+    collector = telemetry.start(db.engine)
+
     reminder_worker = ReminderWorker().start()
     job_worker = BackgroundJobWorker().start()
     try:
         yield
     finally:
+        telemetry.stop(telemetry._collector)
         job_worker.stop()
         reminder_worker.stop()
 
@@ -209,7 +214,10 @@ async def observability_and_request_id_middleware(request: Request, call_next):
     import uuid
     from app.services import get_request_id, log_structured, set_request_id
 
-    req_id = request.headers.get("X-Request-ID") or f"req-{uuid.uuid4().hex[:12]}"
+    from app.engineering.telemetry import trace_context
+    # Keep the pre-existing caller ID behavior when the console is disabled.
+    # With collection enabled, the outer collector generates trusted correlation IDs.
+    req_id = (trace_context.get() or {}).get("request_id") or request.headers.get("X-Request-ID") or f"req-{uuid.uuid4().hex[:12]}"
     set_request_id(req_id)
     t0 = time.time()
     try:
@@ -222,7 +230,7 @@ async def observability_and_request_id_middleware(request: Request, call_next):
                 logging.INFO,
                 "http_request",
                 method=request.method,
-                path=request.url.path,
+                path=getattr(request.scope.get("route"), "path", "unmatched"),
                 status=response.status_code,
                 duration_ms=duration_ms,
             )
@@ -233,8 +241,8 @@ async def observability_and_request_id_middleware(request: Request, call_next):
             logging.ERROR,
             "http_request_error",
             method=request.method,
-            path=request.url.path,
-            error=str(exc),
+            path=getattr(request.scope.get("route"), "path", "unmatched"),
+            error=type(exc).__name__,
             duration_ms=duration_ms,
         )
         raise
@@ -416,7 +424,9 @@ def auth_me(request: Request):
 
     user_id = _session_owner_id(request)
     if user_id is not None:
-        return get_user_by_id(user_id)
+        from app.engineering.api import permitted
+        user = get_user_by_id(user_id)
+        return {**user, "engineering_console": permitted(user)}
     if not _is_local_environment():
         raise HTTPException(status_code=401, detail="Authentication required.")
     return get_user_by_id(get_or_create_default_owner_id())
@@ -3058,3 +3068,10 @@ def index():
         lambda m: f'{m.group("attr")}{m.group("url")}?v={version}"',
         html,
     )
+
+
+# Register last so collection surrounds owner, security and schema middleware.
+from app.engineering.api import router as engineering_router
+from app.engineering.telemetry import RequestTelemetry
+app.include_router(engineering_router)
+app.add_middleware(RequestTelemetry)

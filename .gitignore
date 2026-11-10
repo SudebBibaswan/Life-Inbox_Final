@@ -7,3 +7,7 @@ data/uploads/
 .DS_Store
 data/eval_results.json
 data/demo_seed_ids.json
+.engineering-*/
+engineering-*.txt
+architecture-symbols.txt
+data/engineering-local.json

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from sqlalchemy import select
+from app.engineering.telemetry import observed
 
 from app.database import (
     InboxItemRecord,
@@ -29,6 +30,7 @@ class VerificationError(Exception):
 
 class VerificationService:
     @staticmethod
+    @observed("integrity.verification.task")
     def verify_task(
         task_id: int,
         expected_owner_id: int,
@@ -77,6 +79,7 @@ class VerificationService:
             }
 
     @staticmethod
+    @observed("integrity.verification.item")
     def verify_item(
         item_id: int,
         expected_owner_id: int,
@@ -110,6 +113,7 @@ class VerificationService:
             }
 
     @staticmethod
+    @observed("integrity.verification.deleted")
     def verify_deleted(model_class: Any, record_id: int) -> bool:
         """Verify that a record was genuinely removed and is not present in the database."""
         with _session() as session:

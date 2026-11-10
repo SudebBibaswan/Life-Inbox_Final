@@ -18,6 +18,8 @@ import tempfile
 import time
 from typing import Optional
 
+from app.engineering.telemetry import provider_call
+
 CLAUDE_SYSTEM = "You are a precise assistant inside a personal notes app. Follow the instructions exactly. When asked for JSON, reply with JSON only."
 _CLAUDE_ENV_DROP = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
 _GEMINI_KEYS_BY_OWNER: dict[int, str] = {}
@@ -153,12 +155,24 @@ def _gemini_generate(
     try:
         response = None
         for attempt in range(3):
-            response = requests.post(
-                url,
-                headers={"x-goog-api-key": key},
-                json=request_body,
-                timeout=(8, 60),
-            )
+            with provider_call("gemini", model, "connection_check" if connection_check else "completion", attempt) as usage:
+                response = requests.post(
+                    url,
+                    headers={"x-goog-api-key": key},
+                    json=request_body,
+                    timeout=(8, 60),
+                )
+                try:
+                    meta = response.json().get("usageMetadata", {})
+                    for field, source in (("input_tokens", "promptTokenCount"), ("output_tokens", "candidatesTokenCount"), ("cached_tokens", "cachedContentTokenCount"), ("total_tokens", "totalTokenCount")):
+                        if isinstance(meta.get(source), int):
+                            usage[field] = meta[source]
+                except (ValueError, AttributeError, TypeError):
+                    pass
+                if not response.ok:
+                    # Preserve existing retry/error behavior while recording every attempt.
+                    usage["outcome"] = "provider_http_error"
+                    usage["rate_limit"] = int(response.status_code == 429)
             if response.status_code != 503 or attempt == 2:
                 break
             # 503 is a temporary capacity/service failure, not a bad key or quota.
@@ -269,14 +283,17 @@ def complete(prompt: str, *, model: Optional[str] = None, timeout: float = 90) -
     if which == "openai":
         from openai import OpenAI
 
-        response = OpenAI().responses.create(
-            model=model or model_name("openai"), input=prompt, timeout=timeout
-        )
+        with provider_call("openai", model or model_name("openai")) as usage:
+            response = OpenAI().responses.create(
+                model=model or model_name("openai"), input=prompt, timeout=timeout
+            )
+            record_usage(usage, response)
         return getattr(response, "output_text", "") or ""
     if which == "gemini":
         return _gemini_generate(gemini_key(), prompt)
     if which == "claude":
-        return _claude(prompt, timeout=timeout)
+        with provider_call("claude", model_name("claude")):
+            return _claude(prompt, timeout=timeout)
     raise RuntimeError("No language model is set up")
 
 
@@ -288,11 +305,10 @@ def embed(texts: list[str], *, model: Optional[str] = None) -> list[list[float]]
         raise ValueError("Embedding input must contain between 1 and 33 texts.")
     from openai import OpenAI
 
-    response = OpenAI().embeddings.create(
-        model=model or os.getenv("LIFE_INBOX_EMBEDDING_MODEL", "text-embedding-3-small"),
-        input=texts,
-        timeout=30,
-    )
+    chosen = model or os.getenv("LIFE_INBOX_EMBEDDING_MODEL", "text-embedding-3-small")
+    with provider_call("openai", chosen, "embedding") as usage:
+        response = OpenAI().embeddings.create(model=chosen, input=texts, timeout=30)
+        record_usage(usage, response)
     vectors = [
         [float(value) for value in row.embedding]
         for row in sorted(response.data, key=lambda item: item.index)
@@ -300,6 +316,17 @@ def embed(texts: list[str], *, model: Optional[str] = None) -> list[list[float]]
     if len(vectors) != len(texts) or any(not vector for vector in vectors):
         raise RuntimeError("OpenAI returned an incomplete embedding response.")
     return vectors
+
+
+def record_usage(usage: dict, response) -> None:
+    """Only numeric provider usage. Missing fields stay unavailable."""
+    reported = getattr(response, "usage", None)
+    for target, sources in (("input_tokens", ("input_tokens", "prompt_tokens")), ("output_tokens", ("output_tokens", "completion_tokens")), ("total_tokens", ("total_tokens",))):
+        for source in sources:
+            value = getattr(reported, source, None)
+            if isinstance(value, int):
+                usage[target] = value
+                break
 
 
 def _claude(prompt: str, *, timeout: float) -> str:

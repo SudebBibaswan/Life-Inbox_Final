@@ -6,6 +6,7 @@ import json
 import logging
 import math
 import os
+from app.engineering.telemetry import observed
 from collections import Counter
 from dataclasses import dataclass
 from typing import Optional
@@ -117,6 +118,7 @@ def _embedding_scores(query: str, candidates: list[TextPassage]) -> Optional[lis
         return None
 
 
+@observed("search.passages")
 def search_passages(
     query: str,
     *,

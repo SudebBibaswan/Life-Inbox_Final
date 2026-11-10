@@ -65,6 +65,12 @@ engine = create_engine(DATABASE_URL, connect_args=_connect_args(DATABASE_URL))
 SessionLocal = sessionmaker(bind=engine, expire_on_commit=False)
 Base = declarative_base()
 
+# Reuse the isolated operational table definition in migrations and test metadata.
+# No production create_all: Alembic remains the only schema mechanism.
+from app.engineering.telemetry import events as _engineering_events, instrument_database
+_engineering_events.to_metadata(Base.metadata)
+instrument_database(engine)
+
 
 @event.listens_for(Engine, "connect")
 def _enable_sqlite_foreign_keys(dbapi_connection, connection_record):

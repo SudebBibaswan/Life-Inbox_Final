@@ -15,6 +15,7 @@ from typing import Any, Callable, Dict, List, Optional
 from sqlalchemy import or_, select
 
 from app.database import BackgroundJobRecord
+from app.engineering.telemetry import observed
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,7 @@ def register_job_handler(job_type: str, handler: Callable[[dict, int], Any]) -> 
 
 class JobService:
     @staticmethod
+    @observed("jobs.enqueue")
     def enqueue(
         job_type: str,
         payload: dict,
@@ -95,6 +97,7 @@ class JobService:
             }
 
     @staticmethod
+    @observed("jobs.claim")
     def claim_job(worker_id: str, job_types: Optional[List[str]] = None) -> Optional[dict]:
         """Atomically claim the next eligible pending job for processing."""
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -132,6 +135,7 @@ class JobService:
             }
 
     @staticmethod
+    @observed("jobs.complete")
     def complete_job(job_id: int) -> None:
         """Mark a job as successfully completed."""
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -145,6 +149,7 @@ class JobService:
                 session.commit()
 
     @staticmethod
+    @observed("jobs.fail_or_retry")
     def fail_job(
         job_id: int,
         error_message: str,
@@ -197,6 +202,7 @@ class JobService:
             session.commit()
 
     @staticmethod
+    @observed("jobs.manual_retry")
     def retry_job(job_id: int, owner_user_id: Optional[int] = None) -> Optional[dict]:
         """Manually restart a failed or dead-letter job."""
         now_iso = datetime.now(timezone.utc).isoformat()
@@ -223,6 +229,7 @@ class JobService:
             }
 
     @staticmethod
+    @observed("jobs.recovery")
     def recover_stale_jobs(timeout_seconds: int = 300) -> int:
         """Reset jobs that were left in processing state due to unexpected worker restarts."""
         threshold = (datetime.now(timezone.utc) - timedelta(seconds=timeout_seconds)).isoformat()

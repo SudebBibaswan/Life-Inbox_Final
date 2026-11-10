@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import re
 import unicodedata
+from app.engineering.telemetry import observed
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 
@@ -71,6 +72,7 @@ class DuplicateDetectionService:
     DEFAULT_TASK_SIMILARITY_THRESHOLD = 0.85
 
     @classmethod
+    @observed("integrity.duplicate.note")
     def check_note_duplicate(
         cls,
         raw_text: str,

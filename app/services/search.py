@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 from sqlalchemy import select
+from app.engineering.telemetry import observed
 
 from app.database import InboxItemRecord, SessionLocal, TaskRecord, TaskSourceItemRecord
 from app.retrieval.documents import TextPassage, _tokenize, load_passages
@@ -47,6 +48,7 @@ class HybridSearchService:
             return 0.5
 
     @classmethod
+    @observed("search.hybrid")
     def search(
         cls,
         query: str,

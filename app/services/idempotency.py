@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional, Tuple
 
 from sqlalchemy import select
+from app.engineering.telemetry import observed
 
 from app.database import IdempotencyRecord
 
@@ -40,6 +41,7 @@ class IdempotencyService:
         return hasher.hexdigest()
 
     @classmethod
+    @observed("integrity.idempotency.lookup")
     def get_cached_response(
         cls,
         owner_user_id: int,
@@ -87,6 +89,7 @@ class IdempotencyService:
             return record.response_status, body
 
     @classmethod
+    @observed("integrity.idempotency.save")
     def save_response(
         cls,
         owner_user_id: int,
