@@ -192,3 +192,33 @@ def why_suggesting(question: str, history: list[dict], items: list[dict], tasks:
         reason += f" The task “{linked[0]['text'][:60]}” depends on it."
     text = f"Because of your note of {_day(top)}: “{snippet[:140]}”. {reason}"
     return _answer(question, text, "explanation", [_cite(i) for i in hits[:2]], "medium")
+
+
+def task_list_answer(question: str, tasks: list[dict], today: date) -> dict:
+    """"What tasks do I have?", "how many tasks are open?", "what is overdue?": answered from the open tasks alone."""
+    q = question.lower()
+    open_tasks = [t for t in tasks if t.get("status", "open") == "open"]
+
+    def due_day(task: dict) -> Optional[date]:
+        try:
+            return datetime.fromisoformat(str(task.get("due_on"))[:10]).date() if task.get("due_on") else None
+        except ValueError:
+            return None
+
+    overdue_only = bool(re.search(r"\b(?:overdue|late|past due|missed)\b", q))
+    rows = [t for t in open_tasks if (due_day(t) or date.max) < today] if overdue_only else open_tasks
+    rows = sorted(rows, key=lambda t: (due_day(t) or date.max, t.get("text", "")))
+    if not rows:
+        return _answer(question, "Nothing is overdue. You're on track!" if overdue_only else "Nothing is open right now. You're all caught up!", "task_list", [])
+    noun = "overdue task" if overdue_only else "open task"
+    head = f"You have {len(rows)} {noun}{'s' if len(rows) != 1 else ''}"
+    if re.search(r"\bhow many\b", q):
+        return _answer(question, head + ".", "task_list", [])
+    lines = []
+    for n, t in enumerate(rows[:6], start=1):
+        d = due_day(t)
+        due = "" if not d else " (overdue)" if d < today else " (today)" if d == today else f" (due {d.day} {d.strftime('%b')})"
+        lines.append(f"{n}. {t['text']}{due}")
+    more = f"\n…and {len(rows) - 6} more in Tasks." if len(rows) > 6 else ""
+    return _answer(question, head + ":\n" + "\n".join(lines) + more, "task_list", [])
+

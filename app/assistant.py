@@ -43,9 +43,16 @@ INTENT_LABELS = {
     "explain": "Why",
     "already_saved": "Already saved",
     "feeling": "How you feel",
+    "task_list": "Your tasks",
 }
 _PLAN_DAY = re.compile(
     r"\b(plan (?:my|the|out my) day|plan (?:for )?today|today'?s plan|what should i (?:do|work on) today|my day plan|what'?s due|what is due|due this week|due today|due tomorrow|tasks? (?:due|pending|open)|open tasks?|pending tasks?|what(?:'s| is) on my schedule|schedule tomorrow|schedule today)\b", re.I
+)
+# "what tasks do I have?", "how many tasks are open?", "what is overdue?"
+_TASK_LIST = re.compile(
+    r"\b(?:how many|what|which|list|show(?: me)?|do i have any|any)\b[^.?!]{0,30}\b(?:tasks?|to-?dos?)\b"
+    r"|\bwhat(?:'s| is| are)?\s+(?:my\s+)?overdue\b|\boverdue\s+(?:tasks?|items?)\b",
+    re.I,
 )
 _OVERALL = re.compile(
     r"\b(how am i doing(?: overall)?|overall status|my overall status|how'?s it going|inbox status|general status)\b", re.I
@@ -195,6 +202,8 @@ def detect_intent(message: str) -> Optional[str]:
         return "overall_status"
     if _PLAN_DAY.search(m):
         return "plan_day"
+    if _TASK_LIST.search(m) and not _CREATE.match(m):
+        return "task_list"
     if _STOPPING.search(m) and re.match(r"^\s*(what|who|why|which|how)", m, re.I):
         return "blockers"
     if _WHY.match(m):
@@ -315,6 +324,8 @@ def find_saved(text: str, items: list[dict], tasks: list[dict]) -> dict:
     note = max(notes, key=lambda i: (cover(f"{i.get('title') or ''} {i.get('extracted_text') or i.get('raw_text')}"), i.get("created_at") or ""), default=None)
     if note and cover(f"{note.get('title') or ''} {note.get('extracted_text') or note.get('raw_text')}") >= 0.99:
         found.update(note=note, label=note_label(note), line=_best_line(note.get("extracted_text") or note.get("raw_text"), words))
+    else:
+        note = None  # a note that does not say what was asked is not "this"
     linked = [t for t in open_tasks if note and note["id"] in (t.get("source_item_ids") or [])]
     matching = [t for t in open_tasks if cover(t["text"]) >= 0.99]
     found["task"] = (linked or matching or [None])[0]
@@ -442,6 +453,13 @@ def _handle(kind, message, history, preferences, open_tasks, route) -> dict:
             answer = whats_stopping(message, _STOPPING.search(message).group("topic"), items, tasks)
         else:
             answer = why_suggesting(message, history, items, tasks)
+        return _reply(kind, "answer", answer["answer"], answer=answer)
+
+    if kind == "task_list":
+        from app.assistant_insight import task_list_answer
+        from app.attention.dates import today_in_configured_tz
+
+        answer = task_list_answer(message, open_tasks, today_in_configured_tz())
         return _reply(kind, "answer", answer["answer"], answer=answer)
 
     if kind == "already_saved":

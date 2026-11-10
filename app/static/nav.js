@@ -12,7 +12,7 @@
 
   // The page is drawn at 90% on large screens (CSS zoom); measured pixels have to be mapped back
   function zf() { const z = parseFloat(getComputedStyle(document.documentElement).zoom); return z > 0 ? z : 1; }
-  const VIEWS = ['home', 'capture', 'library', 'ask', 'organize', 'today', 'tasks', 'settings'];
+  const VIEWS = ['capture', 'library', 'ask', 'organize', 'today', 'tasks', 'overview', 'settings'];
   const views = document.querySelectorAll('.view');
   const links = document.querySelectorAll('#nav a');
 
@@ -48,10 +48,10 @@
 
   function currentView() {
     const name = location.hash.replace('#', '');
-    return VIEWS.includes(name) ? name : 'home';
+    return VIEWS.includes(name) ? name : 'capture';
   }
 
-  const TITLES = { home: 'Home', capture: 'Capture', library: 'Library', ask: 'Ask', organize: 'Organize', today: 'Today', tasks: 'Tasks', settings: 'Settings' };
+  const TITLES = { overview: 'Overview', capture: 'Capture', library: 'Library', ask: 'Ask', organize: 'Organize', today: 'Today', tasks: 'Tasks', settings: 'Settings' };
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let firstView = true;
 
@@ -96,6 +96,11 @@
   }
 
   window.addEventListener('hashchange', function () { show(currentView()); });
+  if (!location.hash) {
+    let saved = null;
+    try { saved = sessionStorage.getItem('lifeInboxView'); } catch (e) { /* ignore */ }
+    if (VIEWS.includes(saved)) history.replaceState(null, '', '#' + saved);
+  }
   show(currentView());
 
   // Capture type switcher
@@ -197,6 +202,9 @@
     badge.textContent = counts.open;
     badge.hidden = counts.open === 0;
   });
+  // app.js starts loading tasks before this script runs; if that finished first, its count
+  // event was missed and the badge stayed empty. Ask for the counts once more.
+  if (typeof refreshTaskCounts === 'function') refreshTaskCounts();
   window.addEventListener('popstate', function () { setTimeout(paintTaskTabs, 0); });
   paintTaskTabs();
 

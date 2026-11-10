@@ -74,7 +74,7 @@
         return;
       }
       password.value = '';
-      location.hash = '#home';
+      location.hash = '#capture';
       location.reload();
     } catch (_) {
       error.textContent = 'Could not reach the server. Check your connection.';

@@ -148,3 +148,44 @@ def test_whisper_english_is_understood_too():
     v = understand("I have to go to badminton tomorrow, make a note and a task")
     assert (v["note"], v["task"], v["timing"]) == (True, True, "tomorrow")
     assert understand("Open my Goba's Note.") == {"kind": "open_notes", "query": "goba"}
+
+
+# ---- Found while testing the copilot by hand ----
+@pytest.mark.parametrize("phrase", ["show overview", "overview kholo", "go to the overview page", "open overview", "dashboard"])
+def test_overview_page_is_understood_even_though_it_ends_in_view(phrase):
+    assert understand(phrase) == {"kind": "navigate", "view": "overview"}
+
+
+def test_page_words_are_still_dropped_after_a_page_name():
+    assert understand("go to the library page please")["view"] == "library"
+    assert understand("open tasks screen")["view"] == "tasks"
+
+
+def test_reminder_laga_do_leaves_nothing_behind_in_the_task():
+    plan = understand("parso Rohan ko call karna hai reminder laga do")
+    assert plan["kind"] == "create" and plan["remind"]
+    assert plan["task_text"] == "Call Rohan"
+
+
+def test_time_of_day_after_a_date_is_not_part_of_the_task():
+    plan = understand("add task finish slides by next Monday evening")
+    assert plan["task_text"] == "Finish slides"
+    assert understand("add a task to call the bank tomorrow morning")["task_text"] == "Call the bank"
+
+
+def test_an_unrelated_request_is_not_called_already_saved(client):
+    # a task linked to the closest note used to be reported as "you already have this"
+    say(client, "make a note and task for play badminton tomorrow")
+    for message in ("snooze the insurance reminder", "play some music", "set the report task to high priority"):
+        reply = say(client, message)["reply"]
+        assert "already have this" not in reply and "Play badminton" not in reply
+
+
+def test_task_questions_are_answered_from_your_open_tasks(client):
+    assert "caught up" in say(client, "what tasks do I have?")["reply"]
+    say(client, "add a task to pay the rent by Friday")
+    say(client, "add a task to call Papa tomorrow")
+    listed = say(client, "what tasks do I have?")["reply"]
+    assert "2 open tasks" in listed and "Pay the rent" in listed and "Call Papa" in listed
+    assert say(client, "how many tasks are open?")["reply"] == "You have 2 open tasks."
+    assert "Nothing is overdue" in say(client, "what is overdue?")["reply"]

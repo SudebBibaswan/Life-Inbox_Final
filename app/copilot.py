@@ -25,10 +25,10 @@ from zoneinfo import ZoneInfo
 VIEWS = {
     "capture": "capture", "home": "capture", "library": "library", "notes page": "library", "ask": "ask", "chat": "ask",
     "organize": "organize", "organise": "organize", "today": "today", "tasks": "tasks", "task list": "tasks",
-    "settings": "settings",
+    "settings": "settings", "overview": "overview", "dashboard": "overview",
 }
 VIEW_NAMES = {"capture": "Capture", "library": "Library", "ask": "Ask", "organize": "Organize", "today": "Today",
-              "tasks": "Tasks", "settings": "Settings"}
+              "tasks": "Tasks", "settings": "Settings", "overview": "Overview"}
 
 _KIND = r"(?:note|notes|task|tasks|todo|reminder|reminders)"
 # "make a note and task (for this / to …)", "create a task", "save a note"
@@ -48,7 +48,7 @@ _CMD_HI = re.compile(
 )
 # "remind me (at 5pm) to …", "remind karo mujhe …", "yaad dila dena …", "set a reminder …"
 _REMIND = re.compile(
-    r"\b(?:remind\s+(?:me|karo|kar do|kardo|karna|kar dena)|reminder\s+(?:set|laga|lagao|laga do|set karo|daal do)\w*|"
+    r"\b(?:remind\s+(?:me|karo|kar do|kardo|karna|kar dena)|reminder\s+(?:laga do|laga dena|lagao|laga|set karo|set kar do|set|daal do|dal do)\w*|"
     r"set\s+(?:a\s+)?reminder|yaad\s+dila(?:na|o|do|dena|dijiye)?(?:\s+(?:dena|do|na|dijiye))?)\b"
     r"(?:\s+(?:me|mujhe|merko|mereko|mujhko|mko)\b)?(?:\s+(?:to|ki|ke|that)\b)?",
     re.I,
@@ -168,7 +168,7 @@ def understand(message: str) -> dict:
 
     # A page
     nav = re.match(
-        r"^(?:please\s+)?(?:go to|open|show(?: me)?|take me to|switch to)?\s*(?:the\s+|my\s+)?(?P<v>[a-z ]+?)\s*(?:page|screen|tab|view)?"
+        r"^(?:please\s+)?(?:go to|open|show(?: me)?|take me to|switch to)?\s*(?:the\s+|my\s+)?(?P<v>[a-z ]+?)(?:\s+(?:page|screen|tab|view))?"
         r"\s*(?:kholo|khol do|pe chalo|par chalo|pe jao|dikhao|open karo|open)?\s*(?:please|pls)?$",
         low,
     )
@@ -195,6 +195,7 @@ def understand(message: str) -> dict:
         from app.assistant import split_timing
 
         words, timing = split_timing(rest)
+        words = re.sub(r"\s+(?:in the |this |at )?(?:morning|afternoon|evening|night|tonight)\s*$", "", words, flags=re.I)
         if not _clean(words):
             return {"kind": "unclear", "reply": "What should the note or task say?"}
         return {
