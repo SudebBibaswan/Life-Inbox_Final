@@ -96,6 +96,7 @@ class InboxItem(BaseModel):
     capture_meta: Optional[dict] = None
     content_hash: Optional[str] = None
     allow_duplicate: Optional[int] = 0
+    updates: Optional[List["ItemUpdate"]] = None
 
     @model_serializer(mode="wrap")
     def _hide_unset_extras(self, handler):
@@ -108,7 +109,47 @@ class InboxItem(BaseModel):
         if not data.get("is_parked"):
             data.pop("is_parked", None)
             data.pop("parked_at", None)
+        if not data.get("updates"):
+            data.pop("updates", None)
         return data
+
+
+class ItemUpdate(BaseModel):
+    id: int
+    item_id: int
+    owner_user_id: Optional[int] = None
+    content: str
+    update_type: str = "update"
+    created_at: str
+    updated_at: Optional[str] = None
+
+
+class ItemUpdateCreate(BaseModel):
+    content: str = Field(min_length=1, max_length=10000)
+    update_type: str = "update"
+
+
+class ItemUpdateUpdate(BaseModel):
+    content: str = Field(min_length=1, max_length=10000)
+    update_type: Optional[str] = None
+
+
+class CaptureAnalysisRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=10000)
+
+
+class CaptureAnalysisResponse(BaseModel):
+    decision: str
+    confidence: float
+    is_invalid_date: bool = False
+    date_error_message: Optional[str] = None
+    extracted_date: Optional[str] = None
+    suggested_parent_id: Optional[int] = None
+    suggested_parent_title: Optional[str] = None
+    suggested_parent_snippet: Optional[str] = None
+    candidate_items: Optional[List[dict]] = None
+    warning: Optional[str] = None
+    explanation: Optional[str] = None
 
 
 class UrlItemCreate(BaseModel):

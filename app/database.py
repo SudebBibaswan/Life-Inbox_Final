@@ -187,6 +187,31 @@ class ItemVersionRecord(Base):
 MAX_ITEM_VERSIONS = 30
 
 
+class ItemUpdateRecord(Base):
+    """Contextual note update attached to an existing note."""
+
+    __tablename__ = "item_updates"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    item_id = Column(
+        Integer,
+        ForeignKey("inbox_items.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    owner_user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    content = Column(Text, nullable=False)
+    update_type = Column(Text, nullable=False, default="update", server_default="update")
+    created_at = Column(Text, nullable=False)
+    updated_at = Column(Text, nullable=True)
+
+
 class AnalysisRunRecord(Base):
     __tablename__ = "analysis_runs"
     __table_args__ = {"sqlite_autoincrement": True}
@@ -851,6 +876,29 @@ def _item_to_dict(item: InboxItemRecord) -> dict:
             row["capture_meta"] = json.loads(item.capture_meta)
         except ValueError:
             pass
+    row["updates"] = []
+    session = object_session(item)
+    if session is not None and getattr(item, "id", None):
+        try:
+            update_rows = session.scalars(
+                select(ItemUpdateRecord)
+                .where(ItemUpdateRecord.item_id == item.id)
+                .order_by(ItemUpdateRecord.created_at.asc(), ItemUpdateRecord.id.asc())
+            ).all()
+            row["updates"] = [
+                {
+                    "id": u.id,
+                    "item_id": u.item_id,
+                    "owner_user_id": u.owner_user_id,
+                    "content": u.content,
+                    "update_type": u.update_type,
+                    "created_at": u.created_at,
+                    "updated_at": u.updated_at,
+                }
+                for u in update_rows
+            ]
+        except Exception:
+            row["updates"] = []
     return row
 
 
@@ -1420,15 +1468,24 @@ def _text_contains(term: str):
         InboxItemRecord.extracted_text,
         InboxItemRecord.original_filename,
     )
-    return or_(*[c.icontains(term, autoescape=True) for c in columns])
+    update_match = InboxItemRecord.id.in_(
+        select(ItemUpdateRecord.item_id).where(ItemUpdateRecord.content.icontains(term, autoescape=True))
+    )
+    return or_(*[c.icontains(term, autoescape=True) for c in columns], update_match)
 
 
 def _searchable_text(item) -> str:
-    return " ".join(
-        part
-        for part in (item.title, item.raw_text, item.extracted_text, item.original_filename)
-        if part
-    )
+    parts = [item.title, item.raw_text, item.extracted_text, item.original_filename]
+    session = object_session(item)
+    if session is not None and getattr(item, "id", None):
+        try:
+            update_texts = session.scalars(
+                select(ItemUpdateRecord.content).where(ItemUpdateRecord.item_id == item.id)
+            ).all()
+            parts.extend(update_texts)
+        except Exception:
+            pass
+    return " ".join(part for part in parts if part)
 
 
 def list_items_from_db(
@@ -1654,6 +1711,142 @@ def restore_item_version(item_id: int, version_id: int) -> Optional[dict]:
         return _item_to_dict(item)
 
 
+
+
+def add_item_update(
+    item_id: int,
+    content: str,
+    update_type: str = "update",
+) -> Optional[dict]:
+    """Append a timestamped contextual update to an existing note."""
+    owner_id = require_owner_id()
+    cleaned = (content or "").strip()
+    if not cleaned:
+        return None
+    with SessionLocal() as session:
+        item = _owned_item(session, item_id, owner_id)
+        if item is None:
+            return None
+        now_iso = datetime.now(timezone.utc).isoformat()
+        update_rec = ItemUpdateRecord(
+            item_id=item.id,
+            owner_user_id=owner_id,
+            content=cleaned,
+            update_type=update_type or "update",
+            created_at=now_iso,
+            updated_at=now_iso,
+        )
+        session.add(update_rec)
+        item.updated_at = now_iso
+        session.commit()
+        session.refresh(update_rec)
+        return {
+            "id": update_rec.id,
+            "item_id": update_rec.item_id,
+            "owner_user_id": update_rec.owner_user_id,
+            "content": update_rec.content,
+            "update_type": update_rec.update_type,
+            "created_at": update_rec.created_at,
+            "updated_at": update_rec.updated_at,
+        }
+
+
+def list_item_updates(item_id: int) -> Optional[list[dict]]:
+    """List updates for a note in chronological order."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        item = _owned_item(session, item_id, owner_id)
+        if item is None:
+            return None
+        rows = session.scalars(
+            select(ItemUpdateRecord)
+            .where(
+                ItemUpdateRecord.item_id == item_id,
+                ItemUpdateRecord.owner_user_id == owner_id,
+            )
+            .order_by(ItemUpdateRecord.created_at.asc(), ItemUpdateRecord.id.asc())
+        ).all()
+        return [
+            {
+                "id": r.id,
+                "item_id": r.item_id,
+                "owner_user_id": r.owner_user_id,
+                "content": r.content,
+                "update_type": r.update_type,
+                "created_at": r.created_at,
+                "updated_at": r.updated_at,
+            }
+            for r in rows
+        ]
+
+
+def get_item_update(update_id: int) -> Optional[dict]:
+    """Get a specific update by id, ensuring owner isolation."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        update_rec = session.get(ItemUpdateRecord, update_id)
+        if update_rec is None or update_rec.owner_user_id != owner_id:
+            return None
+        return {
+            "id": update_rec.id,
+            "item_id": update_rec.item_id,
+            "owner_user_id": update_rec.owner_user_id,
+            "content": update_rec.content,
+            "update_type": update_rec.update_type,
+            "created_at": update_rec.created_at,
+            "updated_at": update_rec.updated_at,
+        }
+
+
+def update_item_update(
+    update_id: int,
+    content: str,
+    update_type: Optional[str] = None,
+) -> Optional[dict]:
+    """Edit the content of an existing update."""
+    owner_id = require_owner_id()
+    cleaned = (content or "").strip()
+    if not cleaned:
+        return None
+    with SessionLocal() as session:
+        update_rec = session.get(ItemUpdateRecord, update_id)
+        if update_rec is None or update_rec.owner_user_id != owner_id:
+            return None
+        now_iso = datetime.now(timezone.utc).isoformat()
+        update_rec.content = cleaned
+        if update_type is not None:
+            update_rec.update_type = update_type
+        update_rec.updated_at = now_iso
+        parent_item = session.get(InboxItemRecord, update_rec.item_id)
+        if parent_item:
+            parent_item.updated_at = now_iso
+        session.commit()
+        session.refresh(update_rec)
+        return {
+            "id": update_rec.id,
+            "item_id": update_rec.item_id,
+            "owner_user_id": update_rec.owner_user_id,
+            "content": update_rec.content,
+            "update_type": update_rec.update_type,
+            "created_at": update_rec.created_at,
+            "updated_at": update_rec.updated_at,
+        }
+
+
+def delete_item_update(update_id: int) -> bool:
+    """Delete a single update, preserving the parent item."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        update_rec = session.get(ItemUpdateRecord, update_id)
+        if update_rec is None or update_rec.owner_user_id != owner_id:
+            return False
+        parent_item = session.get(InboxItemRecord, update_rec.item_id)
+        if parent_item:
+            parent_item.updated_at = datetime.now(timezone.utc).isoformat()
+        session.delete(update_rec)
+        session.commit()
+        return True
+
 def _remove_orphan_tasks(session, item_ids: list[int]) -> None:
     """Drop source links for deleted items and remove tasks with no sources."""
     if not item_ids:
@@ -1755,6 +1948,10 @@ def delete_item_from_db(item_id: int) -> bool:
             select(ItemVersionRecord).where(ItemVersionRecord.item_id == item_id)
         ).all():
             session.delete(version)
+        for upd in session.scalars(
+            select(ItemUpdateRecord).where(ItemUpdateRecord.item_id == item_id)
+        ).all():
+            session.delete(upd)
         _remove_orphan_tasks(session, [item_id])
         _remove_item_relations(session, item_id)
         for marked in session.scalars(

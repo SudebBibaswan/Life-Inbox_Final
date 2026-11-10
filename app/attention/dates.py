@@ -32,6 +32,8 @@ class ParsedTiming:
     note: Optional[str] = None
     clarification_prompt: Optional[str] = None
     is_ambiguous: bool = False
+    is_impossible: bool = False
+    error_message: Optional[str] = None
 
 
 _ISO = re.compile(r"\b(20\d{2})-(\d{2})-(\d{2})\b")
@@ -108,6 +110,34 @@ def parse_timing_phrase(
 
     ref = reference or today_in_configured_tz()
     lower = original.lower()
+
+    # Universal Date & Time Validation check
+    from app.services.date_validation import DateValidationService
+    val = DateValidationService.validate_date_time_expression(original, reference_date=ref)
+    if not val.is_valid and (val.has_date or val.has_time):
+        return ParsedTiming(
+            original_phrase=original,
+            due_date=None,
+            confidence="none",
+            needs_confirmation=True,
+            normalized_iso=None,
+            note=val.error_message,
+            clarification_prompt=val.clarification_prompt or val.error_message,
+            is_ambiguous=True,
+            is_impossible=True,
+            error_message=val.error_message,
+        )
+    if val.is_valid and val.has_date and val.resolved_date:
+        return ParsedTiming(
+            original_phrase=original,
+            due_date=val.resolved_date,
+            confidence=val.confidence,
+            needs_confirmation=val.confidence != "high" or val.is_ambiguous,
+            normalized_iso=val.resolved_date.isoformat(),
+            clarification_prompt=val.clarification_prompt,
+            is_ambiguous=val.is_ambiguous,
+            note=val.normalized_phrase,
+        )
 
     if "asap" in lower or "urgent" in lower:
         return ParsedTiming(

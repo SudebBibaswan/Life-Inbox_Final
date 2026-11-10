@@ -126,9 +126,12 @@ _LOOKUP_STOP = set("""the a an and or to for of in on at by with about from this
 please also just some any can could would should will need want have has had get got do did make add create new task
 note notes save saved remind reminder already""".split())
 _PRONOUN = re.compile(r"\b(that|it|this|the task|them)\b", re.I)
+_MONTHS_PATTERN = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
 _TIMING = re.compile(
     r"\b(?:by|on|before|for|due|until|to|at)?\s*"
-    r"(tomorrow|today|tonight|next\s+(?:week|month)|this\s+weekend|(?:next\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day"
+    r"(\d{1,3}(?:st|nd|rd|th)?\s+(?:of\s+)?" + _MONTHS_PATTERN + r"(?:\s*,?\s*\d{4})?"
+    r"|" + _MONTHS_PATTERN + r"\s+\d{1,3}(?:st|nd|rd|th)?(?:\s*,?\s*\d{4})?"
+    r"|tomorrow|today|tonight|next\s+(?:week|month)|this\s+weekend|(?:next\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day"
     r"|in\s+\d+\s+days?|\d{4}-\d{2}-\d{2}|\d{1,2}(?::\d{2})?\s*(?:am|pm))\b",
     re.I,
 )
@@ -541,6 +544,8 @@ def _handle(kind, message, history, preferences, open_tasks, route) -> dict:
         from app.attention.dates import parse_timing_phrase
 
         parsed = parse_timing_phrase(phrase) if phrase else None
+        if parsed and parsed.is_impossible:
+            return _reply(kind, "clarify", parsed.error_message or "That date doesn't exist. Which date did you mean?", resolved=resolved)
         if parsed is None or parsed.due_date is None:
             return _reply(kind, "clarify", f"What date should I move “{task['text']}” to?", resolved=resolved)
         return _reply(

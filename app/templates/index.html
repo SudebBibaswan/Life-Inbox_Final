@@ -258,6 +258,7 @@
             <label for="noteTitle" class="sr">Title</label>
             <input id="noteTitle" class="note-title-input" type="text" maxlength="60" autocomplete="off" placeholder="Give it a title (optional)" />
             <textarea id="noteText" aria-label="Content" placeholder="Met Rohan yesterday. He recommended Atomic Habits. Order it this weekend…"></textarea>
+            <div id="captureContextSuggestion" class="capture-context-suggestion" hidden></div>
             <div class="composer-foot">
               <span class="assure"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2.5"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>Your words stay exactly as you wrote them</span>
               <button id="addNoteButton" type="button" class="btn-shiny" onclick="addNote()">Save note</button>
@@ -840,6 +841,7 @@
 
       <div class="dup-actions">
         <button type="button" class="btn primary dup-open-btn" id="dupOpenBtn">Open existing note</button>
+        <button type="button" class="btn secondary dup-update-btn" id="dupUpdateBtn">Add as an update</button>
         <button type="button" class="btn ghost dup-anyway-btn" id="dupAnywayBtn">Save as separate note anyway</button>
         <button type="button" class="btn ghost dup-cancel-btn" id="dupCancelBtn">Cancel</button>
       </div>

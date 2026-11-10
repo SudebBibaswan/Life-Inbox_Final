@@ -38,6 +38,7 @@ def test_upgrade_creates_inbox_items_in_empty_database(tmp_path, monkeypatch):
             "calendar_action_receipts",
             "users",
             "focus_sessions",
+            "item_updates",
         } <= set(inspector.get_table_names())
         columns = {
             column["name"]: column
@@ -147,7 +148,7 @@ def test_upgrade_creates_inbox_items_in_empty_database(tmp_path, monkeypatch):
                 text("SELECT version_num FROM alembic_version")
             )
             topic_count = connection.scalar(text("SELECT COUNT(*) FROM topics"))
-        assert revision == "0030_duplicate_prevention"
+        assert revision == "0031_intelligent_capture_updates"
         assert topic_count >= 9
     finally:
         engine.dispose()
@@ -248,7 +249,7 @@ def test_upgrade_adopts_legacy_database_without_changing_notes(
             for note_id, note_text, created_at in existing_notes
         ]
         assert next_id == 10
-        assert revision == "0030_duplicate_prevention"
+        assert revision == "0031_intelligent_capture_updates"
     finally:
         engine.dispose()
 
@@ -334,7 +335,7 @@ def test_upgrade_consolidates_tasks_that_share_a_source(tmp_path, monkeypatch):
             )
         ]
         assert [tuple(link) for link in links] == [(1, 1)]
-        assert revision == "0030_duplicate_prevention"
+        assert revision == "0031_intelligent_capture_updates"
 
         # Milestone 2 drops the one-task-per-source unique index so one
         # inbox item may source multiple durable tasks.
@@ -466,7 +467,7 @@ def test_topic_uniqueness_is_per_owner_and_keeps_existing_rows(
         assert "UNIQUE (name)" not in create_sql
         assert [tuple(row) for row in migrated] == [tuple(row) for row in before]
         assert sequence >= max(row.id for row in before)
-        assert revision == "0030_duplicate_prevention"
+        assert revision == "0031_intelligent_capture_updates"
 
         with engine.begin() as connection:
             connection.execute(

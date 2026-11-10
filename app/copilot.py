@@ -186,6 +186,14 @@ def understand(message: str) -> dict:
         return {"kind": "open_notes", "query": " ".join(words)}
 
     if wants_note or wants_task or remind:
+        from app.services.date_validation import DateValidationService
+        date_check = DateValidationService.validate_date_time_expression(said)
+        if not date_check.is_valid and (date_check.has_date or date_check.has_time):
+            return {
+                "kind": "unclear",
+                "reply": date_check.error_message or f"The date {date_check.original_expression} doesn't exist. Which date did you mean?",
+            }
+
         rest = said
         for pattern in (_REMIND, _CMD_HI, _CMD_EN):
             rest = pattern.sub(" ", rest)
@@ -296,7 +304,22 @@ def run(message: str, *, history: list[dict], tz_name: Optional[str] = None, req
         return out
 
     if plan["kind"] == "create":
+        from app.services.date_validation import DateValidationService
+
+        # Universal Date and Time Validation Guardrail
+        if plan.get("timing") or plan.get("clock"):
+            expr = f"{plan.get('timing') or ''} {plan.get('clock') or ''}".strip()
+            date_val = DateValidationService.validate_date_time_expression(expr, reference_date=today, tz=zone)
+            if not date_val.is_valid:
+                out["reply"] = date_val.error_message or f"The date {expr} doesn't exist. Which date did you mean?"
+                out["invalid_date"] = True
+                return out
+
         parsed = parse_timing_phrase(plan["timing"]) if plan["timing"] else None
+        if parsed and parsed.is_impossible:
+            out["reply"] = parsed.error_message or f"The date {plan.get('timing')} doesn't exist. Which date did you mean?"
+            out["invalid_date"] = True
+            return out
         due = parsed.due_date if parsed and parsed.due_date else None
         reminder_at = None
         if plan["clock"]:

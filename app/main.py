@@ -165,6 +165,11 @@ from app.schemas import (
     TopicCreate,
     TopicUpdate,
     UrlItemCreate,
+    ItemUpdate,
+    ItemUpdateCreate,
+    ItemUpdateUpdate,
+    CaptureAnalysisRequest,
+    CaptureAnalysisResponse,
 )
 
 
@@ -781,16 +786,34 @@ def create_item(
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
     warn_on_duplicate: bool = Query(False),
     save_anyway: bool = Query(False),
+    as_update_to: Optional[int] = Query(None),
 ):
+    from fastapi.params import Header as HeaderParam, Query as QueryParam
     from app.services import (
         DuplicateDetectionService,
         IdempotencyConflictError,
         IdempotencyService,
+        IntelligentCaptureService,
         VerificationService,
     )
 
+    # Unwrap FastAPI Query/Header defaults when invoked directly
+    real_as_update_to = None if isinstance(as_update_to, (QueryParam, type(Query(None)))) else as_update_to
+    real_save_anyway = False if isinstance(save_anyway, (QueryParam, type(Query(False)))) else bool(save_anyway)
+    real_warn = False if isinstance(warn_on_duplicate, (QueryParam, type(Query(False)))) else bool(warn_on_duplicate)
+    real_key = None if isinstance(idempotency_key, (HeaderParam, type(Header(None)))) else idempotency_key
+
     owner_id = require_owner_id()
-    key = idempotency_key or getattr(payload, "idempotency_key", None)
+
+    # Contextual note update
+    if real_as_update_to is not None:
+        from app.database import add_item_update, get_item_from_db
+        upd = add_item_update(real_as_update_to, payload.raw_text, update_type="update")
+        if upd is None:
+            raise HTTPException(status_code=404, detail="Target note not found or invalid.")
+        return get_item_from_db(real_as_update_to)
+
+    key = real_key or getattr(payload, "idempotency_key", None)
     req_hash = IdempotencyService.hash_request("POST", "/api/items", payload.model_dump())
 
     if key:
@@ -801,11 +824,48 @@ def create_item(
         except IdempotencyConflictError as err:
             raise HTTPException(status_code=422, detail=str(err))
 
-    # Guardrail 1: Duplicate Detection
-    if not save_anyway:
+    # Guardrails: Intelligent Capture, Date Validation, and Semantic Duplicate Detection
+    if not real_save_anyway:
+        analysis = IntelligentCaptureService.analyze_capture(payload.raw_text, owner_id)
+        if analysis.get("is_invalid_date"):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "status": "invalid_date",
+                    "decision": "TASK_OR_REMINDER",
+                    "message": analysis.get("date_error_message"),
+                    "extracted_date": analysis.get("extracted_date"),
+                },
+            )
+        if analysis.get("decision") in {"EXACT_DUPLICATE", "SEMANTIC_DUPLICATE"}:
+            cand = (analysis.get("candidate_items") or [{}])[0]
+            dup_type = "semantic" if analysis.get("decision") == "SEMANTIC_DUPLICATE" else "exact"
+            if real_warn:
+                return {
+                    "status": "duplicate_warning",
+                    "warning": analysis.get("warning"),
+                    "duplicate_type": dup_type,
+                    "similarity": analysis.get("confidence", 1.0),
+                    "matching_item_id": analysis.get("suggested_parent_id"),
+                    "matching_item_title": analysis.get("suggested_parent_title"),
+                    "matching_item": cand,
+                }
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "status": "duplicate_detected",
+                    "duplicate_type": dup_type,
+                    "similarity": analysis.get("confidence", 1.0),
+                    "message": analysis.get("warning") or "This note already exists in your Life Inbox.",
+                    "matching_item_id": analysis.get("suggested_parent_id"),
+                    "matching_item_title": analysis.get("suggested_parent_title"),
+                    "matching_item": cand,
+                },
+            )
+
         dup = DuplicateDetectionService.check_note_duplicate(payload.raw_text, owner_id)
         if dup.get("is_duplicate"):
-            if warn_on_duplicate:
+            if real_warn:
                 return {
                     "status": "duplicate_warning",
                     "warning": dup.get("warning"),
@@ -1402,6 +1462,61 @@ def restore_item(item_id: int, version_id: int):
     return item
 
 
+@app.post("/api/items/{item_id}/updates", response_model=ItemUpdate)
+def create_item_update(item_id: int, payload: ItemUpdateCreate):
+    from app.database import add_item_update
+
+    upd = add_item_update(item_id, payload.content, payload.update_type)
+    if upd is None:
+        raise HTTPException(status_code=404, detail="Item not found or empty update content.")
+    return upd
+
+
+@app.get("/api/items/{item_id}/updates", response_model=List[ItemUpdate])
+def get_item_updates(item_id: int):
+    from app.database import list_item_updates
+
+    updates = list_item_updates(item_id)
+    if updates is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    return updates
+
+
+@app.put("/api/items/{item_id}/updates/{update_id}", response_model=ItemUpdate)
+def edit_item_update(item_id: int, update_id: int, payload: ItemUpdateUpdate):
+    from app.database import get_item_update, update_item_update
+
+    existing = get_item_update(update_id)
+    if existing is None or existing["item_id"] != item_id:
+        raise HTTPException(status_code=404, detail="Update not found.")
+    upd = update_item_update(update_id, payload.content, payload.update_type)
+    if upd is None:
+        raise HTTPException(status_code=400, detail="Failed to update note update.")
+    return upd
+
+
+@app.delete("/api/items/{item_id}/updates/{update_id}")
+def remove_item_update(item_id: int, update_id: int):
+    from app.database import delete_item_update, get_item_update
+
+    existing = get_item_update(update_id)
+    if existing is None or existing["item_id"] != item_id:
+        raise HTTPException(status_code=404, detail="Update not found.")
+    success = delete_item_update(update_id)
+    if not success:
+        raise HTTPException(status_code=404, detail="Update not found.")
+    return {"ok": True}
+
+
+@app.post("/api/capture/analyze", response_model=CaptureAnalysisResponse)
+def analyze_capture_input(payload: CaptureAnalysisRequest):
+    from app.services.intelligent_capture import IntelligentCaptureService
+
+    owner_id = require_owner_id()
+    result = IntelligentCaptureService.analyze_capture(payload.text, owner_id)
+    return result
+
+
 @app.delete(
     "/api/items/{item_id}",
     status_code=status.HTTP_204_NO_CONTENT,
@@ -1938,6 +2053,16 @@ def add_task_for_item(
     from app.services import IdempotencyConflictError, IdempotencyService, VerificationService
 
     owner_id = require_owner_id()
+    from app.services.date_validation import DateValidationService
+    if payload.due_on:
+        due_val = DateValidationService.validate_date_time_expression(payload.due_on)
+        if not due_val.is_valid and due_val.error_message:
+            raise HTTPException(status_code=400, detail=due_val.error_message)
+    if payload.reminder_at:
+        rem_val = DateValidationService.validate_date_time_expression(payload.reminder_at)
+        if not rem_val.is_valid and rem_val.error_message:
+            raise HTTPException(status_code=400, detail=rem_val.error_message)
+
     key = idempotency_key or getattr(payload, "idempotency_key", None)
     req_hash = IdempotencyService.hash_request("POST", f"/api/items/{item_id}/task", payload.model_dump())
 

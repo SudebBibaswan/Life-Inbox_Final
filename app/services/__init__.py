@@ -29,8 +29,12 @@ from app.services.facts import PersonalFactService
 from app.services.citations import CitationValidationService
 from app.services.approvals import ActionApprovalService
 from app.services.injection import PromptInjectionService
+from app.services.date_validation import DateValidationService
+from app.services.intelligent_capture import IntelligentCaptureService
 
 __all__ = [
+    "DateValidationService",
+    "IntelligentCaptureService",
     "IdempotencyService",
     "IdempotencyConflictError",
     "JobService",

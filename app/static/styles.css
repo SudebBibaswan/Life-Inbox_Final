@@ -4937,6 +4937,11 @@ html[data-theme="light"] .ghost.ask-mic:hover, html[data-theme="light"] .ghost.a
   color: #fff;
   border: none;
 }
+.dup-actions .dup-update-btn {
+  background: rgba(14, 165, 233, 0.12);
+  color: #0284c7;
+  border: 1px solid rgba(14, 165, 233, 0.3);
+}
 .dup-actions .dup-anyway-btn {
   border: 1px solid var(--border);
   color: var(--ink);
@@ -4945,3 +4950,143 @@ html[data-theme="light"] .ghost.ask-mic:hover, html[data-theme="light"] .ghost.a
   color: var(--muted);
   border: none;
 }
+
+/* Intelligent Capture & Contextual Suggestions */
+.capture-context-suggestion {
+  margin-top: 8px;
+  margin-bottom: 8px;
+  animation: fadeIn 0.2s ease-out;
+}
+.context-banner {
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.context-banner.date-warning {
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.25);
+  color: #dc2626;
+  font-weight: 500;
+}
+.context-banner.update-suggestion {
+  background: rgba(14, 165, 233, 0.08);
+  border: 1px solid rgba(14, 165, 233, 0.25);
+  color: var(--ink);
+}
+.context-msg {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+}
+.context-badge {
+  background: #0284c7;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.context-actions {
+  display: flex;
+  gap: 6px;
+}
+.context-actions .btn.sm {
+  padding: 4px 10px;
+  font-size: 12px;
+  border-radius: 8px;
+}
+
+/* Note Update History Timeline */
+.note-updates-timeline {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.updates-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.updates-title {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.updates-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.update-entry {
+  padding: 8px 10px;
+  background: rgba(0, 0, 0, 0.02);
+  border-left: 2px solid var(--accent);
+  border-radius: 0 6px 6px 0;
+  font-size: 13px;
+}
+.update-meta {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+  margin-bottom: 4px;
+}
+.update-type {
+  font-weight: 500;
+  text-transform: capitalize;
+}
+.update-content {
+  line-height: 1.45;
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+.update-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.update-actions button {
+  font-size: 11px;
+  padding: 2px 6px;
+  color: var(--muted);
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+.update-actions button:hover {
+  color: var(--ink);
+}
+.note-update-composer {
+  margin-top: 10px;
+  padding: 10px;
+  background: rgba(0, 0, 0, 0.02);
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}
+.note-update-composer textarea {
+  width: 100%;
+  min-height: 60px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  font-size: 13px;
+  box-sizing: border-box;
+  resize: vertical;
+}
+.note-update-composer-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+

@@ -410,7 +410,7 @@ async function fetchJson(url, options, friendlyError) {
   }
 }
 
-function showDuplicateModal(duplicateInfo, onSaveAnyway, onCancel) {
+function showDuplicateModal(duplicateInfo, onSaveAnyway, onCancel, onAddAsUpdate) {
   const modal = document.getElementById('duplicateModal');
   if (!modal) return;
 
@@ -420,6 +420,7 @@ function showDuplicateModal(duplicateInfo, onSaveAnyway, onCancel) {
   const dateEl = document.getElementById('dupDate');
   const snippetEl = document.getElementById('dupSnippet');
   const openBtn = document.getElementById('dupOpenBtn');
+  const updateBtn = document.getElementById('dupUpdateBtn');
   const anywayBtn = document.getElementById('dupAnywayBtn');
   const cancelBtn = document.getElementById('dupCancelBtn');
 
@@ -456,6 +457,7 @@ function showDuplicateModal(duplicateInfo, onSaveAnyway, onCancel) {
     modal.hidden = true;
     document.body.classList.remove('gated');
     openBtn.onclick = null;
+    if (updateBtn) updateBtn.onclick = null;
     anywayBtn.onclick = null;
     cancelBtn.onclick = null;
   }
@@ -470,6 +472,16 @@ function showDuplicateModal(duplicateInfo, onSaveAnyway, onCancel) {
       }, 100);
     }
   };
+
+  if (updateBtn) {
+    updateBtn.onclick = async () => {
+      cleanup();
+      const itemId = duplicateInfo.matching_item_id || match.id;
+      if (typeof onAddAsUpdate === 'function') {
+        await onAddAsUpdate(itemId);
+      }
+    };
+  }
 
   anywayBtn.onclick = async () => {
     cleanup();
@@ -554,6 +566,15 @@ async function addNote() {
     await loadLatestAnalysis();
     afterCapture(item);
   } catch (err) {
+    if (err && err.status === 400 && err.data && err.data.status === 'invalid_date') {
+      setStatus('noteStatus', err.data.message || 'Impossible date detected.', true);
+      const suggEl = document.getElementById('captureContextSuggestion');
+      if (suggEl) {
+        suggEl.hidden = false;
+        suggEl.innerHTML = `<div class="context-banner date-warning"><span>⚠️ ${esc(err.data.message)}</span></div>`;
+      }
+      return;
+    }
     if (err && err.status === 409 && err.data && (err.data.status === 'duplicate_detected' || err.data.duplicate_type)) {
       setStatus('noteStatus', 'Duplicate note detected. Your text has been preserved.', true);
       showDuplicateModal(
@@ -587,6 +608,33 @@ async function addNote() {
         },
         () => {
           setStatus('noteStatus', 'Capture cancelled. Your text is still here.');
+        },
+        async (targetParentId) => {
+          try {
+            setButtonBusy('addNoteButton', true, 'Updating…', 'Save note');
+            const item = await fetchJson(
+              `/api/items?as_update_to=${encodeURIComponent(targetParentId)}`,
+              {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({raw_text: text})
+              },
+              'Unable to append update.'
+            );
+            if (composeNoteText(titleInput.value, textarea.value) === text) {
+              titleInput.value = '';
+              textarea.value = '';
+            }
+            setStatus('noteStatus', 'Appended update to existing note.');
+            flashButton('addNoteButton', 'Updated ✓', 'Save note');
+            await loadNotes();
+            await loadLatestAnalysis();
+            afterCapture(item);
+          } catch (updErr) {
+            setStatus('noteStatus', updErr.message || 'Could not append update.', true);
+          } finally {
+            setButtonBusy('addNoteButton', false, 'Updating…', 'Save note');
+          }
         }
       );
     } else {
@@ -1887,6 +1935,66 @@ function renderNote(note) {
     text.append(block);
   }
 
+  // Update History Timeline for note updates
+  if (Array.isArray(note.updates) && note.updates.length > 0) {
+    const updatesTimeline = document.createElement('div');
+    updatesTimeline.className = 'note-updates-timeline';
+    updatesTimeline.innerHTML = `
+      <div class="updates-header">
+        <span class="updates-title">Updates (${note.updates.length})</span>
+      </div>
+      <div class="updates-list"></div>
+    `;
+    const listEl = updatesTimeline.querySelector('.updates-list');
+    note.updates.forEach(u => {
+      const entry = document.createElement('div');
+      entry.className = 'update-entry';
+      entry.innerHTML = `
+        <div class="update-meta">
+          <span class="update-type">${esc(u.update_type || 'update')}</span>
+          <span class="update-date">${exactMoment(u.created_at)}</span>
+        </div>
+        <div class="update-content">${esc(u.content)}</div>
+        <div class="update-actions">
+          <button type="button" class="edit-upd-btn">Edit</button>
+          <button type="button" class="delete-upd-btn">Delete</button>
+        </div>
+      `;
+      const editBtn = entry.querySelector('.edit-upd-btn');
+      const delBtn = entry.querySelector('.delete-upd-btn');
+      editBtn.onclick = () => {
+        const newContent = prompt('Edit update content:', u.content);
+        if (newContent !== null && newContent.trim() && newContent.trim() !== u.content) {
+          fetchJson(`/api/items/${note.id}/updates/${u.id}`, {
+            method: 'PUT',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({content: newContent.trim()})
+          }).then(updatedUpd => {
+            u.content = updatedUpd.content;
+            entry.querySelector('.update-content').textContent = updatedUpd.content;
+            setStatus('noteStatus', 'Update saved.');
+          }).catch(() => setStatus('noteStatus', 'Failed to edit update.', true));
+        }
+      };
+      delBtn.onclick = () => {
+        if (confirm('Delete this update?')) {
+          fetchJson(`/api/items/${note.id}/updates/${u.id}`, {
+            method: 'DELETE'
+          }).then(() => {
+            entry.remove();
+            note.updates = note.updates.filter(x => x.id !== u.id);
+            const countEl = updatesTimeline.querySelector('.updates-title');
+            if (countEl) countEl.textContent = `Updates (${note.updates.length})`;
+            if (note.updates.length === 0) updatesTimeline.remove();
+            setStatus('noteStatus', 'Update deleted.');
+          }).catch(() => setStatus('noteStatus', 'Failed to delete update.', true));
+        }
+      };
+      listEl.append(entry);
+    });
+    text.append(updatesTimeline);
+  }
+
   const head = document.createElement('div');
   head.className = 'note-top';
   const notReady = note.processing_status && note.processing_status !== 'ready';
@@ -1935,7 +2043,51 @@ function renderNote(note) {
     const deleteButton = actionButton('Delete', 'danger', () => {
       deleteExistingNote(note, root, editButton, deleteButton);
     });
-    actions.append(editButton, deleteButton);
+    const addUpdateBtn = actionButton('Add update', 'secondary', () => {
+      let composer = root.querySelector('.note-update-composer');
+      if (composer) {
+        composer.remove();
+        return;
+      }
+      composer = document.createElement('div');
+      composer.className = 'note-update-composer';
+      composer.innerHTML = `
+        <textarea placeholder="Add a new development, progress, or update…"></textarea>
+        <div class="note-update-composer-actions">
+          <button type="button" class="btn ghost sm cancel-upd">Cancel</button>
+          <button type="button" class="btn primary sm save-upd">Save update</button>
+        </div>
+      `;
+      composer.querySelector('.cancel-upd').onclick = () => composer.remove();
+      composer.querySelector('.save-upd').onclick = async () => {
+        const area = composer.querySelector('textarea');
+        const val = (area.value || '').trim();
+        if (!val) {
+          area.focus();
+          return;
+        }
+        composer.querySelector('.save-upd').disabled = true;
+        composer.querySelector('.save-upd').textContent = 'Saving…';
+        try {
+          await fetchJson(`/api/items/${note.id}/updates`, {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({content: val, update_type: 'update'})
+          }, 'Unable to save update.');
+          composer.remove();
+          const fresh = await fetchJson(`/api/items/${note.id}`);
+          root.replaceWith(renderNote(fresh));
+          setStatus('noteStatus', 'Update attached.');
+        } catch (err) {
+          setStatus('noteStatus', err.message || 'Failed to save update.', true);
+          composer.querySelector('.save-upd').disabled = false;
+          composer.querySelector('.save-upd').textContent = 'Save update';
+        }
+      };
+      text.append(composer);
+      composer.querySelector('textarea').focus();
+    });
+    actions.append(addUpdateBtn, editButton, deleteButton);
   } else if (
     ['url', 'pdf', 'image', 'voice'].includes(note.item_type) &&
     note.processing_status === 'failed'
@@ -6509,3 +6661,97 @@ async function openInboxAnalysis(origin) {
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && analysisLayer && !document.querySelector('.note-sheet, .pick-layer')) closeInboxAnalysis();
 });
+
+// Intelligent Capture real-time suggestion and date validation listener
+function wireIntelligentCapture() {
+  const noteArea = document.getElementById('noteText');
+  const suggEl = document.getElementById('captureContextSuggestion');
+  if (!noteArea || !suggEl) return;
+  let analyzeTimer = null;
+  noteArea.addEventListener('input', () => {
+    clearTimeout(analyzeTimer);
+    const val = (noteArea.value || '').trim();
+    if (val.length < 5) {
+      suggEl.hidden = true;
+      suggEl.innerHTML = '';
+      return;
+    }
+    analyzeTimer = setTimeout(async () => {
+      try {
+        const res = await fetchJson('/api/capture/analyze', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({text: val})
+        });
+        if (!res) return;
+        if (res.is_invalid_date) {
+          suggEl.hidden = false;
+          suggEl.innerHTML = `
+            <div class="context-banner date-warning">
+              <span>⚠️ ${esc(res.date_error_message || res.warning)}</span>
+            </div>
+          `;
+        } else if (res.decision === 'EXISTING_NOTE_UPDATE' && res.suggested_parent_id) {
+          suggEl.hidden = false;
+          suggEl.innerHTML = `
+            <div class="context-banner update-suggestion">
+              <div class="context-msg">
+                <span class="context-badge">Update Suggestion</span>
+                <span>Does this belong to existing note: <strong>${esc(res.suggested_parent_title)}</strong>?</span>
+              </div>
+              <div class="context-actions">
+                <button type="button" class="btn primary sm" id="btnAttachUpdate">Add as update</button>
+                <button type="button" class="btn ghost sm" id="btnDismissContext">Save as new</button>
+              </div>
+            </div>
+          `;
+          const btnAttach = document.getElementById('btnAttachUpdate');
+          const btnDismiss = document.getElementById('btnDismissContext');
+          if (btnAttach) {
+            btnAttach.onclick = async () => {
+              btnAttach.disabled = true;
+              btnAttach.textContent = 'Appending…';
+              try {
+                const item = await fetchJson(`/api/items?as_update_to=${res.suggested_parent_id}`, {
+                  method: 'POST',
+                  headers: {'Content-Type': 'application/json'},
+                  body: JSON.stringify({raw_text: val})
+                });
+                noteArea.value = '';
+                const titleInp = document.getElementById('noteTitle');
+                if (titleInp) titleInp.value = '';
+                suggEl.hidden = true;
+                suggEl.innerHTML = '';
+                setStatus('noteStatus', `Appended update to "${res.suggested_parent_title}".`);
+                flashButton('addNoteButton', 'Updated ✓', 'Save note');
+                await loadNotes();
+                await loadLatestAnalysis();
+                afterCapture(item);
+              } catch (err) {
+                setStatus('noteStatus', 'Failed to append update.', true);
+              }
+            };
+          }
+          if (btnDismiss) {
+            btnDismiss.onclick = () => {
+              suggEl.hidden = true;
+              suggEl.innerHTML = '';
+            };
+          }
+        } else {
+          suggEl.hidden = true;
+          suggEl.innerHTML = '';
+        }
+      } catch (_) {
+        // Non-blocking background check
+      }
+    }, 350);
+  });
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', wireIntelligentCapture);
+} else {
+  wireIntelligentCapture();
+}
+window.addEventListener('hashchange', () => setTimeout(wireIntelligentCapture, 100));
+

@@ -114,6 +114,24 @@ def load_passages(
                         created_at=item.get("created_at"),
                     )
                 )
+
+        for upd in item.get("updates") or []:
+            upd_text = (upd.get("content") or "").strip()
+            if upd_text:
+                created_date = (upd.get("created_at") or "")[:10]
+                upd_label = f"note update ({created_date})" if created_date else "note update"
+                for chunk in _split_passages(upd_text):
+                    passages.append(
+                        TextPassage(
+                            item_id=item["id"],
+                            item_type=item["item_type"],
+                            title=f"{title} (Update)",
+                            passage=chunk,
+                            source_kind=upd_label,
+                            preview_url=preview_url,
+                            created_at=upd.get("created_at") or item.get("created_at"),
+                        )
+                    )
     return passages
 
 
