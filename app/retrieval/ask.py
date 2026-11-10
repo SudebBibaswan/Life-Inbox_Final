@@ -90,6 +90,13 @@ def _extractive_payload(
     citations: list[dict],
 ) -> dict:
     top = ranked[0]
+    from app.services.citations import extract_substantive_tokens
+    q_substantive = extract_substantive_tokens(question)
+    if q_substantive:
+        top_text = f"{top.passage.title} {top.passage.passage}"
+        top_substantive = extract_substantive_tokens(top_text)
+        if not (q_substantive & top_substantive):
+            return _insufficient_payload(question)
     confidence = "high" if top.score >= 0.45 else "medium"
     return {
         "question": question,
@@ -258,6 +265,12 @@ def build_grounded_answer(
             "A source here is marked outdated: a newer note cancelled it. "
             "Treat it as past, not upcoming."
         )
+    try:
+        from app.database import require_owner_id
+        from app.services import CitationValidationService
+        payload = CitationValidationService.enforce_no_answer_if_unsupported(payload, require_owner_id(), question)
+    except Exception:
+        pass
     return payload
 
 
@@ -286,6 +299,13 @@ def _grounded_payload(
         return _insufficient_payload(question)
 
     top = ranked[0]
+    from app.services.citations import extract_substantive_tokens
+    q_substantive = extract_substantive_tokens(question)
+    if q_substantive:
+        top_text = f"{top.passage.title} {top.passage.passage}"
+        top_substantive = extract_substantive_tokens(top_text)
+        if not (q_substantive & top_substantive):
+            return _insufficient_payload(question)
     if top.score < 0.2 and max(top.keyword_score, top.embedding_score or 0.0) < 0.25:
         return _insufficient_payload(question)
 
@@ -296,6 +316,12 @@ def _grounded_payload(
             f"{left_out} plan{'s' if left_out > 1 else ''} left out: a newer note cancelled "
             f"{'them' if left_out > 1 else 'it'}."
         )
+    try:
+        from app.database import require_owner_id
+        from app.services import CitationValidationService
+        payload = CitationValidationService.enforce_no_answer_if_unsupported(payload, require_owner_id(), question)
+    except Exception:
+        pass
     return payload
 
 

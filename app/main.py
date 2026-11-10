@@ -6,7 +6,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import List, Literal, Optional
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile, status
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Query, Request, UploadFile, status
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -173,17 +173,66 @@ logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def _lifespan(_app):
-    """Start the reminder worker with the app and stop it cleanly."""
+    """Start the reminder worker and background job worker with the app and stop them cleanly."""
     from app.reminders import ReminderWorker
+    from app.services import BackgroundJobWorker, register_job_handler
 
-    worker = ReminderWorker().start()
+    def _run_ai_analysis_job(payload: dict, owner_user_id: Optional[int]):
+        from app.database import set_current_owner_id
+        if owner_user_id is not None:
+            set_current_owner_id(owner_user_id)
+        from app.main import _do_analyze_inbox
+        _do_analyze_inbox(only_new=payload.get("only_new", False))
+
+    register_job_handler("ai_analysis", _run_ai_analysis_job)
+
+    reminder_worker = ReminderWorker().start()
+    job_worker = BackgroundJobWorker().start()
     try:
         yield
     finally:
-        worker.stop()
+        job_worker.stop()
+        reminder_worker.stop()
 
 
 app = FastAPI(title="Life Inbox", lifespan=_lifespan)
+
+
+@app.middleware("http")
+async def observability_and_request_id_middleware(request: Request, call_next):
+    import time
+    import uuid
+    from app.services import get_request_id, log_structured, set_request_id
+
+    req_id = request.headers.get("X-Request-ID") or f"req-{uuid.uuid4().hex[:12]}"
+    set_request_id(req_id)
+    t0 = time.time()
+    try:
+        response = await call_next(request)
+        duration_ms = round((time.time() - t0) * 1000, 2)
+        response.headers["X-Request-ID"] = req_id
+        response.headers["X-Response-Time"] = f"{duration_ms}ms"
+        if not request.url.path.startswith("/static"):
+            log_structured(
+                logging.INFO,
+                "http_request",
+                method=request.method,
+                path=request.url.path,
+                status=response.status_code,
+                duration_ms=duration_ms,
+            )
+        return response
+    except Exception as exc:
+        duration_ms = round((time.time() - t0) * 1000, 2)
+        log_structured(
+            logging.ERROR,
+            "http_request_error",
+            method=request.method,
+            path=request.url.path,
+            error=str(exc),
+            duration_ms=duration_ms,
+        )
+        raise
 app.mount("/static", StaticFiles(directory=APP_DIR / "static"), name="static")
 
 init_db()
@@ -333,13 +382,18 @@ def healthz():
 @app.get("/api/health")
 def health():
     from app.config import config_warnings, load_config
+    from app.services import check_system_health
 
     try:
         config = load_config(strict=False)
+        deep = check_system_health()
         return {
-            "status": "ok",
+            "status": "ok" if deep["status"] == "healthy" else deep["status"],
             "environment": config.environment,
             "database": "postgres" if config.is_postgres else "sqlite",
+            "database_probe": deep["database"],
+            "schema": deep["schema"],
+            "background_jobs": deep["background_jobs"],
             "auth_mode": config.auth_mode,
             "dev_login_enabled": config.allow_dev_login,
             "google_login_enabled": config.google_enabled,
@@ -721,10 +775,80 @@ def _process_voice_item(item_id: int) -> dict:
         return failed
 
 
-@app.post("/api/items", response_model=InboxItem)
-def create_item(payload: InboxItemCreate):
+@app.post("/api/items")
+def create_item(
+    payload: InboxItemCreate,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    warn_on_duplicate: bool = Query(False),
+    save_anyway: bool = Query(False),
+):
+    from app.services import (
+        DuplicateDetectionService,
+        IdempotencyConflictError,
+        IdempotencyService,
+        VerificationService,
+    )
+
+    owner_id = require_owner_id()
+    key = idempotency_key or getattr(payload, "idempotency_key", None)
+    req_hash = IdempotencyService.hash_request("POST", "/api/items", payload.model_dump())
+
+    if key:
+        try:
+            cached = IdempotencyService.get_cached_response(owner_id, key, "/api/items", req_hash)
+            if cached:
+                return cached[1]
+        except IdempotencyConflictError as err:
+            raise HTTPException(status_code=422, detail=str(err))
+
+    # Guardrail 1: Duplicate Detection
+    if not save_anyway:
+        dup = DuplicateDetectionService.check_note_duplicate(payload.raw_text, owner_id)
+        if dup.get("is_duplicate"):
+            if warn_on_duplicate:
+                return {
+                    "status": "duplicate_warning",
+                    "warning": dup.get("warning"),
+                    "duplicate_type": dup.get("duplicate_type"),
+                    "similarity": dup.get("similarity"),
+                    "matching_item_id": dup.get("matching_item_id"),
+                    "matching_item_title": dup.get("matching_item_title"),
+                    "matching_item": dup.get("matching_item"),
+                }
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "status": "duplicate_detected",
+                    "duplicate_type": dup.get("duplicate_type"),
+                    "similarity": dup.get("similarity"),
+                    "message": dup.get("warning") or "This note already exists in your Life Inbox.",
+                    "matching_item_id": dup.get("matching_item_id"),
+                    "matching_item_title": dup.get("matching_item_title"),
+                    "matching_item": dup.get("matching_item"),
+                },
+            )
+
     try:
-        return add_item_to_db(payload.raw_text)
+        item = add_item_to_db(payload.raw_text, allow_duplicate=save_anyway)
+        VerificationService.verify_item(item["id"], owner_id)
+        if key:
+            IdempotencyService.save_response(owner_id, key, "/api/items", req_hash, 200, item)
+        return item
+    except DuplicateItemError as exc:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "status": "duplicate_detected",
+                "duplicate_type": exc.duplicate_type,
+                "similarity": exc.similarity,
+                "message": str(exc),
+                "matching_item_id": exc.existing_item.get("id"),
+                "matching_item_title": exc.existing_item.get("title") or f"Item {exc.existing_item.get('id')}",
+                "matching_item": exc.existing_item,
+            },
+        )
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.exception("Failed to save inbox item")
         raise HTTPException(
@@ -1284,6 +1408,9 @@ def restore_item(item_id: int, version_id: int):
     response_class=Response,
 )
 def delete_item(item_id: int):
+    from app.database import InboxItemRecord
+    from app.services import VerificationService
+
     try:
         deleted = delete_item_from_db(item_id)
     except Exception as exc:
@@ -1295,13 +1422,25 @@ def delete_item(item_id: int):
 
     if not deleted:
         raise HTTPException(status_code=404, detail="Item not found.")
+    VerificationService.verify_deleted(InboxItemRecord, item_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @app.post("/api/notes", response_model=Note, deprecated=True)
-def create_note(payload: NoteCreate):
+def create_note(payload: NoteCreate, save_anyway: bool = Query(False)):
+    from app.database import DuplicateItemError
     try:
-        return add_note_to_db(payload.text)
+        return add_note_to_db(payload.text, allow_duplicate=save_anyway)
+    except DuplicateItemError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "status": "duplicate_detected",
+                "message": str(exc),
+                "matching_item_id": exc.existing_item.get("id"),
+                "matching_item": exc.existing_item,
+            },
+        )
     except Exception as exc:
         logger.exception("Failed to save note")
         raise HTTPException(
@@ -1362,9 +1501,10 @@ def delete_note(note_id: int):
 @app.get("/api/tasks", response_model=List[Task])
 def get_tasks(
     task_status: TaskListStatus = Query("open", alias="status"),
+    due_date: Optional[str] = Query(None, alias="due_date"),
 ):
     try:
-        return list_tasks_from_db(task_status)
+        return list_tasks_from_db(task_status, due_date=due_date)
     except Exception as exc:
         logger.exception("Failed to load tasks")
         raise HTTPException(
@@ -1387,11 +1527,11 @@ def delete_all_tasks():
 
 
 @app.get("/api/focus")
-def get_focus_overview():
-    result = focus_overview()
+def get_focus_overview(date: Optional[str] = Query(None, alias="date")):
+    result = focus_overview(date)
     if result["active"] and result["active"]["status"] == "running" and result["active"]["remaining_seconds"] == 0:
         focus_transition("finish", session_id=result["active"]["id"])
-        result = focus_overview()
+        result = focus_overview(date)
     return result
 
 
@@ -1415,7 +1555,21 @@ def update_focus_session(session_id: int, action: Literal["pause", "resume", "fi
     return data
 
 
-def _transition_task(task_id: int, task_status: str):
+def _transition_task(task_id: int, task_status: str, idempotency_key: Optional[str] = None):
+    from app.services import IdempotencyConflictError, IdempotencyService, VerificationService
+
+    owner_id = require_owner_id()
+    path = f"/api/tasks/{task_id}/{task_status}"
+    req_hash = IdempotencyService.hash_request("POST", path)
+
+    if idempotency_key:
+        try:
+            cached = IdempotencyService.get_cached_response(owner_id, idempotency_key, path, req_hash)
+            if cached:
+                return cached[1]
+        except IdempotencyConflictError as err:
+            raise HTTPException(status_code=422, detail=str(err))
+
     try:
         task = set_task_status(task_id, task_status)
     except Exception as exc:
@@ -1427,18 +1581,42 @@ def _transition_task(task_id: int, task_status: str):
 
     if task is None:
         raise HTTPException(status_code=404, detail="Task not found.")
+
+    VerificationService.verify_task(task_id, owner_id, expected_status=task_status)
+
+    if idempotency_key:
+        IdempotencyService.save_response(owner_id, idempotency_key, path, req_hash, 200, task)
     return task
 
 
 @app.post("/api/tasks/bulk", response_model=List[Task])
-def bulk_tasks(payload: TaskBulkRequest):
+def bulk_tasks(
+    payload: TaskBulkRequest,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+):
     """Apply one status change to several tasks. Ids that are not the caller's are skipped."""
+    from app.services import IdempotencyConflictError, IdempotencyService
+
+    owner_id = require_owner_id()
+    req_hash = IdempotencyService.hash_request("POST", "/api/tasks/bulk", payload.model_dump())
+
+    if idempotency_key:
+        try:
+            cached = IdempotencyService.get_cached_response(owner_id, idempotency_key, "/api/tasks/bulk", req_hash)
+            if cached:
+                return cached[1]
+        except IdempotencyConflictError as err:
+            raise HTTPException(status_code=422, detail=str(err))
+
     target = {"complete": "completed", "reopen": "open", "dismiss": "dismissed"}[payload.action]
     updated = []
     for task_id in dict.fromkeys(payload.ids):
         task = _transition_task_or_none(task_id, target)
         if task is not None:
             updated.append(task)
+
+    if idempotency_key:
+        IdempotencyService.save_response(owner_id, idempotency_key, "/api/tasks/bulk", req_hash, 200, updated)
     return updated
 
 
@@ -1454,18 +1632,27 @@ def _transition_task_or_none(task_id: int, task_status: str):
 
 
 @app.post("/api/tasks/{task_id}/complete", response_model=Task)
-def complete_task(task_id: int):
-    return _transition_task(task_id, "completed")
+def complete_task(
+    task_id: int,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+):
+    return _transition_task(task_id, "completed", idempotency_key=idempotency_key)
 
 
 @app.post("/api/tasks/{task_id}/reopen", response_model=Task)
-def reopen_task(task_id: int):
-    return _transition_task(task_id, "open")
+def reopen_task(
+    task_id: int,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+):
+    return _transition_task(task_id, "open", idempotency_key=idempotency_key)
 
 
 @app.post("/api/tasks/{task_id}/dismiss", response_model=Task)
-def dismiss_task(task_id: int):
-    return _transition_task(task_id, "dismissed")
+def dismiss_task(
+    task_id: int,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+):
+    return _transition_task(task_id, "dismissed", idempotency_key=idempotency_key)
 
 
 @app.post("/api/tasks/{task_id}/confirm-timing", response_model=Task)
@@ -1742,8 +1929,26 @@ def decline_task_proposals(payload: ProposalDecision):
 
 
 @app.post("/api/items/{item_id}/task", response_model=Task)
-def add_task_for_item(item_id: int, payload: CaptureTaskRequest):
+def add_task_for_item(
+    item_id: int,
+    payload: CaptureTaskRequest,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+):
     """Make this capture a task, with the person's own priority, due date and reminder."""
+    from app.services import IdempotencyConflictError, IdempotencyService, VerificationService
+
+    owner_id = require_owner_id()
+    key = idempotency_key or getattr(payload, "idempotency_key", None)
+    req_hash = IdempotencyService.hash_request("POST", f"/api/items/{item_id}/task", payload.model_dump())
+
+    if key:
+        try:
+            cached = IdempotencyService.get_cached_response(owner_id, key, f"/api/items/{item_id}/task", req_hash)
+            if cached:
+                return cached[1]
+        except IdempotencyConflictError as err:
+            raise HTTPException(status_code=422, detail=str(err))
+
     task = create_task_for_item(
         item_id,
         text=payload.text,
@@ -1753,6 +1958,11 @@ def add_task_for_item(item_id: int, payload: CaptureTaskRequest):
     )
     if task is None:
         raise HTTPException(status_code=404, detail="Item not found.")
+
+    VerificationService.verify_task(task["id"], owner_id, expected_source_item_id=item_id)
+
+    if key:
+        IdempotencyService.save_response(owner_id, key, f"/api/items/{item_id}/task", req_hash, 200, task)
     return task
 
 
@@ -2100,6 +2310,33 @@ def search_inbox(
     ]
 
 
+@app.get("/api/search/hybrid")
+def search_hybrid(
+    q: str = Query(..., min_length=1, max_length=200),
+    item_type: Optional[str] = Query(None, max_length=100),
+    limit: int = Query(10, ge=1, le=50),
+    offset: int = Query(0, ge=0),
+):
+    """Deep hybrid search combining SQL pre-filtering, exact match boost, lexical TF-IDF, recency decay, and relational scoring."""
+    from app.services import HybridSearchService
+
+    owner_id = require_owner_id()
+    try:
+        return HybridSearchService.search(
+            q,
+            owner_user_id=owner_id,
+            limit=limit,
+            offset=offset,
+            item_type=item_type,
+        )
+    except Exception as exc:
+        logger.exception("Hybrid search failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to perform hybrid search. Please try again.",
+        ) from exc
+
+
 @app.post("/api/assistant", dependencies=[Depends(cost_limit("ask"))])
 def assistant_message(payload: AssistantRequest):
     """Understand one message in the conversation. Never changes anything; it only proposes."""
@@ -2426,9 +2663,9 @@ def reminders_log():
 
 
 @app.get("/api/dashboard")
-def organization_dashboard():
+def organization_dashboard(date: Optional[str] = Query(None, alias="date")):
     try:
-        return get_organization_dashboard()
+        return get_organization_dashboard(date)
     except Exception as exc:
         logger.exception("Failed to load organization dashboard")
         raise HTTPException(
@@ -2456,10 +2693,7 @@ def get_latest_analysis():
     return result
 
 
-@app.post("/api/analyze", response_model=PersistedAnalysis, dependencies=[Depends(cost_limit("analyze"))])
-def analyze_inbox(only_new: bool = False):
-    """Organize the inbox. With only_new (the quiet run after each capture) and a model set up,
-    only new or edited notes go to the model; the rest keep where the last run put them."""
+def _do_analyze_inbox(only_new: bool = False):
     from app import llm
     from app.organizer import merge_with_previous, notes_to_send
 
@@ -2488,10 +2722,181 @@ def analyze_inbox(only_new: bool = False):
             except Exception:
                 logger.exception("Failed to mark analysis run as failed")
         logger.exception("Failed to analyze inbox")
+        raise
+
+
+@app.post("/api/analyze", dependencies=[Depends(cost_limit("analyze"))])
+def analyze_inbox(
+    only_new: bool = False,
+    async_job: bool = False,
+    idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+):
+    """Organize the inbox. With only_new and a model set up, only new or edited notes go to the model.
+    With async_job=True, enqueues to the durable relational job queue."""
+    from app.services import IdempotencyConflictError, IdempotencyService, JobService
+
+    owner_id = require_owner_id()
+    if idempotency_key:
+        req_hash = IdempotencyService.hash_request("POST", "/api/analyze", {"only_new": only_new, "async_job": async_job})
+        try:
+            cached = IdempotencyService.get_cached_response(owner_id, idempotency_key, "/api/analyze", req_hash)
+            if cached:
+                return cached[1]
+        except IdempotencyConflictError as err:
+            raise HTTPException(status_code=422, detail=str(err))
+
+    if async_job:
+        job = JobService.enqueue(
+            job_type="ai_analysis",
+            payload={"only_new": only_new},
+            owner_user_id=owner_id,
+            idempotency_key=idempotency_key,
+        )
+        res = {"status": "enqueued", "job_id": job["id"], "run_at": job["run_at"]}
+        if idempotency_key:
+            IdempotencyService.save_response(owner_id, idempotency_key, "/api/analyze", req_hash, 200, res)
+        return res
+
+    try:
+        result = _do_analyze_inbox(only_new=only_new)
+        if idempotency_key:
+            IdempotencyService.save_response(owner_id, idempotency_key, "/api/analyze", req_hash, 200, result)
+        return result
+    except HTTPException:
+        raise
+    except Exception as exc:
         raise HTTPException(
             status_code=500,
             detail="Unable to analyze inbox. Please try again.",
         ) from exc
+
+
+@app.get("/api/jobs")
+def list_background_jobs(
+    status: Optional[str] = Query(None),
+    limit: int = Query(50, ge=1, le=100),
+):
+    from app.services import JobService
+
+    owner_id = require_owner_id()
+    return JobService.list_jobs(owner_user_id=owner_id, status=status, limit=limit)
+
+
+@app.post("/api/jobs/{job_id}/retry")
+def retry_background_job(job_id: int):
+    from app.services import JobService
+
+    owner_id = require_owner_id()
+    job = JobService.retry_job(job_id, owner_user_id=owner_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found.")
+    return job
+
+
+@app.get("/api/telemetry/ai")
+def ai_usage_telemetry():
+    from app.services import AIService
+
+    owner_id = require_owner_id()
+    return AIService.get_usage_summary(owner_user_id=owner_id)
+
+
+@app.post("/api/items/check-duplicate")
+def check_item_duplicate(payload: InboxItemCreate):
+    from app.services import DuplicateDetectionService
+    owner_id = require_owner_id()
+    return DuplicateDetectionService.check_note_duplicate(payload.raw_text, owner_id)
+
+
+@app.get("/api/facts")
+def list_personal_facts(
+    fact_key: Optional[str] = Query(None),
+    source_item_id: Optional[int] = Query(None),
+):
+    from app.services import PersonalFactService
+    owner_id = require_owner_id()
+    return PersonalFactService.list_facts(
+        owner_id,
+        fact_key=fact_key,
+        source_item_id=source_item_id,
+    )
+
+
+@app.post("/api/facts")
+def record_personal_fact(payload: dict):
+    from app.services import PersonalFactService
+    owner_id = require_owner_id()
+    if "source_item_id" not in payload or "fact_key" not in payload or "fact_value" not in payload:
+        raise HTTPException(status_code=400, detail="source_item_id, fact_key, and fact_value are required.")
+    return PersonalFactService.record_fact(
+        owner_user_id=owner_id,
+        source_item_id=payload["source_item_id"],
+        fact_key=payload["fact_key"],
+        fact_value=payload["fact_value"],
+        source_excerpt=payload.get("source_excerpt"),
+        source_version=payload.get("source_version", 1),
+        confidence=payload.get("confidence", "medium"),
+        verification_status=payload.get("verification_status", "inferred"),
+    )
+
+
+@app.post("/api/facts/{fact_id}/confirm")
+def confirm_personal_fact(fact_id: int):
+    from app.services import PersonalFactService
+    owner_id = require_owner_id()
+    fact = PersonalFactService.confirm_fact(owner_id, fact_id)
+    if fact is None:
+        raise HTTPException(status_code=404, detail="Fact not found.")
+    return fact
+
+
+@app.post("/api/approvals/request")
+def request_action_approval(payload: dict):
+    from app.services import ActionApprovalService
+    owner_id = require_owner_id()
+    action_type = payload.get("action_type")
+    if not action_type:
+        raise HTTPException(status_code=400, detail="action_type is required.")
+    return ActionApprovalService.request_approval(
+        owner_user_id=owner_id,
+        action_type=action_type,
+        action_payload=payload.get("action_payload", {}),
+        ttl_minutes=payload.get("ttl_minutes", 15),
+    )
+
+
+@app.post("/api/approvals/confirm")
+def confirm_action_approval(payload: dict):
+    from app.services import ActionApprovalService
+    owner_id = require_owner_id()
+    token = payload.get("approval_token")
+    if not token:
+        raise HTTPException(status_code=400, detail="Missing approval_token.")
+    try:
+        return ActionApprovalService.verify_and_consume_approval(
+            owner_user_id=owner_id,
+            approval_token=token,
+            expected_action_type=payload.get("action_type"),
+        )
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+
+@app.post("/api/dates/parse")
+def parse_date_phrase(payload: dict):
+    from app.attention.dates import parse_timing_phrase
+    phrase = payload.get("phrase", "")
+    parsed = parse_timing_phrase(phrase)
+    return {
+        "original_phrase": parsed.original_phrase,
+        "due_date": parsed.due_date.isoformat() if parsed.due_date else None,
+        "confidence": parsed.confidence,
+        "needs_confirmation": parsed.needs_confirmation,
+        "normalized_iso": parsed.normalized_iso,
+        "note": parsed.note,
+        "clarification_prompt": parsed.clarification_prompt,
+        "is_ambiguous": parsed.is_ambiguous,
+    }
 
 
 @app.get("/share", response_class=HTMLResponse)

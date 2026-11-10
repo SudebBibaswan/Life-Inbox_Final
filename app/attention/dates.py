@@ -11,11 +11,11 @@ from zoneinfo import ZoneInfo
 
 
 def configured_timezone() -> ZoneInfo:
-    name = os.getenv("LIFE_INBOX_TIMEZONE", "UTC").strip() or "UTC"
+    name = os.getenv("LIFE_INBOX_TIMEZONE", "Asia/Kolkata").strip() or "Asia/Kolkata"
     try:
         return ZoneInfo(name)
     except Exception:
-        return ZoneInfo("UTC")
+        return ZoneInfo("Asia/Kolkata")
 
 
 def today_in_configured_tz() -> date:
@@ -30,6 +30,8 @@ class ParsedTiming:
     needs_confirmation: bool
     normalized_iso: Optional[str]
     note: Optional[str] = None
+    clarification_prompt: Optional[str] = None
+    is_ambiguous: bool = False
 
 
 _ISO = re.compile(r"\b(20\d{2})-(\d{2})-(\d{2})\b")
@@ -219,6 +221,63 @@ def parse_timing_phrase(
             needs_confirmation=True,
             normalized_iso=due.isoformat(),
             note="Weekday timing is ambiguous; confirm the intended date.",
+            clarification_prompt=f"Do you mean {due.strftime('%A, %d %B')}?",
+            is_ambiguous=True,
+        )
+
+    if "next month" in lower or "sometime next month" in lower:
+        year = ref.year + (1 if ref.month == 12 else 0)
+        month = 1 if ref.month == 12 else ref.month + 1
+        due = date(year, month, 1)
+        return ParsedTiming(
+            original_phrase=original,
+            due_date=due,
+            confidence="low",
+            needs_confirmation=True,
+            normalized_iso=due.isoformat(),
+            note="Relative month timing is ambiguous; confirm the exact date.",
+            clarification_prompt=f"Do you mean sometime in {due.strftime('%B %Y')}?",
+            is_ambiguous=True,
+        )
+
+    if "end of the month" in lower or "end of month" in lower:
+        import calendar
+        last_day = calendar.monthrange(ref.year, ref.month)[1]
+        due = date(ref.year, ref.month, last_day)
+        return ParsedTiming(
+            original_phrase=original,
+            due_date=due,
+            confidence="medium",
+            needs_confirmation=True,
+            normalized_iso=due.isoformat(),
+            note="End of month normalized to last day; confirm.",
+            clarification_prompt=f"Do you mean {due.strftime('%A, %d %B')}?",
+            is_ambiguous=True,
+        )
+
+    if "in two weeks" in lower or "in 2 weeks" in lower:
+        due = ref + timedelta(weeks=2)
+        return ParsedTiming(
+            original_phrase=original,
+            due_date=due,
+            confidence="medium",
+            needs_confirmation=True,
+            normalized_iso=due.isoformat(),
+            note="Two weeks from now; confirm.",
+            clarification_prompt=f"Do you mean {due.strftime('%A, %d %B')}?",
+            is_ambiguous=True,
+        )
+
+    if "meeting" in lower or "after" in lower:
+        return ParsedTiming(
+            original_phrase=original,
+            due_date=None,
+            confidence="low",
+            needs_confirmation=True,
+            normalized_iso=None,
+            note="Event-relative timing cannot be resolved automatically without a specific date.",
+            clarification_prompt="What date or time will that event conclude?",
+            is_ambiguous=True,
         )
 
     return ParsedTiming(
@@ -228,6 +287,7 @@ def parse_timing_phrase(
         needs_confirmation=True,
         normalized_iso=None,
         note="Could not confidently normalize this timing phrase.",
+        is_ambiguous=True,
     )
 
 

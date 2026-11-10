@@ -14,6 +14,7 @@ _current_owner_id: ContextVar[Optional[int]] = ContextVar(
 from sqlalchemy import (
     CheckConstraint,
     Column,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -90,6 +91,42 @@ TASK_DECLINED = "declined"
 DEFAULT_OWNER_EMAIL = "local@life-inbox.local"
 
 
+class DuplicateItemError(Exception):
+    """Raised when saving an item that duplicates an existing item owned by the same user."""
+
+    def __init__(
+        self,
+        message: str,
+        existing_item: dict,
+        duplicate_type: str = "exact",
+        similarity: float = 1.0,
+    ):
+        super().__init__(message)
+        self.existing_item = existing_item
+        self.duplicate_type = duplicate_type
+        self.similarity = similarity
+
+
+def _iso_to_local_date(stamp: Optional[str], tz=None) -> Optional[date]:
+    """Parse an ISO date/timestamp string and convert it to a local calendar date in the configured timezone."""
+    if not stamp:
+        return None
+    try:
+        val = str(stamp).strip()
+        if "T" not in val and len(val) == 10:
+            return date.fromisoformat(val)
+        if tz is None:
+            from app.attention.dates import configured_timezone
+            tz = configured_timezone()
+        clean = val.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(clean)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(tz).date()
+    except (ValueError, TypeError):
+        return None
+
+
 class UserRecord(Base):
     __tablename__ = "users"
     __table_args__ = (
@@ -128,6 +165,8 @@ class InboxItemRecord(Base):
     outdated_by_item_id = Column(Integer, nullable=True)
     outdated_at = Column(Text, nullable=True)
     capture_meta = Column(Text, nullable=True)
+    content_hash = Column(Text, nullable=True, index=True)
+    allow_duplicate = Column(Integer, nullable=False, default=0, server_default="0")
     owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(Text, nullable=False)
     updated_at = Column(Text, nullable=True)
@@ -202,6 +241,9 @@ class ItemInsightRecord(Base):
     user_tags_json = Column(Text, nullable=True)
     needs_review = Column(Integer, nullable=False, default=0)
     updated_at = Column(Text, nullable=False)
+    source_content_hash = Column(Text, nullable=True)
+    prompt_version = Column(Text, nullable=True)
+    model_name = Column(Text, nullable=True)
 
 
 class ItemRelationRecord(Base):
@@ -418,6 +460,102 @@ class TaskSourceItemRecord(Base):
     )
 
 
+class IdempotencyRecord(Base):
+    __tablename__ = "idempotency_records"
+    __table_args__ = (
+        UniqueConstraint("owner_user_id", "idempotency_key", name="uq_idempotency_owner_key"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    idempotency_key = Column(Text, nullable=False)
+    request_path = Column(Text, nullable=False)
+    request_hash = Column(Text, nullable=False)
+    response_status = Column(Integer, nullable=False)
+    response_body = Column(Text, nullable=False)
+    created_at = Column(Text, nullable=False)
+    expires_at = Column(Text, nullable=True)
+
+
+class BackgroundJobRecord(Base):
+    __tablename__ = "background_jobs"
+    __table_args__ = (
+        Index("ix_background_jobs_status_run_at", "status", "run_at"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    job_type = Column(Text, nullable=False, index=True)
+    payload_json = Column(Text, nullable=False)
+    status = Column(Text, nullable=False, default="pending", server_default="pending", index=True)
+    attempts = Column(Integer, nullable=False, default=0, server_default="0")
+    max_attempts = Column(Integer, nullable=False, default=3, server_default="3")
+    last_error = Column(Text, nullable=True)
+    idempotency_key = Column(Text, nullable=True)
+    run_at = Column(Text, nullable=False)
+    locked_at = Column(Text, nullable=True)
+    locked_by = Column(Text, nullable=True)
+    created_at = Column(Text, nullable=False)
+    completed_at = Column(Text, nullable=True)
+
+
+class AiUsageTelemetryRecord(Base):
+    __tablename__ = "ai_usage_telemetry"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    request_id = Column(Text, nullable=True, index=True)
+    operation = Column(Text, nullable=False)
+    provider = Column(Text, nullable=False)
+    model_name = Column(Text, nullable=False)
+    prompt_version = Column(Text, nullable=True)
+    input_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    output_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    latency_ms = Column(Float, nullable=False, default=0.0, server_default="0.0")
+    estimated_cost_usd = Column(Float, nullable=False, default=0.0, server_default="0.0")
+    status = Column(Text, nullable=False, default="success", server_default="success")
+    error_message = Column(Text, nullable=True)
+    created_at = Column(Text, nullable=False)
+
+
+class PersonalFactRecord(Base):
+    __tablename__ = "personal_facts"
+    __table_args__ = (
+        Index("ix_personal_facts_owner_key", "owner_user_id", "fact_key"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_item_id = Column(Integer, ForeignKey("inbox_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    fact_key = Column(Text, nullable=False, index=True)
+    fact_value = Column(Text, nullable=False)
+    source_excerpt = Column(Text, nullable=True)
+    source_version = Column(Integer, nullable=False, default=1, server_default="1")
+    confidence = Column(Text, nullable=False, default="medium", server_default="medium")
+    verification_status = Column(Text, nullable=False, default="inferred", server_default="inferred")
+    extracted_at = Column(Text, nullable=False)
+    updated_at = Column(Text, nullable=False)
+
+
+class ActionApprovalRecord(Base):
+    __tablename__ = "action_approvals"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    action_type = Column(Text, nullable=False)
+    action_payload = Column(Text, nullable=False)
+    approval_token = Column(Text, nullable=False, unique=True)
+    status = Column(Text, nullable=False, default="pending", server_default="pending")
+    expires_at = Column(Text, nullable=False)
+    created_at = Column(Text, nullable=False)
+    executed_at = Column(Text, nullable=True)
+
+
 DEFAULT_TOPIC_NAMES = (
     "Work",
     "Money & Admin",
@@ -632,7 +770,7 @@ def schema_problem() -> Optional[str]:
     """Return a plain-language message when the database has not been brought up
     to the latest Alembic revision, or None when it is fine (or cannot be checked).
     Skipped when tables are auto-created for isolated tests."""
-    if AUTO_CREATE_TABLES:
+    if AUTO_CREATE_TABLES or os.getenv("LIFE_INBOX_AUTO_CREATE_TABLES") in {"1", "true", "yes"}:
         return None
     try:
         from pathlib import Path
@@ -666,7 +804,7 @@ def init_db():
     Alembic owns schema evolution. Table auto-creation is opt-in for isolated
     automated tests via LIFE_INBOX_AUTO_CREATE_TABLES=1.
     """
-    if AUTO_CREATE_TABLES:
+    if AUTO_CREATE_TABLES or os.getenv("LIFE_INBOX_AUTO_CREATE_TABLES") in {"1", "true", "yes"}:
         Base.metadata.create_all(bind=engine)
         with SessionLocal() as session:
             owner = ensure_user(
@@ -696,6 +834,8 @@ def _item_to_dict(item: InboxItemRecord) -> dict:
         "is_parked": bool(item.is_parked),
         "parked_at": item.parked_at,
         "owner_user_id": item.owner_user_id,
+        "content_hash": getattr(item, "content_hash", None),
+        "allow_duplicate": getattr(item, "allow_duplicate", 0),
         "created_at": item.created_at,
         "updated_at": item.updated_at,
     }
@@ -848,20 +988,43 @@ def _focus_dict(session, record: FocusSessionRecord, now: datetime | None = None
     }
 
 
-def focus_overview() -> dict:
+def focus_overview(target_date: Optional[str] = None) -> dict:
     owner_id = require_owner_id()
     now = datetime.now(timezone.utc)
-    today = now.date().isoformat()
+    from app.attention.dates import configured_timezone
+    tz = configured_timezone()
     with SessionLocal() as session:
         active = session.scalar(select(FocusSessionRecord).where(
             FocusSessionRecord.owner_user_id == owner_id,
             FocusSessionRecord.status.in_(("running", "paused")),
         ).order_by(FocusSessionRecord.id.desc()))
-        completed = session.scalars(select(FocusSessionRecord).where(
+
+        target_d = None
+        if target_date:
+            try:
+                target_d = date.fromisoformat(target_date)
+            except (ValueError, TypeError):
+                target_d = None
+        else:
+            target_d = datetime.now(tz).date()
+
+        all_completed = session.scalars(select(FocusSessionRecord).where(
             FocusSessionRecord.owner_user_id == owner_id,
             FocusSessionRecord.status == "completed",
-            FocusSessionRecord.completed_at >= today,
         ).order_by(FocusSessionRecord.completed_at.desc())).all()
+
+        if target_d is not None:
+            completed = [
+                s for s in all_completed
+                if s.completed_at and _iso_to_local_date(s.completed_at, tz) == target_d
+            ]
+        else:
+            today_str = now.date().isoformat()
+            completed = [
+                s for s in all_completed
+                if s.completed_at and s.completed_at >= today_str
+            ]
+
         recent = session.scalar(select(FocusSessionRecord).where(
             FocusSessionRecord.owner_user_id == owner_id,
             FocusSessionRecord.status == "completed",
@@ -871,6 +1034,7 @@ def focus_overview() -> dict:
             "focus_seconds_today": sum(min(s.elapsed_seconds, s.planned_duration_seconds) for s in completed),
             "completed_sessions_today": len(completed),
             "recent": _focus_dict(session, recent, now) if recent else None,
+            "target_date": target_date or (target_d.isoformat() if target_d else None),
         }
 
 
@@ -1172,21 +1336,80 @@ def item_day_counts(year: int, month: int, tz_offset_minutes: int = 0) -> dict:
     return counts
 
 
-def add_item_to_db(raw_text: str) -> dict:
+def compute_normalized_content_hash(text: Optional[str]) -> str:
+    if not text:
+        return ""
+    import unicodedata
+    import re
+    norm = unicodedata.normalize("NFKC", text)
+    norm = norm.replace("\r\n", "\n").replace("\r", "\n").lower()
+    norm = re.sub(r"[^\S\n]+", " ", norm)
+    norm = re.sub(r"\s*\n\s*", "\n", norm)
+    norm = re.sub(r"\n+", "\n", norm)
+    norm = norm.strip()
+    if not norm:
+        return ""
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()
+
+
+def add_item_to_db(raw_text: str, allow_duplicate: bool = False) -> dict:
     now = datetime.now(timezone.utc).isoformat()
     owner_id = require_owner_id()
+    c_hash = compute_normalized_content_hash(raw_text)
+
     with SessionLocal() as session:
+        if not allow_duplicate and c_hash:
+            existing = session.scalar(
+                select(InboxItemRecord)
+                .where(
+                    InboxItemRecord.owner_user_id == owner_id,
+                    InboxItemRecord.content_hash == c_hash,
+                    InboxItemRecord.allow_duplicate == 0,
+                )
+                .order_by(InboxItemRecord.id.desc())
+            )
+            if existing is not None:
+                raise DuplicateItemError(
+                    "This note already exists in your Life Inbox.",
+                    _item_to_dict(existing),
+                    duplicate_type="exact",
+                    similarity=1.0,
+                )
+
         item = InboxItemRecord(
             item_type=TEXT_ITEM_TYPE,
             raw_text=raw_text,
             processing_status=READY_STATUS,
             owner_user_id=owner_id,
+            content_hash=c_hash,
+            allow_duplicate=1 if allow_duplicate else 0,
             created_at=now,
         )
         session.add(item)
         session.flush()
         _mark_cancelled_plan(session, item)
-        session.commit()
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            # Concurrency race condition: simultaneous insert occurred
+            existing = session.scalar(
+                select(InboxItemRecord)
+                .where(
+                    InboxItemRecord.owner_user_id == owner_id,
+                    InboxItemRecord.content_hash == c_hash,
+                    InboxItemRecord.allow_duplicate == 0,
+                )
+                .order_by(InboxItemRecord.id.desc())
+            )
+            if existing is not None:
+                raise DuplicateItemError(
+                    "This note already exists in your Life Inbox.",
+                    _item_to_dict(existing),
+                    duplicate_type="exact",
+                    similarity=1.0,
+                )
+            raise
         return _item_to_dict(item)
 
 
@@ -1524,6 +1747,10 @@ def delete_item_from_db(item_id: int) -> bool:
         insight = session.get(ItemInsightRecord, item_id)
         if insight is not None:
             session.delete(insight)
+        for fact in session.scalars(
+            select(PersonalFactRecord).where(PersonalFactRecord.source_item_id == item_id)
+        ).all():
+            session.delete(fact)
         for version in session.scalars(
             select(ItemVersionRecord).where(ItemVersionRecord.item_id == item_id)
         ).all():
@@ -1551,8 +1778,8 @@ def _item_to_note(item: dict) -> dict:
     }
 
 
-def add_note_to_db(text: str) -> dict:
-    return _item_to_note(add_item_to_db(text))
+def add_note_to_db(text: str, allow_duplicate: bool = False) -> dict:
+    return _item_to_note(add_item_to_db(text, allow_duplicate=allow_duplicate))
 
 
 def list_notes_from_db() -> list[dict]:
@@ -1674,6 +1901,11 @@ def complete_analysis_run(run_id: int, result: dict) -> dict:
                 insight.needs_review = 0
                 insight.updated_at = completed_at
                 item = _owned_item(session, item_id, owner_id)
+                content_to_hash = (item.raw_text or item.extracted_text or "") if item else ""
+                current_hash = hashlib.sha256(content_to_hash.strip().encode("utf-8")).hexdigest()
+                insight.source_content_hash = current_hash
+                insight.prompt_version = "organize-v2.1"
+                insight.model_name = str(result.get("model_name") or "rule-fallback")
                 if item is not None and insight.user_title is None:
                     item.title = analyzed_item["title"]
 
@@ -2040,7 +2272,7 @@ def _source_labels(session, owner_id, item_ids: list[int]) -> list[dict]:
     return [{"id": i, "label": _source_label(by_id[i]), "kind": by_id[i].item_type} for i in item_ids if i in by_id]
 
 
-def list_tasks_from_db(status_filter: str = TASK_OPEN) -> list[dict]:
+def list_tasks_from_db(status_filter: str = TASK_OPEN, due_date: Optional[str] = None) -> list[dict]:
     if status_filter not in TASK_STATUSES | {"all"}:
         raise ValueError("Unsupported task status")
 
@@ -2055,6 +2287,8 @@ def list_tasks_from_db(status_filter: str = TASK_OPEN) -> list[dict]:
             statement = statement.where(TaskRecord.status == status_filter)
         else:
             statement = statement.where(TaskRecord.status.in_(TASK_STATUSES))
+        if due_date:
+            statement = statement.where(TaskRecord.due_on == due_date)
         tasks = session.scalars(statement).all()
         return [_task_to_dict(session, task) for task in tasks]
 
@@ -2836,8 +3070,10 @@ def dismiss_relation_in_db(relation_id: int) -> Optional[dict]:
         return _relation_to_dict(row)
 
 
-def get_organization_dashboard() -> dict:
+def get_organization_dashboard(target_date: Optional[str] = None) -> dict:
     owner_id = require_owner_id()
+    from app.attention.dates import configured_timezone
+    tz = configured_timezone()
     with SessionLocal() as session:
         ensure_default_topics(session, owner_user_id=owner_id)
         session.commit()
@@ -2897,7 +3133,8 @@ def get_organization_dashboard() -> dict:
 
         open_tasks = list_tasks_from_db(TASK_OPEN)
         relations = list_relations_from_db()
-        return {
+
+        dashboard = {
             "topics": topics,
             "item_count": len(items),
             "high_priority": high_priority[:20],
@@ -2907,6 +3144,96 @@ def get_organization_dashboard() -> dict:
             "related_items": relations[:20],
             "analysis": latest,
         }
+
+        if target_date:
+            try:
+                target_d = date.fromisoformat(target_date)
+            except (ValueError, TypeError):
+                target_d = None
+
+            if target_d is not None:
+                all_tasks = session.scalars(
+                    select(TaskRecord)
+                    .where(TaskRecord.owner_user_id == owner_id)
+                    .order_by(TaskRecord.id.asc())
+                ).all()
+
+                priority_order = {"High": 0, "Medium": 1, "Low": 2}
+                tasks_due = []
+                tasks_pending_due = []
+                tasks_completed_due = []
+                tasks_completed_on_date = []
+                overdue_tasks = []
+
+                for task in all_tasks:
+                    _ensure_task_due_fields(task)
+                    td = _task_to_dict(session, task)
+                    due_d = None
+                    if task.due_on:
+                        try:
+                            due_d = date.fromisoformat(task.due_on[:10])
+                        except (ValueError, TypeError):
+                            due_d = None
+
+                    # Check completed on date using actual completion timestamp in configured timezone
+                    completed_on_date = False
+                    if task.status == TASK_COMPLETED and task.updated_at:
+                        comp_d = _iso_to_local_date(task.updated_at, tz)
+                        if comp_d == target_d:
+                            completed_on_date = True
+                            tasks_completed_on_date.append(td)
+
+                    # Check due on target date
+                    if due_d == target_d:
+                        tasks_due.append(td)
+                        if task.status == TASK_OPEN:
+                            tasks_pending_due.append(td)
+                        elif task.status == TASK_COMPLETED:
+                            tasks_completed_due.append(td)
+
+                    # Check overdue from earlier dates (only open tasks where due_date < target_date)
+                    if task.status == TASK_OPEN and due_d is not None and due_d < target_d:
+                        overdue_tasks.append(td)
+
+                # Sort tasks
+                tasks_due.sort(key=lambda t: (
+                    0 if t["status"] == TASK_OPEN else 1,
+                    priority_order.get(t.get("priority"), 9),
+                    t.get("id") or 0
+                ))
+                overdue_tasks.sort(key=lambda t: (
+                    t.get("due_on") or "9999",
+                    priority_order.get(t.get("priority"), 9),
+                    t.get("id") or 0
+                ))
+
+                # Captured on date
+                captured_on_date = [
+                    item for item in items
+                    if _iso_to_local_date(item.get("created_at"), tz) == target_d
+                ]
+
+                # Focus session stats for target date
+                focus_data = focus_overview(target_date)
+
+                dashboard["date_focus"] = {
+                    "date": target_date,
+                    "formatted_date": target_d.strftime("%A, %B %d, %Y"),
+                    "tasks_due": tasks_due,
+                    "tasks_due_count": len(tasks_due),
+                    "tasks_pending_count": len(tasks_pending_due),
+                    "tasks_completed_due_count": len(tasks_completed_due),
+                    "tasks_completed_on_date_count": len(tasks_completed_on_date),
+                    "tasks_completed_on_date": tasks_completed_on_date,
+                    "overdue_count": len(overdue_tasks),
+                    "overdue_tasks": overdue_tasks,
+                    "captured_on_date": captured_on_date,
+                    "captured_count": len(captured_on_date),
+                    "focus_seconds": focus_data.get("focus_seconds_today", 0),
+                    "completed_focus_sessions": focus_data.get("completed_sessions_today", 0),
+                }
+
+        return dashboard
 
 
 # ---- Assistant: preferences and tasks made from chat -------------------------------------------

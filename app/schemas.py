@@ -94,6 +94,8 @@ class InboxItem(BaseModel):
     match_reasons: Optional[List[str]] = None
     outdated: Optional[dict] = None
     capture_meta: Optional[dict] = None
+    content_hash: Optional[str] = None
+    allow_duplicate: Optional[int] = 0
 
     @model_serializer(mode="wrap")
     def _hide_unset_extras(self, handler):

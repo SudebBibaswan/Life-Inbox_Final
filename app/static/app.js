@@ -388,7 +388,15 @@ async function fetchJson(url, options, friendlyError) {
   }
 
   if (!response.ok) {
-    throw new Error(friendlyError);
+    let errorData = null;
+    try {
+      errorData = await response.json();
+    } catch (_) {}
+    const msg = (errorData && (errorData.message || errorData.detail)) || friendlyError;
+    const err = new Error(typeof msg === 'string' ? msg : friendlyError);
+    err.status = response.status;
+    err.data = errorData;
+    throw err;
   }
 
   if (response.status === 204) {
@@ -400,6 +408,83 @@ async function fetchJson(url, options, friendlyError) {
   } catch {
     throw new Error(friendlyError);
   }
+}
+
+function showDuplicateModal(duplicateInfo, onSaveAnyway, onCancel) {
+  const modal = document.getElementById('duplicateModal');
+  if (!modal) return;
+
+  const titleEl = document.getElementById('dupModalTitle');
+  const descEl = document.getElementById('dupModalDesc');
+  const badgeEl = document.getElementById('dupBadge');
+  const dateEl = document.getElementById('dupDate');
+  const snippetEl = document.getElementById('dupSnippet');
+  const openBtn = document.getElementById('dupOpenBtn');
+  const anywayBtn = document.getElementById('dupAnywayBtn');
+  const cancelBtn = document.getElementById('dupCancelBtn');
+
+  const isExact = (duplicateInfo.duplicate_type || 'exact') === 'exact';
+  if (titleEl) titleEl.textContent = isExact ? 'Exact duplicate note detected' : 'Similar note detected';
+  if (descEl) descEl.textContent = isExact
+    ? 'This note already exists in your Life Inbox.'
+    : 'A note very similar to this already exists in your Life Inbox.';
+
+  if (badgeEl) {
+    badgeEl.textContent = isExact ? 'Exact match (100%)' : `Similar match (${Math.round((duplicateInfo.similarity || 0.8) * 100)}%)`;
+    badgeEl.className = 'dup-badge ' + (isExact ? 'exact' : 'near');
+  }
+
+  const match = duplicateInfo.matching_item || {};
+  const rawSnippet = duplicateInfo.matching_item_snippet || match.title || match.raw_text || match.extracted_text || '';
+  if (snippetEl) snippetEl.textContent = rawSnippet || '(Empty note content)';
+
+  const createdIso = duplicateInfo.matching_item_created_at || match.created_at;
+  if (dateEl) {
+    if (createdIso) {
+      try {
+        const d = new Date(createdIso);
+        dateEl.textContent = 'Saved on ' + d.toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
+      } catch (_) {
+        dateEl.textContent = '';
+      }
+    } else {
+      dateEl.textContent = '';
+    }
+  }
+
+  function cleanup() {
+    modal.hidden = true;
+    document.body.classList.remove('gated');
+    openBtn.onclick = null;
+    anywayBtn.onclick = null;
+    cancelBtn.onclick = null;
+  }
+
+  openBtn.onclick = () => {
+    cleanup();
+    const itemId = duplicateInfo.matching_item_id || match.id;
+    if (itemId) {
+      location.hash = '#library';
+      setTimeout(() => {
+        if (typeof selectItem === 'function') selectItem(itemId);
+      }, 100);
+    }
+  };
+
+  anywayBtn.onclick = async () => {
+    cleanup();
+    if (typeof onSaveAnyway === 'function') {
+      await onSaveAnyway();
+    }
+  };
+
+  cancelBtn.onclick = () => {
+    cleanup();
+    if (typeof onCancel === 'function') onCancel();
+  };
+
+  modal.hidden = false;
+  document.body.classList.add('gated');
 }
 
 const SUMMARY_MIN_CHARS = 400;
@@ -468,12 +553,49 @@ async function addNote() {
     );
     await loadLatestAnalysis();
     afterCapture(item);
-  } catch {
-    setStatus(
-      'noteStatus',
-      'We could not save your note. Your text is still here—please try again.',
-      true
-    );
+  } catch (err) {
+    if (err && err.status === 409 && err.data && (err.data.status === 'duplicate_detected' || err.data.duplicate_type)) {
+      setStatus('noteStatus', 'Duplicate note detected. Your text has been preserved.', true);
+      showDuplicateModal(
+        err.data,
+        async () => {
+          try {
+            setButtonBusy('addNoteButton', true, 'Saving…', 'Save note');
+            const item = await fetchJson(
+              '/api/items?save_anyway=true',
+              {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({raw_text: text})
+              },
+              'Unable to save note.'
+            );
+            if (composeNoteText(titleInput.value, textarea.value) === text) {
+              titleInput.value = '';
+              textarea.value = '';
+            }
+            setStatus('noteStatus', 'Note saved as separate entry.');
+            flashButton('addNoteButton', 'Saved ✓', 'Save note');
+            await loadNotes();
+            await loadLatestAnalysis();
+            afterCapture(item);
+          } catch (retryErr) {
+            setStatus('noteStatus', retryErr.message || 'We could not save your note.', true);
+          } finally {
+            setButtonBusy('addNoteButton', false, 'Saving…', 'Save note');
+          }
+        },
+        () => {
+          setStatus('noteStatus', 'Capture cancelled. Your text is still here.');
+        }
+      );
+    } else {
+      setStatus(
+        'noteStatus',
+        'We could not save your note. Your text is still here—please try again.',
+        true
+      );
+    }
   } finally {
     isSavingNote = false;
     const saveButton = document.getElementById('addNoteButton');
@@ -3828,11 +3950,39 @@ function homeDayKey(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
+function getHomeDate() {
+  const params = new URLSearchParams(window.location.search);
+  const d = params.get('home_date');
+  return (d && /^\d{4}-\d{2}-\d{2}$/.test(d)) ? d : null;
+}
+
+function setHomeDate(date) {
+  updateUrl({home_date: date || null});
+  if (date) {
+    const [y, m] = date.split('-').map(Number);
+    homeMonth = new Date(y, m - 1, 1);
+  }
+  loadHomeDashboard();
+}
+
+function formatSelectedDateLong(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric', year: 'numeric'});
+}
+
+function formatSelectedDateShort(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return dt.toLocaleDateString([], {month: 'long', day: 'numeric'});
+}
+
 function renderHomeCalendar(tasks) {
   const grid = document.getElementById('homeCalendarGrid');
   if (!grid) return;
   const year = homeMonth.getFullYear(), month = homeMonth.getMonth();
   const today = new Date(); today.setHours(0, 0, 0, 0);
+  const selectedDate = getHomeDate();
   const monthTasks = new Map();
   tasks.filter(task => task.status === 'open' && task.due_on).forEach(task => {
     const key = String(task.due_on).slice(0, 10);
@@ -3847,8 +3997,9 @@ function renderHomeCalendar(tasks) {
     const intensity = due.length ? Math.min(4, due.length) : 0;
     const classes = ['home-cal-day', `heat-${intensity}`];
     if (+date === +today) classes.push('is-today');
+    if (key === selectedDate) classes.push('is-selected');
     const label = `${date.toLocaleDateString([], {month: 'long', day: 'numeric'})}: ${due.length} open ${due.length === 1 ? 'task' : 'tasks'} due`;
-    cells.push(`<button type="button" class="${classes.join(' ')}" data-date="${key}" aria-label="${esc(label)}" title="${esc(label)}"><span>${day}</span>${due.length ? `<i>${due.length}</i>` : ''}</button>`);
+    cells.push(`<button type="button" class="${classes.join(' ')}" data-date="${key}" aria-label="${esc(label)}" title="${esc(label)}" aria-pressed="${key === selectedDate ? 'true' : 'false'}"><span>${day}</span>${due.length ? `<i>${due.length}</i>` : ''}</button>`);
   }
   while (cells.length % 7) cells.push('<span class="home-cal-blank" aria-hidden="true"></span>');
   grid.innerHTML = cells.join('');
@@ -3856,11 +4007,13 @@ function renderHomeCalendar(tasks) {
   const next = new Date(year, month + 1, 1);
   document.getElementById('homeMonthNext').disabled = next > new Date(today.getFullYear() + HOME_MONTHS_AHEAD, today.getMonth(), 1);
   grid.querySelectorAll('[data-date]').forEach(button => button.addEventListener('click', () => {
-    const due = monthTasks.get(button.dataset.date) || [];
-    const label = new Date(`${button.dataset.date}T12:00:00`).toLocaleDateString([], {month: 'long', day: 'numeric'});
+    const clickedDate = button.dataset.date;
+    const due = monthTasks.get(clickedDate) || [];
+    const label = new Date(`${clickedDate}T12:00:00`).toLocaleDateString([], {month: 'long', day: 'numeric'});
     document.getElementById('homeCalendarHint').textContent = due.length
       ? `${due.length} open ${due.length === 1 ? 'task' : 'tasks'} due ${label}: ${due.slice(0, 2).map(t => t.text).join(' · ')}`
       : `No open tasks due ${label}.`;
+    setHomeDate(clickedDate);
   }));
 }
 
@@ -3871,10 +4024,25 @@ function homeTaskRows(rootId, tasks, emptyText) {
     root.innerHTML = `<p class="home-empty">${esc(emptyText)}</p>`;
     return;
   }
-  root.innerHTML = tasks.slice(0, 4).map(task => {
+  root.innerHTML = tasks.slice(0, 6).map(task => {
+    const isDone = task.status === 'completed';
     const when = task.due_on ? new Date(`${String(task.due_on).slice(0, 10)}T12:00:00`).toLocaleDateString([], {month: 'short', day: 'numeric'}) : 'No date';
     const source = (task.source_item_ids || [])[0];
-    return `<div class="home-task-row" data-task-id="${Number(task.id)}"><span class="home-task-mark" aria-hidden="true"></span><div class="home-task-copy"><a href="#tasks" data-task-ref="${Number(task.id)}" title="Open this task">${esc(task.text || 'Untitled task')}</a>${source ? `<a class="home-task-source" href="#library" data-source-item="${Number(source)}">From note #${Number(source)}</a>` : ''}</div><span class="home-task-date">${esc(when)}</span><button type="button" class="focus-this-task" data-focus-task="${Number(task.id)}">Focus</button></div>`;
+    const priority = task.priority ? `<span class="home-task-priority priority-${esc(task.priority.toLowerCase())}">${esc(task.priority)}</span>` : '';
+    const statusBadge = `<span class="home-task-status status-${esc(task.status)}">${isDone ? 'Completed' : 'Open'}</span>`;
+    return `<div class="home-task-row${isDone ? ' is-done' : ''}" data-task-id="${Number(task.id)}" data-task-status="${esc(task.status || (isDone ? 'completed' : 'open'))}">
+      <button type="button" class="home-task-mark${isDone ? ' is-checked' : ''}" data-task-toggle="${Number(task.id)}" title="${isDone ? 'Reopen task' : 'Mark task complete'}" aria-label="${isDone ? 'Reopen task' : 'Mark task complete'}"></button>
+      <div class="home-task-copy">
+        <div class="home-task-head">
+          <a href="#tasks" data-task-ref="${Number(task.id)}" data-task-status="${esc(task.status || (isDone ? 'completed' : 'open'))}" title="Open this task">${esc(task.text || 'Untitled task')}</a>
+          ${statusBadge}
+          ${priority}
+        </div>
+        ${source ? `<a class="home-task-source" href="#library" data-source-item="${Number(source)}">From note #${Number(source)}</a>` : ''}
+      </div>
+      <span class="home-task-date">${esc(when)}</span>
+      ${!isDone ? `<button type="button" class="focus-this-task" data-focus-task="${Number(task.id)}">Focus</button>` : ''}
+    </div>`;
   }).join('');
 }
 
@@ -4028,9 +4196,12 @@ function renderHomeInsight(data, briefing, heads) {
 async function loadHomeDashboard() {
   if (!document.getElementById('homeDashboard')) return;
   const status = document.getElementById('homeStatus');
+  const selectedDate = getHomeDate();
+  const dashboardUrl = selectedDate ? `/api/dashboard?date=${encodeURIComponent(selectedDate)}` : '/api/dashboard';
+  const focusUrl = selectedDate ? `/api/focus?date=${encodeURIComponent(selectedDate)}` : '/api/focus';
   try {
     const [data, tasks, briefing, attention, heads, parked] = await Promise.all([
-      fetchJson('/api/dashboard', undefined, 'Unable to load your dashboard.'),
+      fetchJson(dashboardUrl, undefined, 'Unable to load your dashboard.'),
       fetchJson('/api/tasks?status=all', undefined, 'Unable to load your tasks.'),
       fetchJson('/api/briefing', undefined, 'Unable to load your focus.'),
       fetchJson('/api/attention', undefined, 'Unable to load upcoming tasks.'),
@@ -4038,17 +4209,90 @@ async function loadHomeDashboard() {
       fetchJson('/api/parking-lot/summary', undefined, 'Unable to load Parking Lot.')
     ]);
     homeTasks = tasks;
-    document.getElementById('homeItemCount').textContent = Number(data.item_count || 0).toLocaleString();
-    document.getElementById('homeOpenCount').textContent = tasks.filter(t => t.status === 'open').length.toLocaleString();
-    document.getElementById('homeDoneCount').textContent = tasks.filter(t => t.status === 'completed').length.toLocaleString();
+
+    const banner = document.getElementById('homeDateFocusBanner');
+    const labelEl = document.getElementById('homeDateFocusLabel');
+    const stat1Label = document.getElementById('homeStat1Label');
+    const stat1Foot = document.getElementById('homeStat1Foot');
+    const stat2Label = document.getElementById('homeStat2Label');
+    const stat2Foot = document.getElementById('homeStat2Foot');
+    const stat3Label = document.getElementById('homeStat3Label');
+    const stat3Foot = document.getElementById('homeStat3Foot');
+    const focusKicker = document.getElementById('homeFocusKicker');
+    const focusTitle = document.getElementById('homeFocusTitle');
+    const upcomingKicker = document.getElementById('homeUpcomingKicker');
+    const upcomingTitle = document.getElementById('homeUpcomingTitle');
+
+    if (selectedDate && data.date_focus) {
+      const df = data.date_focus;
+      if (banner && labelEl) {
+        labelEl.textContent = df.formatted_date || formatSelectedDateLong(selectedDate);
+        banner.hidden = false;
+      }
+      if (stat1Label) stat1Label.textContent = 'Tasks due';
+      document.getElementById('homeItemCount').textContent = Number(df.tasks_due_count || 0).toLocaleString();
+      if (stat1Foot) stat1Foot.innerHTML = `${df.tasks_pending_count || 0} pending · ${df.tasks_completed_due_count || 0} done`;
+
+      if (stat2Label) stat2Label.textContent = 'Pending';
+      document.getElementById('homeOpenCount').textContent = Number(df.tasks_pending_count || 0).toLocaleString();
+      if (stat2Foot) stat2Foot.innerHTML = df.overdue_count ? `<span style="color:#ef4444">${df.overdue_count} overdue from earlier</span>` : 'none overdue';
+
+      if (stat3Label) stat3Label.textContent = 'Completed';
+      document.getElementById('homeDoneCount').textContent = Number(df.tasks_completed_on_date_count || 0).toLocaleString();
+      if (stat3Foot) stat3Foot.innerHTML = 'completed on this day';
+
+      if (focusKicker) focusKicker.textContent = 'DATE FOCUS';
+      if (focusTitle) focusTitle.textContent = `Focus for ${formatSelectedDateShort(selectedDate)}`;
+      homeTaskRows('homeFocus', df.tasks_due || [], 'No tasks scheduled for this day. Enjoy the breathing space.');
+
+      if (df.overdue_tasks && df.overdue_tasks.length > 0) {
+        if (upcomingKicker) upcomingKicker.textContent = 'NEEDS ATTENTION';
+        if (upcomingTitle) upcomingTitle.textContent = 'Overdue from earlier';
+        homeTaskRows('homeUpcoming', df.overdue_tasks, 'No tasks scheduled for this day. Enjoy the breathing space.');
+      } else {
+        if (upcomingKicker) upcomingKicker.textContent = 'SCHEDULED';
+        if (upcomingTitle) upcomingTitle.textContent = 'Other tasks';
+        homeTaskRows('homeUpcoming', [], 'No tasks scheduled for this day. Enjoy the breathing space.');
+      }
+
+      if (df.captured_count > 0) {
+        renderHomeRecent(df.captured_on_date);
+      } else {
+        const root = document.getElementById('homeRecent');
+        if (root) root.innerHTML = '<p class="home-empty">No items captured on this day.</p>';
+      }
+
+      document.getElementById('focusHistory').textContent = `${Math.floor((df.focus_seconds || 0) / 60)} minutes recorded for this day · ${df.completed_focus_sessions || 0} completed session(s)`;
+    } else {
+      if (banner) banner.hidden = true;
+      if (stat1Label) stat1Label.textContent = 'Saved items';
+      document.getElementById('homeItemCount').textContent = Number(data.item_count || 0).toLocaleString();
+      if (stat1Foot) stat1Foot.innerHTML = 'in your Library <i>↗</i>';
+
+      if (stat2Label) stat2Label.textContent = 'Open tasks';
+      document.getElementById('homeOpenCount').textContent = tasks.filter(t => t.status === 'open').length.toLocaleString();
+      if (stat2Foot) stat2Foot.innerHTML = 'ready when you are <i>↗</i>';
+
+      if (stat3Label) stat3Label.textContent = 'Completed';
+      document.getElementById('homeDoneCount').textContent = tasks.filter(t => t.status === 'completed').length.toLocaleString();
+      if (stat3Foot) stat3Foot.innerHTML = 'tasks finished <i>↗</i>';
+
+      if (focusKicker) focusKicker.textContent = 'START HERE';
+      if (focusTitle) focusTitle.textContent = 'Today’s focus';
+      homeTaskRows('homeFocus', briefing.focus || [], 'No tasks need your attention today. Enjoy the space.');
+
+      if (upcomingKicker) upcomingKicker.textContent = 'ON THE HORIZON';
+      if (upcomingTitle) upcomingTitle.textContent = 'Coming up';
+      homeTaskRows('homeUpcoming', attention.upcoming || [], 'Nothing scheduled ahead yet.');
+
+      renderHomeRecent(data.recently_captured || []);
+      await syncFocus();
+    }
+
     const authName = document.getElementById('authUser')?.textContent;
     document.getElementById('homeName').textContent = authName && authName !== 'Checking session…' && authName !== 'Not signed in' ? authName.split(' ')[0] : 'at a glance';
     document.getElementById('homeDate').textContent = new Date().toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric'}).toUpperCase();
-    homeTaskRows('homeFocus', briefing.focus || [], 'No tasks need your attention today. Enjoy the space.');
-    homeTaskRows('homeUpcoming', attention.upcoming || [], 'Nothing scheduled ahead yet.');
-    renderHomeRecent(data.recently_captured || []);
     renderParkingPreview(parked);
-    await syncFocus();
     renderHomeInsight(data, briefing, heads);
     renderHomeCalendar(tasks);
     const topics = document.getElementById('homeTopics');
@@ -4059,6 +4303,7 @@ async function loadHomeDashboard() {
   }
 }
 
+document.getElementById('homeDateFocusClear')?.addEventListener('click', () => setHomeDate(null));
 document.getElementById('homeMonthPrev')?.addEventListener('click', () => { homeMonth = new Date(homeMonth.getFullYear(), homeMonth.getMonth() - 1, 1); renderHomeCalendar(homeTasks); });
 document.getElementById('homeMonthNext')?.addEventListener('click', () => { homeMonth = new Date(homeMonth.getFullYear(), homeMonth.getMonth() + 1, 1); renderHomeCalendar(homeTasks); });
 document.getElementById('homeCaptureForm')?.addEventListener('submit', async event => {
@@ -4075,10 +4320,49 @@ document.getElementById('homeCaptureForm')?.addEventListener('submit', async eve
     await afterCapture(item);
     await loadHomeDashboard();
   } catch (error) {
-    setStatus('homeStatus', error.message || 'We could not save your note. Your text is still here.', true);
+    if (error && error.status === 409 && error.data && (error.data.status === 'duplicate_detected' || error.data.duplicate_type)) {
+      setStatus('homeStatus', 'Duplicate note detected. Your text has been preserved.', true);
+      showDuplicateModal(
+        error.data,
+        async () => {
+          try {
+            button.disabled = true;
+            const item = await fetchJson('/api/items?save_anyway=true', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({raw_text: text})}, 'Unable to save this note.');
+            field.value = '';
+            setStatus('homeStatus', 'Saved as separate note in Library.');
+            await afterCapture(item);
+            await loadHomeDashboard();
+          } catch (e) {
+            setStatus('homeStatus', e.message || 'Could not save note.', true);
+          } finally {
+            button.disabled = false;
+          }
+        },
+        () => {
+          setStatus('homeStatus', 'Capture cancelled. Text preserved.');
+        }
+      );
+    } else {
+      setStatus('homeStatus', error.message || 'We could not save your note. Your text is still here.', true);
+    }
   } finally { button.disabled = false; }
 });
-document.getElementById('homeDashboard')?.addEventListener('click', event => {
+document.getElementById('homeDashboard')?.addEventListener('click', async event => {
+  const taskToggle = event.target.closest('[data-task-toggle]');
+  if (taskToggle) {
+    event.preventDefault();
+    const taskId = Number(taskToggle.dataset.taskToggle);
+    const row = taskToggle.closest('.home-task-row');
+    const isDone = row?.classList.contains('is-done');
+    try {
+      const endpoint = isDone ? `/api/tasks/${taskId}/reopen` : `/api/tasks/${taskId}/complete`;
+      await fetchJson(endpoint, {method: 'POST'}, 'Could not update task.');
+      await loadHomeDashboard();
+    } catch (err) {
+      setStatus('homeStatus', err.message || 'Could not update task.', true);
+    }
+    return;
+  }
   const noteLink = event.target.closest('a[data-item-id], a[data-source-item]');
   if (noteLink && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.button === 0) {
     event.preventDefault();
@@ -4088,22 +4372,93 @@ document.getElementById('homeDashboard')?.addEventListener('click', event => {
   }
   const taskLink = event.target.closest('a[data-task-ref]');
   if (taskLink && !event.metaKey && !event.ctrlKey && !event.shiftKey && event.button === 0) {
-    try { sessionStorage.setItem('lifeInboxFocusTask', taskLink.dataset.taskRef); } catch (_) { /* the task list still opens */ }
+    const taskId = taskLink.dataset.taskRef;
+    let status = taskLink.dataset.taskStatus;
+    if (!status && Array.isArray(homeTasks)) {
+      const found = homeTasks.find(t => String(t.id) === String(taskId));
+      if (found) status = found.status;
+    }
+    status = status || 'open';
+    try {
+      sessionStorage.setItem('lifeInboxFocusTask', taskId);
+      sessionStorage.setItem('lifeInboxFocusTaskStatus', status);
+    } catch (_) { /* the task list still opens */ }
+
+    const taskFilter = document.getElementById('taskStatusFilter');
+    if (taskFilter) {
+      taskFilter.value = status;
+    }
+    updateUrl({task_status: status});
+    if (window.paintTaskTabs) window.paintTaskTabs();
   }
 });
+
+document.getElementById('homeStat2')?.addEventListener('click', () => {
+  const taskFilter = document.getElementById('taskStatusFilter');
+  if (taskFilter) taskFilter.value = 'open';
+  updateUrl({task_status: 'open'});
+  if (window.paintTaskTabs) window.paintTaskTabs();
+  loadTasks({quiet: true});
+});
+document.getElementById('homeStat3')?.addEventListener('click', () => {
+  const taskFilter = document.getElementById('taskStatusFilter');
+  if (taskFilter) taskFilter.value = 'completed';
+  updateUrl({task_status: 'completed'});
+  if (window.paintTaskTabs) window.paintTaskTabs();
+  loadTasks({quiet: true});
+});
+document.getElementById('homeUpcomingLink')?.addEventListener('click', () => {
+  const taskFilter = document.getElementById('taskStatusFilter');
+  if (taskFilter) taskFilter.value = 'all';
+  updateUrl({task_status: 'all'});
+  if (window.paintTaskTabs) window.paintTaskTabs();
+  loadTasks({quiet: true});
+});
+
+window.addEventListener('popstate', () => { if (location.hash === '#home' || !location.hash) loadHomeDashboard(); });
 window.addEventListener('hashchange', () => { if (location.hash === '#home' || !location.hash) loadHomeDashboard(); });
-window.addEventListener('hashchange', () => {
+window.addEventListener('hashchange', async () => {
   if (location.hash !== '#tasks') return;
   let id = null;
-  try { id = sessionStorage.getItem('lifeInboxFocusTask'); sessionStorage.removeItem('lifeInboxFocusTask'); } catch (_) { /* no stored focus */ }
+  let status = null;
+  try {
+    id = sessionStorage.getItem('lifeInboxFocusTask');
+    sessionStorage.removeItem('lifeInboxFocusTask');
+    status = sessionStorage.getItem('lifeInboxFocusTaskStatus');
+    sessionStorage.removeItem('lifeInboxFocusTaskStatus');
+  } catch (_) { /* no stored focus */ }
   if (!id) return;
+
+  if (!status && Array.isArray(homeTasks)) {
+    const found = homeTasks.find(t => String(t.id) === String(id));
+    if (found) status = found.status;
+  }
+  if (!status) {
+    try {
+      const all = await fetchJson('/api/tasks?status=all');
+      const found = (all || []).find(t => String(t.id) === String(id));
+      if (found) status = found.status;
+    } catch (_) {}
+  }
+  status = status || 'open';
+
+  const taskFilter = document.getElementById('taskStatusFilter');
+  if (taskFilter && taskFilter.value !== status) {
+    taskFilter.value = status;
+    updateUrl({task_status: status});
+    if (window.paintTaskTabs) window.paintTaskTabs();
+  }
+  await loadTasks({quiet: true});
+
   setTimeout(() => {
     const task = document.querySelector(`#tasks .task[data-task-id="${Number(id)}"]`);
     if (!task) return;
     task.tabIndex = -1;
     task.scrollIntoView({behavior: 'smooth', block: 'center'});
     task.focus({preventScroll: true});
-  }, 120);
+    task.classList.add('is-focused-target');
+    setTimeout(() => task.classList.remove('is-focused-target'), 2000);
+  }, 100);
 });
 document.addEventListener('auth:user', () => { if (location.hash === '#home' || !location.hash) loadHomeDashboard(); });
 

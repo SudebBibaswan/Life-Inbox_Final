@@ -159,7 +159,11 @@
           <div>
             <p class="home-eyebrow" id="homeDate"></p>
             <h1 id="t-home">Your day, <span id="homeName">at a glance</span></h1>
-            <p class="home-subtitle">A calm place to see what matters and keep moving.</p>
+            <div id="homeDateFocusBanner" class="home-date-focus-banner" hidden>
+              <span class="home-date-focus-indicator">Showing <strong id="homeDateFocusLabel"></strong></span>
+              <button type="button" id="homeDateFocusClear" class="home-date-focus-clear" aria-label="Clear date filter">Clear date</button>
+            </div>
+            <p class="home-subtitle" id="homeSubtitle">A calm place to see what matters and keep moving.</p>
           </div>
           <button type="button" class="home-capture-cta" onclick="location.hash='#capture'">＋ Capture something</button>
         </header>
@@ -188,17 +192,17 @@
           </aside>
           <div class="home-content">
             <section class="home-stats" aria-label="Your inbox at a glance">
-              <a class="home-stat" href="#library"><span class="home-stat-label">Saved items</span><strong id="homeItemCount">—</strong><span class="home-stat-foot">in your Library <i>↗</i></span></a>
-              <a class="home-stat" href="#tasks"><span class="home-stat-label">Open tasks</span><strong id="homeOpenCount">—</strong><span class="home-stat-foot">ready when you are <i>↗</i></span></a>
-              <a class="home-stat" href="#tasks"><span class="home-stat-label">Completed</span><strong id="homeDoneCount">—</strong><span class="home-stat-foot">tasks finished <i>↗</i></span></a>
+              <a class="home-stat" href="#library" id="homeStat1"><span class="home-stat-label" id="homeStat1Label">Saved items</span><strong id="homeItemCount">—</strong><span class="home-stat-foot" id="homeStat1Foot">in your Library <i>↗</i></span></a>
+              <a class="home-stat" href="#tasks" id="homeStat2"><span class="home-stat-label" id="homeStat2Label">Open tasks</span><strong id="homeOpenCount">—</strong><span class="home-stat-foot" id="homeStat2Foot">ready when you are <i>↗</i></span></a>
+              <a class="home-stat" href="#tasks" id="homeStat3"><span class="home-stat-label" id="homeStat3Label">Completed</span><strong id="homeDoneCount">—</strong><span class="home-stat-foot" id="homeStat3Foot">tasks finished <i>↗</i></span></a>
             </section>
             <div class="home-content-grid">
               <section class="home-card home-task-card">
-                <div class="home-card-head"><div><p class="home-kicker">START HERE</p><h2>Today’s focus</h2></div><a href="#today" class="home-small-link">View Today ↗</a></div>
+                <div class="home-card-head"><div><p class="home-kicker" id="homeFocusKicker">START HERE</p><h2 id="homeFocusTitle">Today’s focus</h2></div><a href="#today" class="home-small-link" id="homeFocusLink">View Today ↗</a></div>
                 <div id="homeFocus" class="home-task-list"><p class="home-empty">Loading your focus…</p></div>
               </section>
               <section class="home-card home-task-card">
-                <div class="home-card-head"><div><p class="home-kicker">ON THE HORIZON</p><h2>Coming up</h2></div><a href="#tasks" class="home-small-link">All tasks ↗</a></div>
+                <div class="home-card-head"><div><p class="home-kicker" id="homeUpcomingKicker">ON THE HORIZON</p><h2 id="homeUpcomingTitle">Coming up</h2></div><a href="#tasks" class="home-small-link" id="homeUpcomingLink">All tasks ↗</a></div>
                 <div id="homeUpcoming" class="home-task-list"><p class="home-empty">Loading upcoming tasks…</p></div>
               </section>
               <section class="home-card parking-card">
@@ -807,6 +811,38 @@
         <span>Continue with Google</span>
       </a>
       <button type="button" class="ghost gate-close" id="gateClose" hidden>Not now</button>
+    </div>
+  </div>
+
+  <!-- Duplicate note prevention dialog -->
+  <div class="gate" id="duplicateModal" hidden role="dialog" aria-modal="true" aria-labelledby="dupModalTitle">
+    <div class="gate-card dup-card">
+      <div class="dup-header">
+        <div class="dup-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+            <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+          </svg>
+        </div>
+        <div>
+          <h2 id="dupModalTitle">Duplicate note detected</h2>
+          <p class="dup-desc" id="dupModalDesc">An identical or very similar note already exists in your Life Inbox.</p>
+        </div>
+      </div>
+      
+      <div class="dup-match-box">
+        <div class="dup-match-meta">
+          <span class="dup-badge" id="dupBadge">Exact match</span>
+          <span class="dup-date" id="dupDate"></span>
+        </div>
+        <div class="dup-snippet" id="dupSnippet"></div>
+      </div>
+
+      <div class="dup-actions">
+        <button type="button" class="btn primary dup-open-btn" id="dupOpenBtn">Open existing note</button>
+        <button type="button" class="btn ghost dup-anyway-btn" id="dupAnywayBtn">Save as separate note anyway</button>
+        <button type="button" class="btn ghost dup-cancel-btn" id="dupCancelBtn">Cancel</button>
+      </div>
     </div>
   </div>
 
