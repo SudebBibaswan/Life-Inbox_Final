@@ -6488,3 +6488,34 @@ html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-wo
 .cop-quick .cop-chip { width: auto; max-width: 100%; text-align: left; }
 /* a list in an answer ("1. … 2. …") keeps its line breaks */
 .cop-reply .cop-text { white-space: pre-line; }
+
+/* ======================================================================
+   Home: a bigger headline and a smaller writing box. The floor grid and its horizon glow now follow the bottom of the box
+   (hero_words.js measures it into --hp-floor), so they stay attached whatever the box size.
+   ====================================================================== */
+#view-capture { max-width: 760px; }
+#view-capture .view-head { margin-bottom: 30px; }
+#view-capture .view-head h1 { font-size: clamp(40px, 4.2vw, 64px); font-weight: 650; letter-spacing: -0.04em; line-height: 1.06; margin-bottom: 14px; }
+#view-capture .view-head p { font-size: 16px; }
+#view-capture .composer { padding: 10px 14px 10px; border-radius: 22px; }
+#view-capture .composer .mode-panel.is-active { min-height: 218px; }
+#view-capture .composer textarea { min-height: 62px; font-size: 15.5px; }
+#view-capture .note-title-input { font-size: 17px; padding: 6px 4px 8px; }
+#view-capture .composer-foot { margin-top: 6px; }
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after { top: var(--hp-floor, 380px); }
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before {
+  background-image:
+    radial-gradient(ellipse 48% 28% at 28% 0%, rgba(92, 112, 255, 0.25), transparent 70%),
+    radial-gradient(ellipse 46% 26% at 74% 0%, rgba(182, 94, 255, 0.22), transparent 70%),
+    radial-gradient(ellipse 36% 20% at 50% 0%, rgba(124, 206, 255, 0.1), transparent 72%),
+    radial-gradient(ellipse 32% 54% at 11% 46%, rgba(70, 104, 255, 0.28), transparent 74%),
+    radial-gradient(ellipse 32% 54% at 89% 52%, rgba(176, 90, 255, 0.28), transparent 74%),
+    radial-gradient(ellipse 46% 60px at 50% calc(var(--hp-floor, 380px) + 150px), rgba(130, 108, 250, 0.13), transparent 80%);
+}
+@media (max-width: 720px) { #view-capture { max-width: none; } #view-capture .view-head h1 { font-size: 36px; } }
+/* The drop areas (PDF, image) are a little slimmer, so every capture type fits the same smaller box */
+#view-capture .composer .drop-zone:not(.dz-link):not(.dz-compact) { padding: 6px 12px; gap: 2px; }
+#view-capture .composer .drop-zone:not(.dz-link):not(.dz-compact) .dz-icon { width: 32px; height: 32px; border-radius: 10px; margin-bottom: 0; }
+#view-capture .composer .mode-panel.is-active { min-height: 222px; }
+/* the line under the headline, a little smaller */
+#view-capture .view-head p { font-size: 14px; }

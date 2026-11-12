@@ -23,6 +23,23 @@
     return entry;
   });
   if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { slots.forEach(fit); });
+  // The headline is sized with the window, so the slots are re-measured when it changes
+  let refitTimer = 0;
+  window.addEventListener('resize', function () { clearTimeout(refitTimer); refitTimer = setTimeout(function () { slots.forEach(fit); }, 120); });
+  // The floor grid starts exactly where the writing box ends, whatever size the box is
+  const view = document.getElementById('view-capture');
+  const box = view && view.querySelector('.composer');
+  function placeFloor() {
+    if (!view || !box || view.hidden) return;
+    const z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1;
+    const bottom = (box.getBoundingClientRect().bottom - view.getBoundingClientRect().top) / z;
+    view.style.setProperty('--hp-floor', Math.round(bottom + 5) + 'px');
+  }
+  if (box && window.ResizeObserver) new ResizeObserver(placeFloor).observe(box);
+  window.addEventListener('resize', placeFloor);
+  window.addEventListener('hashchange', function () { setTimeout(placeFloor, 60); });
+  document.fonts && document.fonts.ready && document.fonts.ready.then(placeFloor);
+  placeFloor();
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (reduced || !slots.length) return;
 
