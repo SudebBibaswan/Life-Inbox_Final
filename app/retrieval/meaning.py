@@ -85,6 +85,10 @@ _GROUPS = [
     "present gift",
     "party celebration function",
     "wedding marriage shaadi",
+    "owner owns own owned responsible responsibility responsibilities handles handle handled lead leads charge assigned accountable",
+    "blocked blocking blocker blockers blocks stuck stalled",
+    "feedback review reviews comment comments opinion suggestion suggestions input",
+    "decision decided decide choose chose chosen pick picked select selected",
 ]
 
 _STEM_SUFFIXES = ("ingly", "edly", "ing", "ed", "es", "s", "ly")

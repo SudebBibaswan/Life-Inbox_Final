@@ -811,6 +811,7 @@ class AskResponse(BaseModel):
     cache_hit: Optional[bool] = None
     decision_route: Optional[str] = None
     budget_trimmed: Optional[int] = None
+    validation: Optional[dict] = None  # what the claim check kept and removed
 
 
 class SavedPlaceUpsert(BaseModel):

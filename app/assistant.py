@@ -242,6 +242,10 @@ def detect_intent(message: str, history: Optional[list[dict]] = None) -> Optiona
         return "greeting"
     if chat_intent in {"MEMORY_RECALL", "PERSON_QUERY", "FOLLOW_UP"}:
         return "memory_question"
+    if chat_intent in {"GENERAL_KNOWLEDGE", "GENERAL_CONVERSATION"} or _QUESTION.search(m):
+        # Safety net: if the person's own notes talk about this, answer from them, not from general chat.
+        if _library_mentions(m):
+            return "memory_question"
     if chat_intent == "GENERAL_KNOWLEDGE":
         return "general_knowledge"
     if chat_intent == "GENERAL_CONVERSATION":
@@ -249,6 +253,27 @@ def detect_intent(message: str, history: Optional[list[dict]] = None) -> Optiona
     if _QUESTION.search(m):
         return "general_conversation"
     return "other"
+
+
+_GENERAL_ASK_WORDS = frozenset("explain tell describe give example simple words short define meaning".split())
+
+
+def _library_mentions(message: str) -> bool:
+    """Do the person's own notes talk about what this message asks? (owner-scoped, no model)"""
+    try:
+        from app.retrieval.meaning import significant_tokens
+        from app.retrieval.search import search_passages
+        from app.services.citations import has_substantive_overlap
+
+        terms = [t for t in significant_tokens(message) if t not in _GENERAL_ASK_WORDS]
+        if not terms:
+            return False
+        for row in search_passages(message, limit=3, min_score=0.25):
+            if has_substantive_overlap(" ".join(terms), f"{row.passage.title} {row.passage.passage}"):
+                return True
+    except Exception:
+        return False
+    return False
 
 
 def _classify_with_small_model(message: str) -> str:

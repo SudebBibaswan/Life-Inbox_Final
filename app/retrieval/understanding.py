@@ -20,6 +20,32 @@ _MEMORY_CUES = re.compile(r"\b(?:notes?|library|tasks?|to-?dos?|reminders?|topic
 _PERSON_REFERENCE = re.compile(r"\b(?:with|about|from|to|for)\s+[a-z][\w'-]{1,40}\b", re.I)
 
 
+# Plain general-knowledge phrasing: these may be answered without the Library.
+_GENERAL_MARKER = re.compile(
+    r"\b(?:in general|generally speaking|capital of|meaning of|definition of|how (?:do|does|did) [^?]{1,60} work|"
+    r"explain|translate|spell|convert|difference between|synonym|antonym|formula for)\b",
+    re.I,
+)
+_COMMON_CAPITALS = frozenset(
+    "I I'm I'll I've I'd Life Inbox English Hindi Monday Tuesday Wednesday Thursday Friday Saturday Sunday January "
+    "February March April May June July August September October November December Google Python Java Linux "
+    "India Europe Asia America Africa".split()
+)
+_BRAND_LIKE = re.compile(r"\b(?:[A-Z][a-z]+[A-Z][A-Za-z0-9]*|[A-Z]{2,}[a-z][A-Za-z0-9]*|[A-Za-z]+OS|[A-Z]{3,})\b")
+
+
+def names_something_personal(text: str) -> bool:
+    """True when the question names a person, project or product that may only exist in the person's own notes.
+
+    Mid-sentence capitalised words ("Priya", "SQLite") and brand-like words ("ChaiOS", "EntropyAI") count.
+    This only decides *where a question is sent* (the Library first); it never answers anything.
+    """
+    if _BRAND_LIKE.search(text) and any(m.group(0) not in _COMMON_CAPITALS for m in _BRAND_LIKE.finditer(text)):
+        return True
+    words = re.findall(r"[A-Za-z][\w'-]*", text)
+    return any(w[0].isupper() and w not in _COMMON_CAPITALS and len(w) > 1 for w in words[1:])
+
+
 def classify_chat_intent(question: str, history: list[dict] | None = None) -> str:
     """Pick a chat route without reusing capture/organizer categories."""
     text = (question or "").strip()
@@ -36,9 +62,13 @@ def classify_chat_intent(question: str, history: list[dict] | None = None) -> st
         return "PERSON_QUERY"
     if re.search(r"\b(?:rahul|ankit|nisha|dev)\b", lowered):
         return "PERSON_QUERY"
+    personal = names_something_personal(text) and not _GENERAL_MARKER.search(text)
     if _GENERAL_KNOWLEDGE.search(text) and not re.search(r"\b(?:my|our|saved|inbox)\b", lowered):
-        return "GENERAL_KNOWLEDGE"
-    if re.match(r"^\s*(?:what|why|how|who|when|where|did|do|does|can|could|would|should)\b", text, re.I):
+        # "What is ChaiOS?" is about the person's own project, not the world: look in the Library, never guess.
+        return "MEMORY_RECALL" if personal else "GENERAL_KNOWLEDGE"
+    if re.match(r"^\s*(?:what|why|how|who|when|where|did|do|does|can|could|would|should|have|has|had|was|were)\b", text, re.I):
+        if personal or re.match(r"^\s*(?:did|do|does|have|has|had|was|were)\b", text, re.I) or re.search(r"\b(?:we|our|us)\b", lowered):
+            return "MEMORY_RECALL"
         return "GENERAL_CONVERSATION"
     return "AMBIGUOUS_QUERY"
 

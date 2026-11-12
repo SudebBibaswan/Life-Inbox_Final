@@ -1155,6 +1155,25 @@ def _attendance_only_guard(
     return None
 
 
+def _check_claims(synthesized: dict, ranked, question: str, history) -> dict:
+    """Keep only the sentences of the model's answer that the cited notes support (see claim_validator)."""
+    from app.services.claim_validator import validate_answer
+
+    cited = {c["item_id"] for c in synthesized["citations"]}
+    evidence = [f"{row.passage.title} {row.passage.source_text or row.passage.passage}"
+                for row in ranked if row.passage.item_id in cited]
+    evidence += [c.get("excerpt") or "" for c in synthesized["citations"]]
+    history_text = " ".join(str(turn.get("text") or "") for turn in (history or [])[-4:])
+    result = validate_answer(synthesized["answer"], evidence, question=question, history_text=history_text)
+    info = {"checked": True, "kept": result.kept, "removed": result.removed}
+    if not result.accepted:
+        return {"rejected": True, "validation": info}
+    confidence = synthesized["confidence"]
+    if result.removed and confidence == "high":
+        confidence = "medium"  # part of the answer had to be dropped
+    return {"answer": result.answer, "confidence": confidence, "validation": info}
+
+
 def _answer_from(
     question,
     ranked,
@@ -1200,6 +1219,7 @@ def _answer_from(
         has_active_chat_context=bool(history or memory_summary),
     )
 
+    validation_note = None
     if gate.use_llm:
         try:
             meta: dict[str, Any] = {}
@@ -1230,17 +1250,22 @@ def _answer_from(
                         "decision_route": meta.get("decision_route"),
                         "budget_trimmed": meta.get("budget_trimmed"),
                     }
-                return {
-                    "question": question,
-                    "answer": synthesized["answer"],
-                    "confidence": synthesized["confidence"],
-                    "citations": synthesized["citations"],
-                    "answer_kind": "model_generated",
-                    "mode": "llm_grounded",
-                    "cache_hit": meta.get("cache_hit"),
-                    "decision_route": meta.get("decision_route"),
-                    "budget_trimmed": meta.get("budget_trimmed"),
-                }
+                checked = _check_claims(synthesized, ranked, question, history)
+                if not checked.get("rejected"):
+                    return {
+                        "question": question,
+                        "answer": checked["answer"],
+                        "confidence": checked["confidence"],
+                        "citations": synthesized["citations"],
+                        "answer_kind": "model_generated",
+                        "mode": "llm_grounded",
+                        "validation": checked["validation"],
+                        "cache_hit": meta.get("cache_hit"),
+                        "decision_route": meta.get("decision_route"),
+                        "budget_trimmed": meta.get("budget_trimmed"),
+                    }
+                # Nothing in the model's answer is supported by the notes it cited: do not show it.
+                validation_note = {**checked["validation"], "model_answer_rejected": True}
         except Exception:
             logger.exception(
                 "Ask My Inbox LLM synthesis failed; using extractive fallback"
@@ -1263,7 +1288,10 @@ def _answer_from(
             "answer_kind": "grounded_summary",
             "mode": "extractive_fallback",
             "decision_route": gate.route,
+            **({"validation": validation_note} if validation_note else {}),
         }
     out = _extractive_payload(question, ranked, citations, query_plan, structured_rels=structured_rels)
     out.setdefault("decision_route", gate.route)
+    if validation_note:
+        out["validation"] = validation_note
     return out
