@@ -3,6 +3,9 @@ __pycache__/
 *.py[cod]
 .env
 data/*.db
+data/*.db-journal
+data/*.db-wal
+data/*.db-shm
 data/uploads/
 .DS_Store
 data/eval_results.json

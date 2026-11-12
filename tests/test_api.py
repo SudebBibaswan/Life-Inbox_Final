@@ -72,15 +72,106 @@ def test_home_page_loads(client):
     assert 'id="themeToggle"' in response.text
 
 
+def test_appearance_theme_is_owner_persisted_and_applied_without_refresh(client):
+    initial = client.get("/api/theme")
+    assert initial.status_code == 200
+    assert initial.json() == {"theme": "classic", "mode": "dark"}
+
+    cosmic = client.put("/api/theme", json={"theme": "cosmic", "mode": "light"})
+    assert cosmic.status_code == 200
+    assert cosmic.json() == {"theme": "cosmic", "mode": "dark"}
+    assert client.get("/api/theme").json() == cosmic.json()
+    assert 'data-workspace-theme="cosmic"' in client.get("/").text
+
+    cutie = client.put("/api/theme", json={"theme": "cutie", "mode": "dark"})
+    assert cutie.status_code == 200
+    assert cutie.json() == {"theme": "cutie", "mode": "light"}
+    assert 'data-workspace-theme="cutie"' in client.get("/").text
+    assert 'data-theme="light"' in client.get("/").text
+
+    classic = client.put("/api/theme", json={"theme": "classic", "mode": "light"})
+    assert classic.status_code == 200
+    assert classic.json() == {"theme": "classic", "mode": "light"}
+    assert 'data-workspace-theme="classic"' in client.get("/").text
+    assert 'data-color-mode="light"' in client.get("/").text
+
+
+def test_appearance_theme_rejects_unknown_fields_and_theme(client):
+    assert client.put("/api/theme", json={"theme": "neon", "mode": "dark"}).status_code == 422
+    assert client.put("/api/theme", json={"theme": "classic", "mode": "dark", "owner_user_id": 99}).status_code == 422
+
+
+def test_appearance_theme_is_isolated_between_signed_in_users(client):
+    assert client.post("/api/auth/dev-login", json={"email": "theme-one@example.com"}).status_code == 200
+    assert client.put("/api/theme", json={"theme": "cosmic", "mode": "dark"}).status_code == 200
+    assert client.post("/api/auth/dev-login", json={"email": "theme-two@example.com"}).status_code == 200
+    assert client.get("/api/theme").json() == {"theme": "classic", "mode": "dark"}
+    assert client.put("/api/theme", json={"theme": "cutie", "mode": "light"}).status_code == 200
+    assert client.post("/api/auth/dev-login", json={"email": "theme-one@example.com"}).status_code == 200
+    assert client.get("/api/theme").json() == {"theme": "cosmic", "mode": "dark"}
+
+
+def test_home_data_endpoints_use_lean_owner_scoped_payloads(client):
+    from sqlalchemy import event
+    from app import database as db
+
+    note = client.post("/api/items", json={"raw_text": "Home performance fixture: prepare the quarterly review."})
+    assert note.status_code == 200, note.text
+    item_id = note.json()["id"]
+    task = client.post(f"/api/items/{item_id}/task", json={
+        "text": "Prepare the quarterly review", "priority": "High", "due_on": "2026-11-20",
+    })
+    assert task.status_code == 200, task.text
+
+    statements = []
+    def count_query(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(statement)
+    event.listen(db.engine, "before_cursor_execute", count_query)
+    try:
+        workload_response = client.get("/api/home/workload")
+    finally:
+        event.remove(db.engine, "before_cursor_execute", count_query)
+    assert workload_response.status_code == 200, workload_response.text
+    workload = workload_response.json()
+    assert [row["id"] for row in workload["tasks"]] == [task.json()["id"]]
+    assert workload["tasks"][0]["source_item_ids"] == [item_id]
+    assert "sources" not in workload["tasks"][0]
+    assert len(statements) <= 6, f"Home workload regressed to {len(statements)} SQL statements"
+
+    with db.engine.connect() as connection:
+        task_plan = " ".join(str(row[-1]) for row in connection.exec_driver_sql(
+            "EXPLAIN QUERY PLAN SELECT id FROM tasks WHERE owner_user_id = ? AND status = 'open' AND due_on < ?",
+            (client.get("/api/auth/me").json()["id"], "2026-11-20"),
+        ))
+        item_plan = " ".join(str(row[-1]) for row in connection.exec_driver_sql(
+            "EXPLAIN QUERY PLAN SELECT id FROM inbox_items WHERE owner_user_id = ? ORDER BY created_at DESC LIMIT 5",
+            (client.get("/api/auth/me").json()["id"],),
+        ))
+    assert "ix_tasks_owner_status_due" in task_plan, task_plan
+    assert "ix_inbox_items_owner_created" in item_plan, item_plan
+
+    summary_response = client.get("/api/home/summary?date=2026-11-20")
+    assert summary_response.status_code == 200, summary_response.text
+    summary = summary_response.json()
+    assert summary["date_focus"]["tasks_due_count"] == 1
+    assert summary["date_focus"]["captured_count"] == 0
+    assert all("extracted_text" not in item and "classification" not in item for item in summary["recently_captured"])
+
+
 @pytest.mark.parametrize(
     ("path", "content_type", "expected_content"),
     [
         ("/static/styles.css", "text/css", ".shell"),
+        ("/static/themes.css", "text/css", "cosmic-sky"),
         ("/static/app.js", "javascript", "async function addNote()"),
+        ("/static/themes.js", "javascript", "LIFE_INBOX_THEME_ASSETS"),
         ("/static/nav.js", "javascript", "VIEWS"),
         ("/static/delight.js", "javascript", "lifeInboxToast"),
         ("/static/logo.svg", "image/svg+xml", "Life Inbox"),
         ("/static/favicon.svg", "image/svg+xml", "Life Inbox"),
+        ("/static/assets/themes/cutie/teddy-waving.svg", "image/svg+xml", "<svg"),
+        ("/static/assets/themes/cutie/doraemon-slot.svg", "image/svg+xml", "data-asset-slot=\"doraemon\""),
+        ("/static/assets/themes/cutie/shinchan-slot.svg", "image/svg+xml", "data-asset-slot=\"shinchan\""),
         ("/static/fonts/inter-latin-var.woff2", "font/woff2", ""),
     ],
 )
@@ -573,6 +664,30 @@ def test_analyze_uses_deterministic_fallback_without_openai_key(client):
         },
         "mode": "fallback_no_api_call",
     }
+
+
+def test_saved_note_offers_multiple_confirmable_task_proposals(client):
+    note = client.post(
+        "/api/items",
+        json={"raw_text": (
+            "I'm working on the Campus Launch project. I promised Aarav that I would send him the vendor comparison by Monday. "
+            "I'm waiting for Zoya to share the venue quotations. The prototype review is blocked until the quotations arrive."
+        )},
+    ).json()
+
+    assert client.post("/api/analyze?only_new=true").status_code == 200
+    groups = client.get("/api/proposals").json()
+    group = next(group for group in groups if note["id"] in group["item_ids"])
+    tasks = group["tasks"]
+    texts = [task["text"].lower() for task in tasks]
+
+    assert any("vendor comparison" in text for text in texts)
+    assert any("follow up with zoya for venue quotations" in text for text in texts)
+
+    chosen = next(task for task in tasks if "follow up with zoya" in task["text"].lower())
+    created = client.post("/api/proposals/accept", json={"task_ids": [chosen["id"]]}).json()
+    assert [task["text"] for task in created] == [chosen["text"]]
+    assert client.get("/api/tasks?status=open").json()[0]["source_item_ids"] == [note["id"]]
 
 
 def test_successful_analysis_persists_run_and_item_insight(client):

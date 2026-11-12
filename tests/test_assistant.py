@@ -127,6 +127,21 @@ def test_tentative_plan_suggests_a_task(client):
     assert "Rahul" in reply["understood"]["names"] and "Jaipur" in reply["understood"]["names"]
 
 
+def test_blocker_answer_uses_the_blocking_sentences_not_an_unrelated_note_intro(client):
+    client.post("/api/items", json={"raw_text": (
+        "I'm working on the Campus Launch project. I promised Aarav that I would send him the vendor comparison by Monday. "
+        "I'm waiting for Zoya to share the venue quotations. We decided to go with a hybrid launch because it balances reach and cost. "
+        "The prototype review is blocked until the quotations arrive."
+    )})
+
+    reply = say(client, "What is blocking my Campus Launch project?")
+
+    assert reply["intent"]["kind"] == "blockers"
+    assert "prototype review is blocked until the quotations arrive" in reply["reply"].lower()
+    assert "waiting for zoya to share the venue quotations" in reply["reply"].lower()
+    assert "promised aarav" not in reply["reply"].lower()
+
+
 def test_preference_is_asked_then_remembered_and_forgettable(client):
     asked = say(client, "Keep my daily plan to three tasks max")
     assert asked["intent"]["kind"] == "preference" and "every day" in asked["reply"].lower()
@@ -177,7 +192,7 @@ def test_memory_question_answers_with_sources_and_a_route(client):
     assert reply["intent"]["kind"] == "memory_question" and reply["mode"] == "answer"
     assert reply["answer"]["citations"]
     assert reply["route"]["name"] == "rules" and reply["route"]["ms"] >= 0
-    assert reply["template"] == {"name": "memory_answer", "version": 2}
+    assert reply["template"] == {"name": "memory_answer", "version": 5}
 
 
 def _mock_openai(monkeypatch, replies, seen=None):
@@ -317,10 +332,33 @@ def test_chat_cannot_change_app_settings(client):
 
 
 def test_greetings_get_a_short_how_to_not_a_save_prompt(client):
-    for hello in ("hey", "Hi!", "thanks"):
+    for hello in ("hey", "Hi!", "thanks", "hello bro how are you?", "what can you do?", "Hi cutie patootie"):
         reply = say(client, hello)
         assert reply["intent"]["kind"] == "greeting" and reply["mode"] == "info"
-        assert reply["options"] == [] and "Remind me" in reply["reply"]
+        assert reply["options"] == [] and "Remind me" in reply["reply"] and "✨" in reply["reply"]
+
+
+def test_chat_explains_its_own_library_tasks_organize_and_today_sections(client):
+    expected = {
+        "What does Library contain?": "raw notes and thoughts",
+        "What does Tasks contain?": "actions you have confirmed",
+        "What does Organize do?": "potential actions",
+        "What does Today contain?": "attention view",
+    }
+    for question, phrase in expected.items():
+        reply = say(client, question)
+        assert reply["intent"]["kind"] == "product_guide"
+        assert phrase in reply["reply"].lower()
+
+
+def test_chat_routes_plural_task_count_to_live_task_records(client):
+    source = client.post("/api/items", json={"raw_text": "Task source"}).json()
+    client.post(f"/api/items/{source['id']}/task", json={"text": "Send the report"})
+
+    reply = say(client, "How many tasks")
+
+    assert reply["intent"]["kind"] == "memory_question"
+    assert reply["answer"]["answer"] == "You have 1 confirmed task: 1 open and 0 completed."
 
 
 def test_task_sources_are_named_by_the_notes_first_line_and_stay_private(client):

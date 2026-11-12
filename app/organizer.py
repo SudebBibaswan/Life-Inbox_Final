@@ -188,6 +188,26 @@ def _split_action_tasks(text: str, note_id: int, priority: str) -> list[dict]:
                     "when": _extract_timing(chunk) or _extract_timing(text),
                 }
             )
+            continue
+        # A wait is not somebody else's task. It is a useful, optional
+        # follow-up for the note owner, so phrase it that way before proposing
+        # it for confirmation.
+        waiting = re.search(
+            r"\b(?:i(?:'m| am)?\s+)?waiting\s+(?:on|for)\s+([A-Z][\w'-]+)\s+to\s+(?:send|share|provide|deliver)\s+(?:the\s+)?(.+)",
+            chunk,
+            re.I,
+        )
+        if waiting:
+            person = waiting.group(1)
+            deliverable = waiting.group(2).strip(" .")
+            todos.append(
+                {
+                    "task": f"Follow up with {person} for {deliverable}",
+                    "priority": priority_for_text(chunk),
+                    "source_note_ids": [note_id],
+                    "when": _extract_timing(chunk) or _extract_timing(text),
+                }
+            )
     if not todos and any(marker in text.lower() for marker in action_markers):
         todos.append(
             {
@@ -261,32 +281,112 @@ def analyze_inbox_with_openai(notes: list[dict], custom_topics=()) -> dict:
     if not llm.available():
         return validate_analysis_result(fallback_analyze(notes, custom_topics), notes)
 
-    try:
-        compact_notes = [{"id": n["id"], "text": n["text"]} for n in notes]
-        user_topics_rule = (
-            "\n   The person created these topics themselves; use them, exactly as written, for every note that clearly belongs: "
-            + ", ".join(json.dumps(t) for t in custom_topics)
-            + "."
-            if custom_topics
-            else ""
+    import hashlib
+    import app.database as db
+    from app.services.ai_cache import library_state_version, normalize_cache_text
+    from app.services.ai_decision_gate import AIDecisionGate
+    from app.services.ai_orchestrator import AIOrchestrator
+    from app.services.extraction import context_summary
+    from app.services.token_budget import fit_text_to_tokens, get_budget, pack_prompt_context
+
+    budget = get_budget("organize")
+    owner_id = db.get_current_owner_id()
+    per_note_cap = max(80, min(320, max(120, budget.context // max(1, len(notes)))))
+
+    compact_notes: list[dict] = []
+    cache_digest_items: list[dict] = []
+    for n in notes:
+        fitted_text, _ = fit_text_to_tokens(n.get("text") or "", per_note_cap)
+        compact: dict = {"id": n["id"], "text": fitted_text}
+        if (
+            n.get("classification")
+            and not n["classification"].get("is_stale")
+            and n["classification"].get("primary_type")
+        ):
+            compact["capture_intent_context"] = {
+                "primary_type": n["classification"].get("primary_type"),
+                "secondary_types": n["classification"].get("secondary_types", []),
+                "user_corrected": n["classification"].get("user_corrected", False),
+                "notice": "Meaning metadata only. Apply existing task approval rules; original text is evidence.",
+            }
+        extracted = context_summary(n.get("extraction"))
+        if extracted:
+            compact["extracted_context"] = {
+                "notice": "Source-linked suggestions only; apply existing task approval rules.",
+                "data": extracted,
+            }
+        compact_notes.append(compact)
+        cache_digest_items.append(
+            {
+                "id": n["id"],
+                "sha": hashlib.sha256(normalize_cache_text(n.get("text")).encode("utf-8")).hexdigest()[:16],
+                "upd": n.get("updated_at") or "",
+            }
         )
 
-        prompt, template = render(
+    sorted_topics = sorted({str(t).strip() for t in (custom_topics or ()) if str(t).strip()}, key=str.lower)
+    user_topics_rule = (
+        "\n   The person created these topics themselves; use them, exactly as written, for every note that clearly belongs: "
+        + ", ".join(json.dumps(t) for t in custom_topics)
+        + "."
+        if custom_topics
+        else ""
+    )
+
+    packed = pack_prompt_context(
+        "organize",
+        query=user_topics_rule,
+        evidence_items=[json.dumps(c, ensure_ascii=False) for c in compact_notes],
+        budget=budget,
+    )
+    packed_notes = compact_notes[: max(1, packed.included_passages)]
+
+    def _build():
+        return render(
             "organize",
             user_topics_rule=user_topics_rule,
-            notes=json.dumps(compact_notes, ensure_ascii=False),
+            notes=json.dumps(packed_notes, ensure_ascii=False),
         )
-        prompt = prepare("organize", prompt, template=template, items=len(notes), preview=f"{len(notes)} notes to organize")
 
-        result = extract_json_object(llm.complete(prompt, model=MODEL))
+    def _parse(raw: str) -> dict:
+        result = extract_json_object(raw)
         result["mode"] = llm.provider() or "openai"
         return validate_analysis_result(result, notes)
 
-    except Exception:
-        logger.exception("AI analysis failed; using deterministic fallback")
-        fallback = fallback_analyze(notes, custom_topics)
-        fallback["mode"] = "fallback_after_api_error"
-        return validate_analysis_result(fallback, notes)
+    def _fallback(reason: str) -> dict:
+        fb = fallback_analyze(notes, custom_topics)
+        fb["mode"] = f"fallback_{reason}" if reason == "quota_exceeded" else "fallback_after_api_error"
+        return validate_analysis_result(fb, notes)
+
+    gate = AIDecisionGate.for_text_operation(
+        "organize",
+        has_work=bool(compact_notes),
+        llm_available=llm.available(),
+    )
+    res = AIOrchestrator.execute(
+        feature="organize",
+        prompt_template="organize",
+        prompt_version="v2",
+        owner_user_id=owner_id,
+        request_type="sync",
+        gate_result=gate,
+        cache_input={"notes": cache_digest_items, "topics": sorted_topics},
+        source_version=library_state_version(owner_id) if owner_id is not None else "anon",
+        budget_context=packed,
+        build_prompt=_build,
+        parse_fn=_parse,
+        fallback_fn=_fallback,
+        redact=True,
+        redact_items=len(packed_notes),
+        preview=f"{len(packed_notes)} notes to organize",
+        max_attempts=1,
+        model_override=MODEL,
+    )
+    if res.ok and isinstance(res.data, dict):
+        return res.data
+    if isinstance(res.data, dict):
+        return res.data
+    return validate_analysis_result(fallback_analyze(notes, custom_topics), notes)
 
 
 def notes_to_send(notes: list[dict], previous: dict | None) -> list[dict]:
@@ -322,48 +422,84 @@ def merge_with_previous(previous: dict, fresh: dict, notes: list[dict]) -> dict:
     }
 
 
-_SUGGESTION_CACHE: dict = {}
-
-
 def suggest_topics_with_openai(notes: list[dict], existing_names, limit: int = 4):
     """Ask the model which themes run through the inbox that are not topics yet.
 
-    Returns [{"name", "item_ids"}], or None when there is no key, too little to go on, or the call
-    fails (the caller then uses the local word-count suggestions). The answer is cached until the
-    notes change, so opening Organize never costs a call twice."""
+    Uses owner-scoped persistent SHA-256 content caching so repeated views cost zero AI calls,
+    and edits of identical text length never serve stale suggestions."""
     if len(notes) < 4 or not llm.available():
         return None
+
+    import hashlib
+    import app.database as db
+    from app.services.ai_cache import normalize_cache_text
+    from app.services.ai_decision_gate import AIDecisionGate
+    from app.services.ai_orchestrator import AIOrchestrator
+    from app.services.token_budget import pack_prompt_context
+
     existing = sorted({str(n).strip() for n in existing_names if str(n).strip()}, key=str.lower)
-    fingerprint = (tuple((n["id"], len(n.get("text") or "")) for n in notes), tuple(existing))
-    if fingerprint in _SUGGESTION_CACHE:
-        return _SUGGESTION_CACHE[fingerprint]
-    try:
-        compact = [{"id": n["id"], "text": (n.get("text") or "")[:400]} for n in notes]
-        prompt, template = render(
+    compact = [{"id": n["id"], "text": (n.get("text") or "")[:400]} for n in notes]
+    digest = [
+        (
+            n["id"],
+            hashlib.sha256(normalize_cache_text(n.get("text")).encode("utf-8")).hexdigest()[:16],
+        )
+        for n in notes
+    ]
+    packed = pack_prompt_context(
+        "topic_suggest",
+        query=", ".join(existing),
+        evidence_items=[json.dumps(c, ensure_ascii=False) for c in compact],
+    )
+    packed_compact = compact[: max(4, packed.included_passages)]
+    valid_ids = {n["id"] for n in notes}
+    taken = {e.lower() for e in existing}
+
+    def _build():
+        return render(
             "topic_suggest",
             limit=str(limit),
             existing=json.dumps(existing, ensure_ascii=False),
-            notes=json.dumps(compact, ensure_ascii=False),
+            notes=json.dumps(packed_compact, ensure_ascii=False),
         )
-        prompt = prepare("topics", prompt, template=template, items=len(compact), preview=f"{len(compact)} short note excerpts")
-        data = extract_json_object(llm.complete(prompt, model=MODEL))
-        valid_ids = {n["id"] for n in notes}
-        taken = {e.lower() for e in existing}
+
+    def _parse(raw: str) -> list[dict]:
+        data = extract_json_object(raw)
         out = []
+        local_taken = set(taken)
         for entry in data.get("suggestions", []):
             name = str(entry.get("name", "")).strip()[:40]
             ids = sorted({i for i in entry.get("note_ids", []) if i in valid_ids})
-            if name and name.lower() not in taken and len(ids) >= 3:
+            if name and name.lower() not in local_taken and len(ids) >= 3:
                 out.append({"name": name, "item_ids": ids})
-                taken.add(name.lower())
-        out = out[:limit]
-    except Exception:
-        logger.exception("AI topic suggestions failed; using local suggestions")
-        return None
-    if len(_SUGGESTION_CACHE) > 64:
-        _SUGGESTION_CACHE.clear()
-    _SUGGESTION_CACHE[fingerprint] = out
-    return out
+                local_taken.add(name.lower())
+        return out[:limit]
+
+    owner_id = db.get_current_owner_id()
+    res = AIOrchestrator.execute(
+        feature="topic_suggest",
+        prompt_template="topic_suggest",
+        prompt_version="v1",
+        owner_user_id=owner_id,
+        request_type="sync",
+        gate_result=AIDecisionGate.for_text_operation(
+            "topic_suggest",
+            has_work=len(notes) >= 4,
+            llm_available=llm.available(),
+        ),
+        cache_input={"notes": digest, "existing": existing, "limit": int(limit)},
+        budget_context=packed,
+        build_prompt=_build,
+        parse_fn=_parse,
+        redact=True,
+        redact_items=len(packed_compact),
+        preview=f"{len(packed_compact)} short note excerpts",
+        max_attempts=1,
+        model_override=MODEL,
+    )
+    if res.ok and isinstance(res.data, list):
+        return res.data
+    return None
 
 
 MIN_SUMMARY_CHARS = 400
@@ -406,18 +542,61 @@ def summarize_locally(text: str, max_points: int = 3) -> str:
 
 
 def summarize_with_openai(text: str, title: str | None = None) -> str | None:
-    """Three short bullets from the model, or None if there is no key or the call fails."""
+    """Three short bullets from the model, or None if there is no key, quota exceeded, or failure."""
     if not llm.available():
         return None
-    try:
-        prompt, template = render("summary", title=title or "(none)", text=text[:12000])
-        prompt = prepare("summary", prompt, template=template, items=1, preview=f"1 note: {(title or text)[:80]}")
-        lines = [ln.strip() for ln in llm.complete(prompt, model=MODEL).splitlines() if ln.strip().startswith("-")]
-        cleaned = [ln[:200] for ln in lines][:4]
-        return "\n".join(cleaned) or None
-    except Exception:
-        logger.exception("AI summary failed; using the local summary")
+
+    import hashlib
+    import app.database as db
+    from app.services.ai_cache import normalize_cache_text
+    from app.services.ai_decision_gate import AIDecisionGate
+    from app.services.ai_orchestrator import AIOrchestrator
+    from app.services.token_budget import fit_text_to_tokens, get_budget, pack_prompt_context
+
+    budget = get_budget("summary")
+    fitted_text, _ = fit_text_to_tokens((text or "")[:12000], budget.context)
+    if not fitted_text:
         return None
+    packed = pack_prompt_context("summary", query=title or "(none)", evidence_items=[fitted_text], budget=budget)
+    text_hash = hashlib.sha256(normalize_cache_text(text).encode("utf-8")).hexdigest()[:24]
+    title_hash = hashlib.sha256(normalize_cache_text(title or "").encode("utf-8")).hexdigest()[:12]
+
+    def _build():
+        return render("summary", title=title or "(none)", text=fitted_text)
+
+    def _parse(raw: str) -> str:
+        lines = [ln.strip() for ln in str(raw or "").splitlines() if ln.strip().startswith("-")]
+        cleaned = [ln[:200] for ln in lines][:4]
+        out = "\n".join(cleaned)
+        if not out:
+            raise ValueError("empty_summary")
+        return out
+
+    owner_id = db.get_current_owner_id()
+    res = AIOrchestrator.execute(
+        feature="summary",
+        prompt_template="summary",
+        prompt_version="v1",
+        owner_user_id=owner_id,
+        request_type="sync",
+        gate_result=AIDecisionGate.for_text_operation(
+            "summary",
+            has_work=bool(fitted_text),
+            llm_available=llm.available(),
+        ),
+        cache_input={"title": title_hash, "text": text_hash},
+        budget_context=packed,
+        build_prompt=_build,
+        parse_fn=_parse,
+        redact=True,
+        redact_items=1,
+        preview=f"1 note: {(title or text)[:80]}",
+        max_attempts=1,
+        model_override=MODEL,
+    )
+    if res.ok and isinstance(res.data, str) and res.data.strip():
+        return res.data
+    return None
 
 
 def summarize_text(text: str, title: str | None = None) -> str:

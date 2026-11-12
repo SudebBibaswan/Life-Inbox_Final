@@ -238,6 +238,28 @@ def load(owner_id: int, *, refresh: bool = False) -> dict:
                 concise_title=item.title or "Demo item", priority="Medium", topic_id=topic.id,
                 tags_json=json.dumps(["demo", "india"]), rationale="Deterministic demo workspace assignment.",
                 user_topic_id=topic.id, user_priority=None, user_tags_json=None, needs_review=0, updated_at=stamp))
+        # Organize reads the persisted analysis contract, not only ItemInsight rows.
+        # Keep this deterministic showcase payload schema-valid so it renders without
+        # asking an AI provider to re-analyze the seeded inbox.
+        priorities = ("High", "Medium", "Low")
+        buckets = []
+        priority_view = {priority: [] for priority in priorities}
+        for topic_name in topics:
+            note_rows = []
+            for index, item in enumerate(items):
+                if item_specs[index]["topic"] != topic_name:
+                    continue
+                priority = priorities[index % len(priorities)]
+                note = {"id": item.id, "title": item.title or "Demo item", "priority": priority,
+                        "tags": ["demo", "india"], "rationale": "Deterministic showcase assignment."}
+                note_rows.append(note)
+                priority_view[priority].append({"id": item.id, "title": item.title or "Demo item"})
+            if note_rows:
+                buckets.append({"name": topic_name, "notes": note_rows})
+        analysis.result_json = json.dumps({
+            "buckets": buckets, "todos": [], "priority_view": priority_view,
+            "mode": "fallback_no_api_call", "inbox_fingerprint": __import__("app.database", fromlist=["compute_inbox_fingerprint"]).compute_inbox_fingerprint(session),
+        })
         tasks = []
         for index, (text, offset, priority, status) in enumerate(_task_specs(today)):
             due = (today + timedelta(days=offset)).isoformat() if offset is not None else None

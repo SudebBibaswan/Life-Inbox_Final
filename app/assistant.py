@@ -35,7 +35,7 @@ INTENT_LABELS = {
     "memory_question": "Memory question",
     "preference": "Preference",
     "delete_request": "Not allowed from chat",
-    "other": "Note to self",
+    "other": "Conversation",
     "greeting": "Hello",
     "plan_day": "Plan my day",
     "overall_status": "Overall status",
@@ -43,6 +43,9 @@ INTENT_LABELS = {
     "explain": "Why",
     "already_saved": "Already saved",
     "feeling": "How you feel",
+    "general_conversation": "Conversation",
+    "general_knowledge": "General question",
+    "product_guide": "How Life Inbox works",
 }
 _PLAN_DAY = re.compile(
     r"\b(plan (?:my|the|out my) day|plan (?:for )?today|today'?s plan|what should i (?:do|work on) today|my day plan|what'?s due|what is due|due this week|due today|due tomorrow|tasks? (?:due|pending|open)|open tasks?|pending tasks?|what(?:'s| is) on my schedule|schedule tomorrow|schedule today)\b", re.I
@@ -55,9 +58,24 @@ _STOPPING = re.compile(
 )
 _WHY = re.compile(r"^\s*why\b.*\b(suggest\w*|recommend\w*|remind\w*|show\w*|tell\w*|contact\w*|call\w*)\b", re.I)
 _GREETING = re.compile(r"^\s*(hi+|hey+|hello+|yo|namaste|thanks|thank you|ok(?:ay)?|good (?:morning|evening|night))\b[\s!.?]*$", re.I)
+_SOCIAL = re.compile(r"^\s*(?:hi+|hey+|hello+|yo|hello bro|hey bro)?[\s,!.?]*(?:bro[\s,!.?]*)?(?:how are you|how(?:'s| is) it going|what(?:'s| is) up|sup)\b[\s!.?]*$", re.I)
+_HELP_REQUEST = re.compile(r"^\s*(?:help|what can you do|how (?:do i|can i) use (?:this|life inbox)|how does (?:this|life inbox) work)\??\s*$", re.I)
+_PRODUCT_GUIDE = re.compile(
+    r"\b(?:what(?:'s| is| does)|how (?:does|do)|tell me about|explain|where (?:do|does))\b"
+    r".{0,80}\b(?:library|tasks?|topics?|organize|organise|today|calendar|priorit(?:y|ies)|ask)\b",
+    re.I,
+)
+_CASUAL_GREETING = re.compile(r"^\s*(?:hi+|hey+|hello+|yo)\b(?:\s+[\w'-]+){0,4}\s*[!.?]*$", re.I)
 HELP = (
-    "Hi! Ask me about your notes, or tell me what to do: "
-    "“Remind me to call the bank tomorrow”, “Move the insurance renewal to Friday”."
+    "Hey! I’m doing well—powered by tidy notes and tiny jokes. "
+    "Ask about your Library or Tasks, or say “Remind me to call the bank tomorrow” "
+    "or “Move the insurance renewal to Friday.”"
+)
+
+HELP = (
+    "Hey you \u2728 I’m doing well—powered by tidy notes, tiny jokes, and a little extra charm. "
+    "Ask about your Library or Tasks, or say “Remind me to call the bank tomorrow” "
+    "or “Move the insurance renewal to Friday.”"
 )
 
 _WORDS = {"one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10}
@@ -181,10 +199,10 @@ def _count_from(text: str) -> Optional[int]:
     return int(token) if token.isdigit() else _WORDS[token]
 
 
-def detect_intent(message: str) -> Optional[str]:
+def detect_intent(message: str, history: Optional[list[dict]] = None) -> Optional[str]:
     """Rules first. None means "can't tell", and a small model may be asked."""
     m = message.strip()
-    if _GREETING.match(m):
+    if _GREETING.match(m) or _SOCIAL.match(m) or _HELP_REQUEST.match(m) or _CASUAL_GREETING.match(m):
         return "greeting"
     if _ALREADY.search(m) and not _QUESTION.search(m):
         return "already_saved"
@@ -200,6 +218,8 @@ def detect_intent(message: str) -> Optional[str]:
         return "plan_day"
     if _STOPPING.search(m) and re.match(r"^\s*(what|who|why|which|how)", m, re.I):
         return "blockers"
+    if _PRODUCT_GUIDE.search(m):
+        return "product_guide"
     if _WHY.match(m):
         return "explain"
     if _CREATE.match(m) or _CREATE_INSIDE.search(m):
@@ -214,19 +234,66 @@ def detect_intent(message: str) -> Optional[str]:
         return "aspiration"
     if _TENTATIVE.search(m):
         return "tentative_plan"
-    if _QUESTION.search(m):
+    # Capture labels are not chat intent. Using the capture classifier here
+    # made natural questions look like aspirations or notes-to-self.
+    from app.retrieval.understanding import classify_chat_intent
+    chat_intent = classify_chat_intent(m, history)
+    if chat_intent == "GREETING":
+        return "greeting"
+    if chat_intent in {"MEMORY_RECALL", "PERSON_QUERY", "FOLLOW_UP"}:
         return "memory_question"
-    return None
+    if chat_intent == "GENERAL_KNOWLEDGE":
+        return "general_knowledge"
+    if chat_intent == "GENERAL_CONVERSATION":
+        return "general_conversation"
+    if _QUESTION.search(m):
+        return "general_conversation"
+    return "other"
 
 
 def _classify_with_small_model(message: str) -> str:
+    from app import database as db
     from app import llm
-    from app.privacy import prepare
+    from app.services.ai_cache import normalize_cache_text
+    from app.services.ai_decision_gate import AIDecisionGate
+    from app.services.ai_orchestrator import AIOrchestrator
+    from app.services.token_budget import pack_prompt_context
 
-    prompt, template = render("intent_classify", message=message[:500])
-    prompt = prepare("assistant", prompt, template=template, items=1, preview=message)
-    parsed = extract_json_object(llm.complete(prompt, timeout=30))
-    kind = parsed.get("intent") if isinstance(parsed, dict) else None
+    packed = pack_prompt_context("intent_classify", query=message[:500])
+    gate = AIDecisionGate.for_assistant_intent(
+        message,
+        rule_matched=False,
+        llm_available=llm.available(),
+    )
+    owner_id = db.get_current_owner_id()
+
+    def _build():
+        return render("intent_classify", message=packed.query)
+
+    def _parse(raw: str) -> str:
+        parsed = extract_json_object(raw)
+        kind = parsed.get("intent") if isinstance(parsed, dict) else None
+        return kind if kind in INTENT_LABELS and kind != "delete_request" else "other"
+
+    res = AIOrchestrator.execute(
+        feature="intent_classify",
+        prompt_template="intent_classify",
+        prompt_version="v2",
+        owner_user_id=owner_id,
+        request_type="sync",
+        gate_result=gate,
+        cache_input={"msg": normalize_cache_text(message[:500])},
+        budget_context=packed,
+        build_prompt=_build,
+        parse_fn=_parse,
+        fallback_fn=lambda _reason: "other",
+        redact=True,
+        redact_items=1,
+        preview=message,
+        max_attempts=1,
+        timeout_seconds=30.0,
+    )
+    kind = res.data if isinstance(res.data, str) else None
     return kind if kind in INTENT_LABELS and kind != "delete_request" else "other"
 
 
@@ -380,25 +447,43 @@ def _reply(kind: str, mode: str, text: str, **extra) -> dict:
     }
 
 
-def handle_message(message: str, history: list[dict], *, preferences: list[dict], open_tasks: list[dict]) -> dict:
+def handle_message(
+    message: str,
+    history: list[dict],
+    *,
+    preferences: list[dict],
+    open_tasks: list[dict],
+    chat_id: Optional[int] = None,
+) -> dict:
     """Understand one message. Never changes anything."""
+    from app import database as db
+    from app.services.conversation_memory import ConversationMemoryService
+
     started = time.perf_counter()
     message = message.strip()[:500]
-    history = (history or [])[-6:]
+    owner_id = db.get_current_owner_id()
+    if owner_id is not None and (chat_id is not None or history):
+        mem = ConversationMemoryService.build_context(
+            owner_user_id=owner_id,
+            chat_id=chat_id,
+            history=history,
+            recent_limit=6,
+        )
+        history = mem["recent_turns"]
+    else:
+        history = (history or [])[-6:]
     route = {"name": "rules", "reason": "Plain wording the rules understand. No model used."}
 
-    kind = detect_intent(message)
+    kind = detect_intent(message, history)
+    if kind in {None, "other"}:
+        from app.retrieval.understanding import is_memory_follow_up
+        if is_memory_follow_up(message, history):
+            kind = "memory_question"
     from app import llm
 
-    if kind is None and llm.available():
-        try:
-            kind = _classify_with_small_model(message)
-            route = {"name": "small_model", "reason": "Wording the rules could not place."}
-        except Exception:
-            kind = None
     kind = kind or "other"
 
-    result = _handle(kind, message, history, preferences, open_tasks, route)
+    result = _handle(kind, message, history, preferences, open_tasks, route, chat_id=chat_id)
     route = result.pop("_route", route)
     route["ms"] = round((time.perf_counter() - started) * 1000)
     from app.privacy import estimate_cost, take_sent_chars
@@ -412,7 +497,7 @@ def handle_message(message: str, history: list[dict], *, preferences: list[dict]
     except Exception:
         logger.warning("Could not record the route log.", exc_info=True)
     # The context budget: how much is ever sent, whichever route answers.
-    route["budget"] = {"history_turns": 6, "chars_per_turn": 300, "evidence_passages": 5, "evidence_chars": 6000}
+    route["budget"] = {"history_turns": 3, "chars_per_turn": 180, "evidence_passages": 3, "evidence_chars": 2200}
     result["route"] = route
     result["understood"] = {
         "intent": INTENT_LABELS[kind],
@@ -427,9 +512,68 @@ def handle_message(message: str, history: list[dict], *, preferences: list[dict]
     return result
 
 
-def _handle(kind, message, history, preferences, open_tasks, route) -> dict:
+def _general_chat_reply(message: str, kind: str) -> str:
+    """One compact local-model call for non-personal chat, with a safe local fallback."""
+    from app import llm
+
+    fallback = (
+        "I’m Life Inbox—part memory sidekick, part task wrangler. Ask me about what you saved, or tell me what you’d like to sort out."
+        if kind == "general_conversation"
+        else "I can answer general questions when Phi-3 is available. Right now, try asking me about your saved notes or tasks."
+    )
+    if not llm.available():
+        return fallback + " \u2728"
+    prompt = (
+        "Your name is Life Inbox; never claim another name. You are a friendly, expressive personal assistant. Answer this ordinary chat question directly in at most two short sentences. "
+        "Use one or two fitting emojis naturally. Be playfully flirty and lightly funny only when the user is casual and receptive; keep it sweet, never sexual, pushy, possessive, or distracting. "
+        "Do not claim to have looked at the user's notes and do not offer to save anything. "
+        "If it needs current factual information you do not have, say so plainly.\n\nUser: " + message[:500]
+    )
+    try:
+        reply = str(llm.complete(prompt, timeout=12) or "").strip()
+        return reply[:700] if reply else fallback
+    except Exception:
+        return fallback
+
+
+def _playful_unknown_reply(message: str) -> str:
+    """Keep affectionate small talk expressive even without a model round-trip."""
+    if re.search(r"\b(?:cutie|cute|babe|baby|sweetheart|darling|love|patootie|handsome|pretty)\b", message, re.I):
+        return "Aww, you’re making my little notification lights blush 😳✨ What are we getting into, cutie?"
+    return "I’m listening, lovely ✨ Give me one more little clue and I’ll be right there with you 😉"
+
+
+def _handle(
+    kind,
+    message,
+    history,
+    preferences,
+    open_tasks,
+    route,
+    *,
+    chat_id: Optional[int] = None,
+) -> dict:
     if kind == "greeting":
         return _reply(kind, "info", HELP)
+
+    if kind in {"general_conversation", "general_knowledge"}:
+        return _reply(kind, "info", _general_chat_reply(message, kind))
+
+    if kind == "product_guide":
+        from app.retrieval.ask import product_guide_payload
+
+        guide = product_guide_payload(message)
+        return _reply(kind, "answer", guide["answer"], answer=guide)
+
+    if kind == "other":
+        return _reply(kind, "info", _playful_unknown_reply(message))
+
+    if False:  # Legacy fallback retained below solely to minimise this edit.
+        return _reply(
+            kind,
+            "info",
+            "I’m not fully sure what you mean yet—could you say a little more? I can chat, search your Library, and help with Tasks without turning every message into a note.",
+        )
 
     if kind in ("plan_day", "overall_status", "blockers", "explain"):
         from app import database as db
@@ -548,9 +692,10 @@ def _handle(kind, message, history, preferences, open_tasks, route) -> dict:
             return _reply(kind, "clarify", parsed.error_message or "That date doesn't exist. Which date did you mean?", resolved=resolved)
         if parsed is None or parsed.due_date is None:
             return _reply(kind, "clarify", f"What date should I move “{task['text']}” to?", resolved=resolved)
+        due_label = f"{parsed.due_date.strftime('%a')} {parsed.due_date.day} {parsed.due_date.strftime('%b')}"
         return _reply(
             kind, "proposal",
-            f"Move “{task['text']}” to {parsed.due_date.strftime('%a %-d %b')}?",
+            f"Move “{task['text']}” to {due_label}?",
             proposal={
                 "type": "reschedule", "task_id": task["id"], "text": task["text"],
                 "timing_text": phrase, "due_on": parsed.normalized_iso,
@@ -561,17 +706,12 @@ def _handle(kind, message, history, preferences, open_tasks, route) -> dict:
     if kind == "memory_question":
         from app.retrieval.ask import build_grounded_answer
 
-        question = message
-        if re.search(r"\b(he|she|it|they|them|that|this|there|him|her)\b", message, re.I):
-            # "What did he say about it?" is searched together with what was just talked about.
-            earlier = [t["text"] for t in history if t.get("role") == "user"]
-            if earlier:
-                question = f"{message} {earlier[-1]}"[:500]
         answer = build_grounded_answer(
-            question,
+            message,
             history=history,
             preferences=preferences,
             active_tasks=open_tasks,
+            chat_id=chat_id,
         )
         answer["question"] = message
         route_out = (
@@ -680,12 +820,22 @@ def apply_proposal(proposal: dict) -> dict:
         })
 
     if kind == "save_note":
-        item = db.add_item_to_db(proposal["text"])
-        back = db.get_item_from_db(item["id"])
-        return verified({
-            "status": "done", "reply": "Saved as a note.", "item_id": item["id"],
-            "saved_check": {"ok": back is not None and back["raw_text"] == proposal["text"]},
-        })
+        try:
+            item = db.add_item_to_db(proposal["text"])
+            back = db.get_item_from_db(item["id"])
+            return verified({
+                "status": "done", "reply": "Saved as a note.", "item_id": item["id"],
+                "saved_check": {"ok": back is not None and back["raw_text"] == proposal["text"]},
+            })
+        except db.DuplicateItemError as exc:
+            existing = exc.existing_item
+            return {
+                "status": "done",
+                "already_done": True,
+                "reply": "That note is already saved in your inbox.",
+                "item_id": existing.get("id"),
+                "saved_check": {"ok": existing is not None},
+            }
 
     raise ValueError("Unknown proposal type")
 

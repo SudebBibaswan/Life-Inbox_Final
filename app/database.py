@@ -21,6 +21,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     create_engine,
+    delete,
     event,
     func,
     or_,
@@ -57,7 +58,7 @@ AUTO_CREATE_TABLES = os.getenv(
 
 def _connect_args(database_url: str) -> dict:
     if database_url.startswith("sqlite"):
-        return {"check_same_thread": False}
+        return {"check_same_thread": False, "timeout": 15.0}
     return {}
 
 
@@ -78,6 +79,7 @@ def _enable_sqlite_foreign_keys(dbapi_connection, connection_record):
     if dbapi_connection.__class__.__module__.startswith("sqlite3"):
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA busy_timeout=15000")
         cursor.close()
 
 
@@ -98,7 +100,7 @@ DEFAULT_OWNER_EMAIL = "local@life-inbox.local"
 
 
 class DuplicateItemError(Exception):
-    """Raised when saving an item that duplicates an existing item owned by the same user."""
+    """Raised when saving an item that duplicates or conflicts with an existing item owned by the same user."""
 
     def __init__(
         self,
@@ -106,11 +108,45 @@ class DuplicateItemError(Exception):
         existing_item: dict,
         duplicate_type: str = "exact",
         similarity: float = 1.0,
+        *,
+        assessment_category: Optional[str] = None,
+        candidate_items: Optional[list[dict]] = None,
+        explanation: Optional[str] = None,
+        conflict_details: Optional[dict] = None,
+        matching_entities: Optional[list[str]] = None,
     ):
         super().__init__(message)
         self.existing_item = existing_item
         self.duplicate_type = duplicate_type
         self.similarity = similarity
+        self.assessment_category = assessment_category or (
+            "EXACT_DUPLICATE"
+            if duplicate_type == "exact"
+            else ("SEMANTIC_DUPLICATE" if duplicate_type == "semantic" else "NEAR_DUPLICATE")
+        )
+        self.candidate_items = candidate_items or ([existing_item] if existing_item else [])
+        self.explanation = explanation or message
+        self.conflict_details = conflict_details
+        self.matching_entities = matching_entities or []
+
+
+class DuplicateTaskError(Exception):
+    """Raised when creating a task that semantically duplicates an existing active or proposed task."""
+
+    def __init__(
+        self,
+        message: str,
+        matching_task: dict,
+        *,
+        assessment_category: str = "POSSIBLE_TASK_DUPLICATE",
+        similarity: float = 0.85,
+        explanation: Optional[str] = None,
+    ):
+        super().__init__(message)
+        self.matching_task = matching_task
+        self.assessment_category = assessment_category
+        self.similarity = similarity
+        self.explanation = explanation or message
 
 
 def _iso_to_local_date(stamp: Optional[str], tz=None) -> Optional[date]:
@@ -150,7 +186,17 @@ class UserRecord(Base):
 
 class InboxItemRecord(Base):
     __tablename__ = "inbox_items"
-    __table_args__ = {"sqlite_autoincrement": True}
+    __table_args__ = (
+        Index("ix_inbox_items_owner_created", "owner_user_id", "created_at"),
+        Index(
+            "uq_inbox_items_owner_content_hash",
+            "owner_user_id",
+            "content_hash",
+            unique=True,
+            sqlite_where=text("content_hash IS NOT NULL AND allow_duplicate = 0"),
+        ),
+        {"sqlite_autoincrement": True},
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     item_type = Column(Text, nullable=False)
@@ -178,6 +224,161 @@ class InboxItemRecord(Base):
     updated_at = Column(Text, nullable=True)
 
 
+class CaptureClassificationRecord(Base):
+    """One current derived classification; user corrections are stored separately."""
+    __tablename__ = "capture_classifications"
+    item_id = Column(Integer, ForeignKey("inbox_items.id", ondelete="CASCADE"), primary_key=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    source_version = Column(Text, nullable=False)
+    source_modified_at = Column(Text, nullable=True)
+    classification_version = Column(Integer, nullable=False, default=1, server_default="1")
+    status = Column(Text, nullable=False)
+    result_json = Column(Text, nullable=True)
+    result_source_version = Column(Text, nullable=True)
+    override_json = Column(Text, nullable=True)
+    override_source_version = Column(Text, nullable=True)
+    corrected_at = Column(Text, nullable=True)
+    provider = Column(Text, nullable=True)
+    model = Column(Text, nullable=True)
+    classified_at = Column(Text, nullable=True)
+    error_code = Column(Text, nullable=True)
+    run_token = Column(Text, nullable=True)
+    processing_started_at = Column(Float, nullable=True)
+    extraction_json = Column(Text, nullable=True)
+    extraction_source_version = Column(Text, nullable=True)
+    extraction_version = Column(Integer, nullable=True)
+    extraction_status = Column(Text, nullable=True)
+    extraction_error_code = Column(Text, nullable=True)
+    extracted_at = Column(Text, nullable=True)
+    extraction_override_json = Column(Text, nullable=True)
+    extraction_override_source_version = Column(Text, nullable=True)
+    extraction_corrected_at = Column(Text, nullable=True)
+    extraction_provider = Column(Text, nullable=True)
+    extraction_model = Column(Text, nullable=True)
+    extraction_anchor_at = Column(Text, nullable=True)
+    extraction_timezone = Column(Text, nullable=True)
+
+
+class ExtractedMentionRecord(Base):
+    """Search index of source mentions, not a global person-identity directory."""
+    __tablename__ = "extracted_mentions"
+    __table_args__ = (
+        UniqueConstraint("item_id", "mention_key", name="uq_extracted_mention_source"),
+        Index("ix_extracted_mentions_owner_name", "owner_user_id", "kind", "normalized_name"),
+    )
+    id = Column(Integer, primary_key=True)
+    item_id = Column(Integer, ForeignKey("inbox_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    source_version = Column(Text, nullable=False)
+    mention_key = Column(Text, nullable=False)
+    kind = Column(Text, nullable=False)
+    name = Column(Text, nullable=False)
+    normalized_name = Column(Text, nullable=False)
+    canonical_key = Column(Text, nullable=True)
+    evidence = Column(Text, nullable=False)
+
+
+class EntityNodeRecord(Base):
+    """Owner-scoped canonical or unresolved entity node across notes, tasks, topics, and events."""
+
+    __tablename__ = "entity_nodes"
+    __table_args__ = (
+        Index("ix_entity_nodes_owner_type_name", "owner_user_id", "entity_type", "normalized_name"),
+        Index(
+            "uq_entity_nodes_owner_canonical",
+            "owner_user_id",
+            "canonical_key",
+            unique=True,
+            sqlite_where=text("canonical_key IS NOT NULL"),
+        ),
+        {"sqlite_autoincrement": True},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    entity_type = Column(Text, nullable=False)
+    display_name = Column(Text, nullable=False)
+    normalized_name = Column(Text, nullable=False)
+    canonical_key = Column(Text, nullable=True)
+    topic_id = Column(Integer, ForeignKey("topics.id", ondelete="SET NULL"), nullable=True)
+    task_id = Column(Integer, ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True)
+    item_id = Column(Integer, ForeignKey("inbox_items.id", ondelete="SET NULL"), nullable=True)
+    ambiguity_status = Column(Text, nullable=False, default="resolved", server_default="resolved")
+    aliases_json = Column(Text, nullable=True)
+    metadata_json = Column(Text, nullable=True)
+    created_at = Column(Text, nullable=False)
+    updated_at = Column(Text, nullable=False)
+
+
+class RelationshipRecord(Base):
+    """Typed, directional, provenance-grounded semantic relationship scoped to one owner."""
+
+    __tablename__ = "semantic_relationships"
+    __table_args__ = (
+        UniqueConstraint("owner_user_id", "relation_key", name="uq_sem_rel_owner_key"),
+        Index("ix_sem_rel_owner_status", "owner_user_id", "status", "is_stale"),
+        Index("ix_sem_rel_owner_source_item", "owner_user_id", "source_item_id"),
+        Index("ix_sem_rel_owner_entities", "owner_user_id", "source_entity_id", "target_entity_id"),
+        Index("ix_sem_rel_owner_type", "owner_user_id", "relation_type"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    relation_key = Column(Text, nullable=False)
+    relation_type = Column(Text, nullable=False)
+    source_entity_id = Column(Integer, ForeignKey("entity_nodes.id", ondelete="SET NULL"), nullable=True)
+    source_entity_type = Column(Text, nullable=False)
+    source_label = Column(Text, nullable=False)
+    target_entity_id = Column(Integer, ForeignKey("entity_nodes.id", ondelete="SET NULL"), nullable=True)
+    target_entity_type = Column(Text, nullable=False)
+    target_label = Column(Text, nullable=False)
+    role = Column(Text, nullable=True)
+    context_project_entity_id = Column(Integer, ForeignKey("entity_nodes.id", ondelete="SET NULL"), nullable=True)
+    source_item_id = Column(Integer, ForeignKey("inbox_items.id", ondelete="SET NULL"), nullable=True)
+    source_update_id = Column(Integer, ForeignKey("item_updates.id", ondelete="SET NULL"), nullable=True)
+    target_item_id = Column(Integer, ForeignKey("inbox_items.id", ondelete="SET NULL"), nullable=True)
+    source_task_id = Column(Integer, ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True)
+    target_task_id = Column(Integer, ForeignKey("tasks.id", ondelete="SET NULL"), nullable=True)
+    source_version = Column(Text, nullable=True)
+    evidence_excerpt = Column(Text, nullable=False, default="", server_default="")
+    confidence = Column(Float, nullable=False, default=0.75, server_default="0.75")
+    basis = Column(Text, nullable=False, default="explicit", server_default="explicit")
+    extraction_method = Column(Text, nullable=False, default="rules", server_default="rules")
+    provider = Column(Text, nullable=True)
+    model = Column(Text, nullable=True)
+    status = Column(Text, nullable=False, default="ACTIVE", server_default="ACTIVE")
+    is_stale = Column(Integer, nullable=False, default=0, server_default="0")
+    user_corrected = Column(Integer, nullable=False, default=0, server_default="0")
+    user_confirmed = Column(Integer, nullable=False, default=0, server_default="0")
+    dismissed = Column(Integer, nullable=False, default=0, server_default="0")
+    superseded_by_id = Column(Integer, nullable=True)
+    resolved_by_item_id = Column(Integer, nullable=True)
+    created_at = Column(Text, nullable=False)
+    updated_at = Column(Text, nullable=False)
+
+
+class RelationshipHistoryRecord(Base):
+    """Chronological lifecycle transitions for a semantic relationship."""
+
+    __tablename__ = "relationship_history"
+    __table_args__ = (
+        Index("ix_rel_history_rel_created", "relationship_id", "created_at"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    relationship_id = Column(Integer, ForeignKey("semantic_relationships.id", ondelete="CASCADE"), nullable=False, index=True)
+    previous_status = Column(Text, nullable=True)
+    new_status = Column(Text, nullable=False)
+    reason = Column(Text, nullable=False)
+    triggered_by_item_id = Column(Integer, nullable=True)
+    triggered_by_update_id = Column(Integer, nullable=True)
+    evidence_excerpt = Column(Text, nullable=True)
+    created_at = Column(Text, nullable=False)
+
+
 class ItemVersionRecord(Base):
     """A previous text of a note. Owned through its parent item (no owner column)."""
 
@@ -194,7 +395,7 @@ MAX_ITEM_VERSIONS = 30
 
 
 class ItemUpdateRecord(Base):
-    """Contextual note update attached to an existing note."""
+    """Contextual note update, progress development, correction, or conflict resolution attached to an existing note."""
 
     __tablename__ = "item_updates"
     __table_args__ = {"sqlite_autoincrement": True}
@@ -214,8 +415,88 @@ class ItemUpdateRecord(Base):
     )
     content = Column(Text, nullable=False)
     update_type = Column(Text, nullable=False, default="update", server_default="update")
+    supersedes_update_id = Column(Integer, nullable=True)
+    metadata_json = Column(Text, nullable=True)
     created_at = Column(Text, nullable=False)
     updated_at = Column(Text, nullable=True)
+
+
+class CaptureFingerprintRecord(Base):
+    """Normalized structural fingerprints across text, URL, PDF, image, and voice captures."""
+
+    __tablename__ = "capture_fingerprints"
+    __table_args__ = (
+        Index("ix_capture_fp_owner_canonical", "owner_user_id", "canonical_hash"),
+        Index("ix_capture_fp_owner_exact", "owner_user_id", "exact_hash"),
+        Index("ix_capture_fp_owner_url", "owner_user_id", "source_url_norm"),
+        Index("ix_capture_fp_owner_file", "owner_user_id", "file_sha256"),
+    )
+
+    item_id = Column(
+        Integer,
+        ForeignKey("inbox_items.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    owner_user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    item_type = Column(Text, nullable=False)
+    exact_hash = Column(Text, nullable=True)
+    canonical_hash = Column(Text, nullable=True)
+    source_url_norm = Column(Text, nullable=True)
+    file_sha256 = Column(Text, nullable=True)
+    normalized_preview = Column(Text, nullable=True)
+    entity_keys_json = Column(Text, nullable=True)
+    date_keys_json = Column(Text, nullable=True)
+    quantity_keys_json = Column(Text, nullable=True)
+    updated_at = Column(Text, nullable=False)
+
+
+class CaptureAssessmentRecord(Base):
+    """Owner-scoped audit trail of duplicate/update/correction/conflict assessments."""
+
+    __tablename__ = "capture_assessments"
+    __table_args__ = (
+        Index("ix_capture_assess_owner_created", "owner_user_id", "created_at"),
+        Index("ix_capture_assess_target_item", "target_item_id"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    source_item_id = Column(
+        Integer,
+        ForeignKey("inbox_items.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    target_item_id = Column(
+        Integer,
+        ForeignKey("inbox_items.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    target_task_id = Column(
+        Integer,
+        ForeignKey("tasks.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    update_id = Column(
+        Integer,
+        ForeignKey("item_updates.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    input_hash = Column(Text, nullable=True)
+    assessment_category = Column(Text, nullable=False)
+    confidence = Column(Float, nullable=False, default=0.0, server_default="0.0")
+    similarity_score = Column(Float, nullable=False, default=0.0, server_default="0.0")
+    details_json = Column(Text, nullable=True)
+    chosen_action = Column(Text, nullable=True)
+    created_at = Column(Text, nullable=False)
 
 
 class AnalysisRunRecord(Base):
@@ -235,6 +516,7 @@ class TopicRecord(Base):
     __tablename__ = "topics"
     __table_args__ = (
         UniqueConstraint("name", "owner_user_id", name="uq_topics_name_owner"),
+        Index("ix_topics_owner_archived_name", "owner_user_id", "archived", "name"),
         {"sqlite_autoincrement": True},
     )
 
@@ -318,6 +600,7 @@ class TaskRecord(Base):
             name="ck_tasks_status",
         ),
         UniqueConstraint("dedup_key"),
+        Index("ix_tasks_owner_status_due", "owner_user_id", "status", "due_on"),
         {"sqlite_autoincrement": True},
     )
 
@@ -513,6 +796,7 @@ class BackgroundJobRecord(Base):
     __tablename__ = "background_jobs"
     __table_args__ = (
         Index("ix_background_jobs_status_run_at", "status", "run_at"),
+        Index("ix_background_jobs_priority_status_run_at", "status", "priority", "run_at"),
         {"sqlite_autoincrement": True},
     )
 
@@ -521,11 +805,14 @@ class BackgroundJobRecord(Base):
     job_type = Column(Text, nullable=False, index=True)
     payload_json = Column(Text, nullable=False)
     status = Column(Text, nullable=False, default="pending", server_default="pending", index=True)
+    priority = Column(Integer, nullable=False, default=50, server_default="50")
+    batch_id = Column(Text, nullable=True, index=True)
     attempts = Column(Integer, nullable=False, default=0, server_default="0")
     max_attempts = Column(Integer, nullable=False, default=3, server_default="3")
     last_error = Column(Text, nullable=True)
     idempotency_key = Column(Text, nullable=True)
     run_at = Column(Text, nullable=False)
+    queue_wait_ms = Column(Float, nullable=True)
     locked_at = Column(Text, nullable=True)
     locked_by = Column(Text, nullable=True)
     created_at = Column(Text, nullable=False)
@@ -534,22 +821,123 @@ class BackgroundJobRecord(Base):
 
 class AiUsageTelemetryRecord(Base):
     __tablename__ = "ai_usage_telemetry"
-    __table_args__ = {"sqlite_autoincrement": True}
+    __table_args__ = (
+        Index("ix_ai_usage_telemetry_owner_created", "owner_user_id", "created_at"),
+        {"sqlite_autoincrement": True},
+    )
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     request_id = Column(Text, nullable=True, index=True)
     operation = Column(Text, nullable=False)
+    feature = Column(Text, nullable=True, index=True)
+    decision_route = Column(Text, nullable=True)
+    request_type = Column(Text, nullable=True)
     provider = Column(Text, nullable=False)
     model_name = Column(Text, nullable=False)
     prompt_version = Column(Text, nullable=True)
     input_tokens = Column(Integer, nullable=False, default=0, server_default="0")
     output_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    cached_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    total_tokens = Column(Integer, nullable=False, default=0, server_default="0")
+    budget_allocated = Column(Integer, nullable=True)
+    budget_trimmed = Column(Integer, nullable=False, default=0, server_default="0")
+    token_source = Column(Text, nullable=True)
+    cache_hit = Column(Integer, nullable=False, default=0, server_default="0")
+    queue_wait_ms = Column(Float, nullable=True)
+    retry_count = Column(Integer, nullable=False, default=0, server_default="0")
     latency_ms = Column(Float, nullable=False, default=0.0, server_default="0.0")
     estimated_cost_usd = Column(Float, nullable=False, default=0.0, server_default="0.0")
     status = Column(Text, nullable=False, default="success", server_default="success")
+    error_code = Column(Text, nullable=True)
     error_message = Column(Text, nullable=True)
+    fallback_used = Column(Integer, nullable=False, default=0, server_default="0")
     created_at = Column(Text, nullable=False)
+
+
+class AiCacheRecord(Base):
+    __tablename__ = "ai_cache"
+    __table_args__ = (
+        UniqueConstraint("owner_user_id", "feature", "cache_key", name="uq_ai_cache_owner_feature_key"),
+        Index("ix_ai_cache_lookup", "owner_user_id", "feature", "cache_key", "invalidated_at"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    feature = Column(Text, nullable=False)
+    cache_key = Column(Text, nullable=False)
+    source_version = Column(Text, nullable=True)
+    model_name = Column(Text, nullable=False)
+    prompt_version = Column(Text, nullable=False)
+    request_type = Column(Text, nullable=True)
+    response_json = Column(Text, nullable=False)
+    hit_count = Column(Integer, nullable=False, default=0, server_default="0")
+    ttl_seconds = Column(Integer, nullable=False, default=86400, server_default="86400")
+    expires_at = Column(Text, nullable=True)
+    created_at = Column(Text, nullable=False)
+    last_hit_at = Column(Text, nullable=True)
+    invalidated_at = Column(Text, nullable=True)
+
+
+class ChatSummaryRecord(Base):
+    __tablename__ = "chat_summaries"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    chat_id = Column(Integer, ForeignKey("chats.id", ondelete="CASCADE"), nullable=False, unique=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    summarized_up_to_msg_id = Column(Integer, nullable=False, default=0, server_default="0")
+    summary_text = Column(Text, nullable=False, default="", server_default="")
+    structured_state_json = Column(Text, nullable=False, default="{}", server_default="{}")
+    turn_count = Column(Integer, nullable=False, default=0, server_default="0")
+    source_version = Column(Text, nullable=True)
+    created_at = Column(Text, nullable=False)
+    updated_at = Column(Text, nullable=False)
+
+
+class AiQuotaPolicyRecord(Base):
+    __tablename__ = "ai_quota_policies"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, unique=True)
+    daily_call_limit = Column(Integer, nullable=True)
+    daily_input_token_limit = Column(Integer, nullable=True)
+    daily_output_token_limit = Column(Integer, nullable=True)
+    monthly_token_limit = Column(Integer, nullable=True)
+    monthly_cost_limit_usd = Column(Float, nullable=True)
+    per_feature_limits_json = Column(Text, nullable=True)
+    enabled = Column(Integer, nullable=False, default=1, server_default="1")
+    created_at = Column(Text, nullable=False)
+    updated_at = Column(Text, nullable=False)
+
+
+class AiBatchJobRecord(Base):
+    __tablename__ = "ai_batch_jobs"
+    __table_args__ = (
+        Index("ix_ai_batch_jobs_owner_status", "owner_user_id", "status"),
+        {"sqlite_autoincrement": True},
+    )
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    batch_id = Column(Text, nullable=False, unique=True)
+    owner_user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    batch_type = Column(Text, nullable=False)
+    status = Column(Text, nullable=False, default="pending", server_default="pending")
+    priority = Column(Integer, nullable=False, default=80, server_default="80")
+    total_items = Column(Integer, nullable=False, default=0, server_default="0")
+    processed_items = Column(Integer, nullable=False, default=0, server_default="0")
+    succeeded_items = Column(Integer, nullable=False, default=0, server_default="0")
+    skipped_items = Column(Integer, nullable=False, default=0, server_default="0")
+    failed_items = Column(Integer, nullable=False, default=0, server_default="0")
+    cancel_requested = Column(Integer, nullable=False, default=0, server_default="0")
+    options_json = Column(Text, nullable=True)
+    cursor_json = Column(Text, nullable=True)
+    last_error = Column(Text, nullable=True)
+    created_at = Column(Text, nullable=False)
+    updated_at = Column(Text, nullable=False)
+    completed_at = Column(Text, nullable=True)
 
 
 class PersonalFactRecord(Base):
@@ -891,21 +1279,271 @@ def _item_to_dict(item: InboxItemRecord) -> dict:
                 .where(ItemUpdateRecord.item_id == item.id)
                 .order_by(ItemUpdateRecord.created_at.asc(), ItemUpdateRecord.id.asc())
             ).all()
-            row["updates"] = [
-                {
-                    "id": u.id,
-                    "item_id": u.item_id,
-                    "owner_user_id": u.owner_user_id,
-                    "content": u.content,
-                    "update_type": u.update_type,
-                    "created_at": u.created_at,
-                    "updated_at": u.updated_at,
-                }
-                for u in update_rows
-            ]
+            row["updates"] = [_serialize_item_update(u) for u in update_rows]
         except Exception:
             row["updates"] = []
+    from app.services.classification import classification_view
+    from app.services.extraction import view as extraction_view
+    from app.services.relationships import summarize_item_relationships
+    understanding = session.get(CaptureClassificationRecord, item.id) if session is not None else None
+    row["classification"] = classification_view(session, item, row.get("updates", []), understanding) if understanding is not None else None
+    row["extraction"] = extraction_view(session, item, row.get("updates", []), understanding) if understanding is not None else None
+    if session is not None and getattr(item, "id", None):
+        rel_summary = summarize_item_relationships(session, item.owner_user_id, item.id)
+        if rel_summary:
+            row["relationships"] = rel_summary
     return row
+
+
+def _serialize_item_update(update_rec: ItemUpdateRecord) -> dict:
+    meta = None
+    if getattr(update_rec, "metadata_json", None):
+        try:
+            meta = json.loads(update_rec.metadata_json)
+        except Exception:
+            meta = None
+    return {
+        "id": update_rec.id,
+        "item_id": update_rec.item_id,
+        "owner_user_id": update_rec.owner_user_id,
+        "content": update_rec.content,
+        "update_type": update_rec.update_type,
+        "supersedes_update_id": getattr(update_rec, "supersedes_update_id", None),
+        "metadata": meta,
+        "created_at": update_rec.created_at,
+        "updated_at": update_rec.updated_at,
+    }
+
+
+def _upsert_capture_fingerprint(
+    session,
+    item: InboxItemRecord,
+    *,
+    file_sha256: Optional[str] = None,
+) -> None:
+    """Populate or refresh capture_fingerprints for duplicate, URL, file, and entity matching."""
+    if item is None or getattr(item, "id", None) is None or getattr(item, "owner_user_id", None) is None:
+        return
+    try:
+        from app.services.duplicate import (
+            compute_normalized_hash,
+            extract_semantic_signals,
+            normalize_text_for_hash,
+            normalize_url_for_dedup,
+        )
+
+        effective_text = (item.extracted_text or item.raw_text or "").strip()
+        if item.item_type == IMAGE_ITEM_TYPE and item.raw_text and "[AI description" in item.raw_text:
+            effective_text = (item.extracted_text or item.raw_text.split("[AI description")[0]).strip()
+        if item.title and item.item_type == URL_ITEM_TYPE and item.title.lower() not in effective_text.lower():
+            signal_text = f"{item.title}\n{effective_text}".strip()
+        else:
+            signal_text = effective_text
+
+        exact_h = compute_normalized_hash(effective_text, exact_only=True) or None
+        canon_h = compute_normalized_hash(effective_text, exact_only=False) or None
+        canon_norm = normalize_text_for_hash(effective_text)
+        url_norm = normalize_url_for_dedup(item.source_url)
+        sig = extract_semantic_signals(signal_text) if signal_text else None
+        now_iso = item.updated_at or item.created_at or datetime.now(timezone.utc).isoformat()
+
+        fp = session.get(CaptureFingerprintRecord, item.id)
+        if fp is None:
+            fp = CaptureFingerprintRecord(
+                item_id=item.id,
+                owner_user_id=item.owner_user_id,
+                item_type=item.item_type or TEXT_ITEM_TYPE,
+                updated_at=now_iso,
+            )
+            session.add(fp)
+        fp.owner_user_id = item.owner_user_id
+        fp.item_type = item.item_type or TEXT_ITEM_TYPE
+        fp.exact_hash = exact_h
+        fp.canonical_hash = canon_h
+        fp.source_url_norm = url_norm
+        if file_sha256 is not None:
+            fp.file_sha256 = file_sha256
+        fp.normalized_preview = canon_norm[:300] if canon_norm else None
+        fp.entity_keys_json = json.dumps(sorted(sig.entities) if sig else [], ensure_ascii=False)
+        fp.date_keys_json = json.dumps(sorted((sig.iso_dates | sig.weekdays) if sig else set()), ensure_ascii=False)
+        fp.quantity_keys_json = json.dumps(
+            [f"{val}:{unit}:{ctx}" for val, unit, ctx in (sig.quantities if sig else [])],
+            ensure_ascii=False,
+        )
+        fp.updated_at = now_iso
+    except Exception:
+        pass
+
+
+def record_capture_assessment(
+    assessment_category: str,
+    *,
+    confidence: float = 0.0,
+    similarity_score: float = 0.0,
+    source_item_id: Optional[int] = None,
+    target_item_id: Optional[int] = None,
+    target_task_id: Optional[int] = None,
+    update_id: Optional[int] = None,
+    input_hash: Optional[str] = None,
+    details: Optional[dict] = None,
+    chosen_action: Optional[str] = None,
+) -> Optional[dict]:
+    """Persist an owner-scoped audit record of a duplicate/update/correction/conflict assessment."""
+    owner_id = require_owner_id()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with SessionLocal() as session:
+        rec = CaptureAssessmentRecord(
+            owner_user_id=owner_id,
+            source_item_id=source_item_id,
+            target_item_id=target_item_id,
+            target_task_id=target_task_id,
+            update_id=update_id,
+            input_hash=input_hash,
+            assessment_category=assessment_category,
+            confidence=float(confidence or 0.0),
+            similarity_score=float(similarity_score or 0.0),
+            details_json=json.dumps(details, ensure_ascii=False) if details is not None else None,
+            chosen_action=chosen_action,
+            created_at=now_iso,
+        )
+        session.add(rec)
+        session.commit()
+        session.refresh(rec)
+        return {
+            "id": rec.id,
+            "owner_user_id": rec.owner_user_id,
+            "source_item_id": rec.source_item_id,
+            "target_item_id": rec.target_item_id,
+            "target_task_id": rec.target_task_id,
+            "update_id": rec.update_id,
+            "assessment_category": rec.assessment_category,
+            "confidence": rec.confidence,
+            "similarity_score": rec.similarity_score,
+            "chosen_action": rec.chosen_action,
+            "created_at": rec.created_at,
+        }
+
+
+def list_recent_assessments(limit: int = 20) -> list[dict]:
+    """Return recent capture duplicate/update/conflict assessments for the current owner only."""
+    owner_id = require_owner_id()
+    safe_limit = max(1, min(int(limit), 100))
+    with SessionLocal() as session:
+        rows = session.scalars(
+            select(CaptureAssessmentRecord)
+            .where(CaptureAssessmentRecord.owner_user_id == owner_id)
+            .order_by(CaptureAssessmentRecord.id.desc())
+            .limit(safe_limit)
+        ).all()
+        out = []
+        for r in rows:
+            details = None
+            if r.details_json:
+                try:
+                    details = json.loads(r.details_json)
+                except Exception:
+                    details = None
+            out.append(
+                {
+                    "id": r.id,
+                    "source_item_id": r.source_item_id,
+                    "target_item_id": r.target_item_id,
+                    "target_task_id": r.target_task_id,
+                    "update_id": r.update_id,
+                    "assessment_category": r.assessment_category,
+                    "confidence": r.confidence,
+                    "similarity_score": r.similarity_score,
+                    "details": details,
+                    "chosen_action": r.chosen_action,
+                    "created_at": r.created_at,
+                }
+            )
+        return out
+
+
+def find_item_by_file_sha256(file_sha256: str) -> Optional[dict]:
+    """Find an existing item owned by the current user whose uploaded file matches file_sha256."""
+    owner_id = require_owner_id()
+    digest = (file_sha256 or "").strip().lower()
+    if not digest:
+        return None
+    with SessionLocal() as session:
+        fp = session.scalar(
+            select(CaptureFingerprintRecord)
+            .where(
+                CaptureFingerprintRecord.owner_user_id == owner_id,
+                CaptureFingerprintRecord.file_sha256 == digest,
+            )
+            .order_by(CaptureFingerprintRecord.item_id.desc())
+        )
+        if fp is None:
+            return None
+        item = _owned_item(session, fp.item_id, owner_id)
+        return _item_to_dict(item) if item is not None else None
+
+
+def find_item_by_normalized_url(url: str) -> Optional[dict]:
+    """Find an existing URL item owned by the current user with the same normalized URL."""
+    owner_id = require_owner_id()
+    from app.services.duplicate import normalize_url_for_dedup
+
+    url_norm = normalize_url_for_dedup(url)
+    if not url_norm:
+        return None
+    with SessionLocal() as session:
+        fp = session.scalar(
+            select(CaptureFingerprintRecord)
+            .where(
+                CaptureFingerprintRecord.owner_user_id == owner_id,
+                CaptureFingerprintRecord.source_url_norm == url_norm,
+            )
+            .order_by(CaptureFingerprintRecord.item_id.desc())
+        )
+        if fp is not None:
+            item = _owned_item(session, fp.item_id, owner_id)
+            if item is not None:
+                return _item_to_dict(item)
+        # Fallback if a legacy item wasn't in capture_fingerprints yet
+        candidates = session.scalars(
+            select(InboxItemRecord)
+            .where(
+                InboxItemRecord.owner_user_id == owner_id,
+                InboxItemRecord.item_type == URL_ITEM_TYPE,
+                InboxItemRecord.source_url.is_not(None),
+            )
+            .order_by(InboxItemRecord.id.desc())
+        ).all()
+        for item in candidates:
+            if normalize_url_for_dedup(item.source_url) == url_norm:
+                return _item_to_dict(item)
+        return None
+
+
+def set_item_file_sha256(item_id: int, file_sha256: Optional[str]) -> None:
+    """Attach the SHA-256 digest of an uploaded binary to its CaptureFingerprintRecord."""
+    owner_id = require_owner_id()
+    digest = (file_sha256 or "").strip().lower() or None
+    if not digest:
+        return
+    with SessionLocal() as session:
+        item = _owned_item(session, item_id, owner_id)
+        if item is None:
+            return
+        _upsert_capture_fingerprint(session, item, file_sha256=digest)
+        session.commit()
+
+
+def _sync_relationships_safely(session, item) -> None:
+    """Keep the user's primary save atomic while syncing semantic relationships."""
+    if item is None or getattr(item, "id", None) is None:
+        return
+    try:
+        from app.services.relationships import sync_item_relationships
+
+        with session.begin_nested():
+            sync_item_relationships(session, item)
+    except Exception:
+        pass
 
 
 def _mark_cancelled_plan(session, new_item: InboxItemRecord) -> None:
@@ -1017,6 +1655,147 @@ def parking_overview() -> dict:
             InboxItemRecord.owner_user_id == owner_id, InboxItemRecord.is_parked == 1,
         )) or 0
     return {"count": count, "items": list_parked_items(limit=3)}
+
+
+def home_dashboard_summary(target_date: Optional[str] = None) -> dict:
+    """Return only the small, owner-scoped data needed by Home's secondary widgets."""
+    owner_id = require_owner_id()
+    from app.attention.dates import configured_timezone
+
+    local_day = None
+    start_utc = end_utc = None
+    if target_date:
+        try:
+            local_day = date.fromisoformat(target_date)
+        except (ValueError, TypeError):
+            local_day = None
+    if local_day:
+        tz = configured_timezone()
+        start_utc = datetime.combine(local_day, datetime.min.time(), tz).astimezone(timezone.utc).isoformat()
+        end_utc = datetime.combine(local_day + timedelta(days=1), datetime.min.time(), tz).astimezone(timezone.utc).isoformat()
+
+    with SessionLocal() as session:
+        ensure_default_topics(session, owner_user_id=owner_id)
+        session.commit()
+        item_count = session.scalar(
+            select(func.count(InboxItemRecord.id)).where(InboxItemRecord.owner_user_id == owner_id)
+        ) or 0
+        item_filter = [InboxItemRecord.owner_user_id == owner_id]
+        if start_utc and end_utc:
+            item_filter.extend((InboxItemRecord.created_at >= start_utc, InboxItemRecord.created_at < end_utc))
+        recent_rows = session.execute(
+            select(
+                InboxItemRecord.id, InboxItemRecord.item_type, InboxItemRecord.title,
+                InboxItemRecord.raw_text, InboxItemRecord.created_at,
+            ).where(*item_filter).order_by(InboxItemRecord.created_at.desc(), InboxItemRecord.id.desc()).limit(5)
+        ).all()
+        topics = session.execute(
+            select(TopicRecord.id, TopicRecord.name)
+            .where(TopicRecord.owner_user_id == owner_id, TopicRecord.archived == 0)
+            .order_by(TopicRecord.name.asc()).limit(6)
+        ).all()
+
+        def insight_preview(*conditions):
+            row = session.execute(
+                select(ItemInsightRecord, InboxItemRecord)
+                .join(InboxItemRecord, InboxItemRecord.id == ItemInsightRecord.item_id)
+                .where(InboxItemRecord.owner_user_id == owner_id, *conditions)
+                .order_by(InboxItemRecord.id.desc()).limit(1)
+            ).first()
+            if row is None:
+                return []
+            insight, item = row
+            return [{
+                "id": item.id,
+                "effective_title": insight.user_title or insight.concise_title or item.title or item.raw_text,
+                "title": item.title,
+                "raw_text": item.raw_text,
+                "rationale": insight.rationale,
+                "reason": "Marked for review" if insight.needs_review else None,
+            }]
+
+        high_priority = insight_preview(func.coalesce(ItemInsightRecord.user_priority, ItemInsightRecord.priority) == "High")
+        needs_review = insight_preview(ItemInsightRecord.needs_review == 1)
+        result = {
+            "item_count": int(item_count),
+            "recently_captured": [dict(row._mapping) for row in recent_rows],
+            "topics": [{"id": row.id, "name": row.name} for row in topics],
+            "high_priority": high_priority,
+            "needs_review": needs_review,
+        }
+        if local_day and start_utc and end_utc:
+            common = [TaskRecord.owner_user_id == owner_id]
+            due = [*common, TaskRecord.due_on == local_day.isoformat()]
+            completed_window = [*common, TaskRecord.status == TASK_COMPLETED,
+                                TaskRecord.updated_at >= start_utc, TaskRecord.updated_at < end_utc]
+            captured_count = session.scalar(select(func.count(InboxItemRecord.id)).where(*item_filter)) or 0
+            due_count = session.scalar(select(func.count(TaskRecord.id)).where(*due)) or 0
+            pending_count = session.scalar(select(func.count(TaskRecord.id)).where(*due, TaskRecord.status == TASK_OPEN)) or 0
+            completed_due_count = session.scalar(select(func.count(TaskRecord.id)).where(*due, TaskRecord.status == TASK_COMPLETED)) or 0
+            completed_on_date_count = session.scalar(select(func.count(TaskRecord.id)).where(*completed_window)) or 0
+            overdue_count = session.scalar(select(func.count(TaskRecord.id)).where(
+                *common, TaskRecord.status == TASK_OPEN, TaskRecord.due_on.is_not(None), TaskRecord.due_on < local_day.isoformat()
+            )) or 0
+            result["date_focus"] = {
+                "formatted_date": local_day.strftime("%A, %B %d, %Y"),
+                "tasks_due_count": int(due_count), "tasks_pending_count": int(pending_count),
+                "tasks_completed_due_count": int(completed_due_count),
+                "tasks_completed_on_date_count": int(completed_on_date_count),
+                "overdue_count": int(overdue_count), "captured_count": int(captured_count),
+                "captured_on_date": [dict(row._mapping) for row in recent_rows],
+            }
+        return result
+
+
+def list_home_tasks() -> list[dict]:
+    """Small task projection for Home, with source IDs loaded in one bounded query."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        tasks = session.scalars(
+            select(TaskRecord).where(
+                TaskRecord.owner_user_id == owner_id,
+            ).order_by(TaskRecord.id.asc())
+        ).all()
+        if not tasks:
+            return []
+        task_ids = [task.id for task in tasks]
+        source_map: dict[int, list[int]] = {task_id: [] for task_id in task_ids}
+        for task_id, item_id in session.execute(
+            select(TaskSourceItemRecord.task_id, TaskSourceItemRecord.item_id)
+            .where(TaskSourceItemRecord.task_id.in_(task_ids))
+            .order_by(TaskSourceItemRecord.task_id, TaskSourceItemRecord.item_id)
+        ).all():
+            source_map[task_id].append(item_id)
+        result = []
+        for task in tasks:
+            _ensure_task_due_fields(task)
+            result.append({
+                "id": task.id, "text": task.text, "priority": task.priority,
+                "timing_text": task.timing_text, "timing_confirmed": bool(task.timing_confirmed),
+                "due_on": task.due_on, "due_confidence": task.due_confidence,
+                "snoozed_until": task.snoozed_until, "status": task.status,
+                "source_item_ids": source_map[task.id], "created_at": task.created_at,
+                "updated_at": task.updated_at,
+            })
+        return result
+
+
+def list_home_heads_up_items() -> list[dict]:
+    """Fetch only fields used by the deterministic Home heads-up rules."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        rows = session.execute(
+            select(
+                InboxItemRecord.id, InboxItemRecord.title, InboxItemRecord.raw_text,
+                InboxItemRecord.extracted_text, InboxItemRecord.created_at,
+                InboxItemRecord.outdated_by_item_id,
+            ).where(InboxItemRecord.owner_user_id == owner_id)
+        ).all()
+        return [{
+            "id": row.id, "title": row.title, "raw_text": row.raw_text,
+            "extracted_text": row.extracted_text, "created_at": row.created_at,
+            "outdated": bool(row.outdated_by_item_id),
+        } for row in rows]
 
 
 def _focus_dict(session, record: FocusSessionRecord, now: datetime | None = None) -> dict:
@@ -1324,39 +2103,54 @@ def export_markdown(data: dict) -> str:
 
 
 def import_text_items(texts: list[str], max_length: int = 2000) -> dict:
-    """Add notes from a file the person chose. Exact copies of notes they already have are skipped."""
+    """Add notes from a file the person chose. Exact and normalized duplicates are skipped."""
     owner_id = require_owner_id()
     now = datetime.now(timezone.utc).isoformat()
     result = {"imported": 0, "duplicates": 0, "too_long": 0, "empty": 0}
     with SessionLocal() as session:
-        seen = set(
-            session.scalars(
-                select(InboxItemRecord.raw_text).where(
-                    InboxItemRecord.owner_user_id == owner_id,
-                    InboxItemRecord.item_type == TEXT_ITEM_TYPE,
-                )
-            ).all()
-        )
+        existing_rows = session.execute(
+            select(InboxItemRecord.raw_text, InboxItemRecord.content_hash).where(
+                InboxItemRecord.owner_user_id == owner_id,
+                InboxItemRecord.item_type == TEXT_ITEM_TYPE,
+            )
+        ).all()
+        seen_raw = {r[0] for r in existing_rows if r[0]}
+        seen_hashes = {
+            (r[1] or compute_normalized_content_hash(r[0]))
+            for r in existing_rows
+            if r[0] or r[1]
+        }
+        seen_hashes.discard("")
         for raw in texts:
             text = (raw or "").strip()
             if not text:
                 result["empty"] += 1
-            elif len(text) > max_length:
+                continue
+            if len(text) > max_length:
                 result["too_long"] += 1
-            elif text in seen:
+                continue
+            c_hash = compute_normalized_content_hash(text)
+            if text in seen_raw or (c_hash and c_hash in seen_hashes):
                 result["duplicates"] += 1
-            else:
-                session.add(
-                    InboxItemRecord(
-                        item_type=TEXT_ITEM_TYPE,
-                        raw_text=text,
-                        processing_status=READY_STATUS,
-                        owner_user_id=owner_id,
-                        created_at=now,
-                    )
-                )
-                seen.add(text)
-                result["imported"] += 1
+                continue
+            item = InboxItemRecord(
+                item_type=TEXT_ITEM_TYPE,
+                raw_text=text,
+                processing_status=READY_STATUS,
+                owner_user_id=owner_id,
+                content_hash=c_hash or None,
+                allow_duplicate=0,
+                created_at=now,
+            )
+            session.add(item)
+            session.flush()
+            _upsert_capture_fingerprint(session, item)
+            _mark_cancelled_plan(session, item)
+            _sync_relationships_safely(session, item)
+            seen_raw.add(text)
+            if c_hash:
+                seen_hashes.add(c_hash)
+            result["imported"] += 1
         session.commit()
     return result
 
@@ -1393,23 +2187,15 @@ def item_day_counts(year: int, month: int, tz_offset_minutes: int = 0) -> dict:
 def compute_normalized_content_hash(text: Optional[str]) -> str:
     if not text:
         return ""
-    import unicodedata
-    import re
-    norm = unicodedata.normalize("NFKC", text)
-    norm = norm.replace("\r\n", "\n").replace("\r", "\n").lower()
-    norm = re.sub(r"[^\S\n]+", " ", norm)
-    norm = re.sub(r"\s*\n\s*", "\n", norm)
-    norm = re.sub(r"\n+", "\n", norm)
-    norm = norm.strip()
-    if not norm:
-        return ""
-    return hashlib.sha256(norm.encode("utf-8")).hexdigest()
+    from app.services.duplicate import compute_normalized_hash
+
+    return compute_normalized_hash(text, exact_only=False)
 
 
 def add_item_to_db(raw_text: str, allow_duplicate: bool = False) -> dict:
     now = datetime.now(timezone.utc).isoformat()
     owner_id = require_owner_id()
-    c_hash = compute_normalized_content_hash(raw_text)
+    c_hash = compute_normalized_content_hash(raw_text) or None
 
     with SessionLocal() as session:
         if not allow_duplicate and c_hash:
@@ -1428,6 +2214,7 @@ def add_item_to_db(raw_text: str, allow_duplicate: bool = False) -> dict:
                     _item_to_dict(existing),
                     duplicate_type="exact",
                     similarity=1.0,
+                    assessment_category="EXACT_DUPLICATE",
                 )
 
         item = InboxItemRecord(
@@ -1440,29 +2227,33 @@ def add_item_to_db(raw_text: str, allow_duplicate: bool = False) -> dict:
             created_at=now,
         )
         session.add(item)
-        session.flush()
-        _mark_cancelled_plan(session, item)
         try:
+            session.flush()
+            _upsert_capture_fingerprint(session, item)
+            _mark_cancelled_plan(session, item)
+            _sync_relationships_safely(session, item)
             session.commit()
         except IntegrityError:
             session.rollback()
             # Concurrency race condition: simultaneous insert occurred
-            existing = session.scalar(
-                select(InboxItemRecord)
-                .where(
-                    InboxItemRecord.owner_user_id == owner_id,
-                    InboxItemRecord.content_hash == c_hash,
-                    InboxItemRecord.allow_duplicate == 0,
+            if c_hash:
+                existing = session.scalar(
+                    select(InboxItemRecord)
+                    .where(
+                        InboxItemRecord.owner_user_id == owner_id,
+                        InboxItemRecord.content_hash == c_hash,
+                        InboxItemRecord.allow_duplicate == 0,
+                    )
+                    .order_by(InboxItemRecord.id.desc())
                 )
-                .order_by(InboxItemRecord.id.desc())
-            )
-            if existing is not None:
-                raise DuplicateItemError(
-                    "This note already exists in your Life Inbox.",
-                    _item_to_dict(existing),
-                    duplicate_type="exact",
-                    similarity=1.0,
-                )
+                if existing is not None:
+                    raise DuplicateItemError(
+                        "This note already exists in your Life Inbox.",
+                        _item_to_dict(existing),
+                        duplicate_type="exact",
+                        similarity=1.0,
+                        assessment_category="EXACT_DUPLICATE",
+                    )
             raise
         return _item_to_dict(item)
 
@@ -1593,6 +2384,41 @@ def list_items_from_db(
         return [_item_to_dict(item) for item in items]
 
 
+def count_items_from_db(item_type: Optional[str] = None) -> int:
+    """Count the current owner's Library records without loading their contents."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        statement = select(func.count(InboxItemRecord.id)).where(
+            InboxItemRecord.owner_user_id == owner_id
+        )
+        if item_type:
+            statement = statement.where(InboxItemRecord.item_type == item_type)
+        return int(session.scalar(statement) or 0)
+
+
+def task_counts_from_db() -> dict[str, int]:
+    """Return owner-scoped durable task counts without loading task contents.
+
+    Proposals are intentionally separate from Tasks: they need user confirmation
+    before becoming an action in the person's task list.
+    """
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        rows = session.execute(
+            select(TaskRecord.status, func.count(TaskRecord.id))
+            .where(TaskRecord.owner_user_id == owner_id)
+            .group_by(TaskRecord.status)
+        ).all()
+    by_status = {str(status): int(count) for status, count in rows}
+    return {
+        "open": by_status.get(TASK_OPEN, 0),
+        "completed": by_status.get(TASK_COMPLETED, 0),
+        "dismissed": by_status.get(TASK_DISMISSED, 0),
+        "proposed": by_status.get(TASK_PROPOSED, 0),
+        "total": sum(by_status.get(status, 0) for status in (TASK_OPEN, TASK_COMPLETED, TASK_DISMISSED)),
+    }
+
+
 def compute_inbox_fingerprint(session=None) -> str:
     """Stable hash of current inbox content used to detect stale analysis."""
     owner_id = require_owner_id()
@@ -1624,20 +2450,69 @@ def compute_inbox_fingerprint(session=None) -> str:
         return _fingerprint(owned_session)
 
 
-def update_item_in_db(item_id: int, raw_text: str) -> Optional[dict]:
+def update_item_in_db(item_id: int, raw_text: str, *, allow_duplicate: bool = False) -> Optional[dict]:
     owner_id = require_owner_id()
+    new_hash = compute_normalized_content_hash(raw_text) or None
     with SessionLocal() as session:
         item = _owned_item(session, item_id, owner_id)
         if item is None or item.item_type != TEXT_ITEM_TYPE:
             return None
 
+        if not allow_duplicate and new_hash:
+            conflict = session.scalar(
+                select(InboxItemRecord)
+                .where(
+                    InboxItemRecord.owner_user_id == owner_id,
+                    InboxItemRecord.content_hash == new_hash,
+                    InboxItemRecord.id != item.id,
+                    InboxItemRecord.allow_duplicate == 0,
+                )
+                .order_by(InboxItemRecord.id.desc())
+            )
+            if conflict is not None:
+                raise DuplicateItemError(
+                    "Another note with this exact content already exists in your Life Inbox.",
+                    _item_to_dict(conflict),
+                    duplicate_type="exact",
+                    similarity=1.0,
+                    assessment_category="EXACT_DUPLICATE",
+                )
+
         _snapshot_item_text(session, item, raw_text)
         if (item.raw_text or "") != raw_text:
             item.ai_description = None  # a summary of the old words would now be out of date
         item.raw_text = raw_text
+        item.content_hash = new_hash
+        if allow_duplicate:
+            item.allow_duplicate = 1
         item.updated_at = datetime.now(timezone.utc).isoformat()
+        _upsert_capture_fingerprint(session, item)
         _mark_cancelled_plan(session, item)
-        session.commit()
+        _sync_relationships_safely(session, item)
+        try:
+            session.commit()
+        except IntegrityError:
+            session.rollback()
+            if new_hash:
+                conflict = session.scalar(
+                    select(InboxItemRecord)
+                    .where(
+                        InboxItemRecord.owner_user_id == owner_id,
+                        InboxItemRecord.content_hash == new_hash,
+                        InboxItemRecord.id != item_id,
+                        InboxItemRecord.allow_duplicate == 0,
+                    )
+                    .order_by(InboxItemRecord.id.desc())
+                )
+                if conflict is not None:
+                    raise DuplicateItemError(
+                        "Another note with this exact content already exists in your Life Inbox.",
+                        _item_to_dict(conflict),
+                        duplicate_type="exact",
+                        similarity=1.0,
+                        assessment_category="EXACT_DUPLICATE",
+                    )
+            raise
         return _item_to_dict(item)
 
 
@@ -1713,6 +2588,7 @@ def restore_item_version(item_id: int, version_id: int) -> Optional[dict]:
         if item.item_type == "voice":
             item.extracted_text = version.raw_text
         item.updated_at = datetime.now(timezone.utc).isoformat()
+        _sync_relationships_safely(session, item)
         session.commit()
         return _item_to_dict(item)
 
@@ -1723,8 +2599,11 @@ def add_item_update(
     item_id: int,
     content: str,
     update_type: str = "update",
+    *,
+    supersedes_update_id: Optional[int] = None,
+    metadata: Optional[dict] = None,
 ) -> Optional[dict]:
-    """Append a timestamped contextual update to an existing note."""
+    """Append a timestamped contextual update, correction, or conflict resolution to an existing note."""
     owner_id = require_owner_id()
     cleaned = (content or "").strip()
     if not cleaned:
@@ -1733,28 +2612,39 @@ def add_item_update(
         item = _owned_item(session, item_id, owner_id)
         if item is None:
             return None
+        safe_supersedes = None
+        if supersedes_update_id is not None:
+            prev_upd = session.get(ItemUpdateRecord, supersedes_update_id)
+            if (
+                prev_upd is not None
+                and prev_upd.owner_user_id == owner_id
+                and prev_upd.item_id == item.id
+            ):
+                safe_supersedes = prev_upd.id
+        norm_type = (update_type or "update").strip().lower() or "update"
         now_iso = datetime.now(timezone.utc).isoformat()
         update_rec = ItemUpdateRecord(
             item_id=item.id,
             owner_user_id=owner_id,
             content=cleaned,
-            update_type=update_type or "update",
+            update_type=norm_type,
+            supersedes_update_id=safe_supersedes,
+            metadata_json=json.dumps(metadata, ensure_ascii=False) if metadata is not None else None,
             created_at=now_iso,
             updated_at=now_iso,
         )
         session.add(update_rec)
         item.updated_at = now_iso
+        if norm_type in {"correction", "conflict_resolution", "status_update"}:
+            insight = session.get(ItemInsightRecord, item.id)
+            if insight is not None:
+                insight.needs_review = 1
+                insight.updated_at = now_iso
+        session.flush()
+        _sync_relationships_safely(session, item)
         session.commit()
         session.refresh(update_rec)
-        return {
-            "id": update_rec.id,
-            "item_id": update_rec.item_id,
-            "owner_user_id": update_rec.owner_user_id,
-            "content": update_rec.content,
-            "update_type": update_rec.update_type,
-            "created_at": update_rec.created_at,
-            "updated_at": update_rec.updated_at,
-        }
+        return _serialize_item_update(update_rec)
 
 
 def list_item_updates(item_id: int) -> Optional[list[dict]]:
@@ -1772,18 +2662,7 @@ def list_item_updates(item_id: int) -> Optional[list[dict]]:
             )
             .order_by(ItemUpdateRecord.created_at.asc(), ItemUpdateRecord.id.asc())
         ).all()
-        return [
-            {
-                "id": r.id,
-                "item_id": r.item_id,
-                "owner_user_id": r.owner_user_id,
-                "content": r.content,
-                "update_type": r.update_type,
-                "created_at": r.created_at,
-                "updated_at": r.updated_at,
-            }
-            for r in rows
-        ]
+        return [_serialize_item_update(r) for r in rows]
 
 
 def get_item_update(update_id: int) -> Optional[dict]:
@@ -1793,21 +2672,15 @@ def get_item_update(update_id: int) -> Optional[dict]:
         update_rec = session.get(ItemUpdateRecord, update_id)
         if update_rec is None or update_rec.owner_user_id != owner_id:
             return None
-        return {
-            "id": update_rec.id,
-            "item_id": update_rec.item_id,
-            "owner_user_id": update_rec.owner_user_id,
-            "content": update_rec.content,
-            "update_type": update_rec.update_type,
-            "created_at": update_rec.created_at,
-            "updated_at": update_rec.updated_at,
-        }
+        return _serialize_item_update(update_rec)
 
 
 def update_item_update(
     update_id: int,
     content: str,
     update_type: Optional[str] = None,
+    *,
+    metadata: Optional[dict] = None,
 ) -> Optional[dict]:
     """Edit the content of an existing update."""
     owner_id = require_owner_id()
@@ -1822,21 +2695,17 @@ def update_item_update(
         update_rec.content = cleaned
         if update_type is not None:
             update_rec.update_type = update_type
+        if metadata is not None:
+            update_rec.metadata_json = json.dumps(metadata, ensure_ascii=False)
         update_rec.updated_at = now_iso
         parent_item = session.get(InboxItemRecord, update_rec.item_id)
         if parent_item:
             parent_item.updated_at = now_iso
+            session.flush()
+            _sync_relationships_safely(session, parent_item)
         session.commit()
         session.refresh(update_rec)
-        return {
-            "id": update_rec.id,
-            "item_id": update_rec.item_id,
-            "owner_user_id": update_rec.owner_user_id,
-            "content": update_rec.content,
-            "update_type": update_rec.update_type,
-            "created_at": update_rec.created_at,
-            "updated_at": update_rec.updated_at,
-        }
+        return _serialize_item_update(update_rec)
 
 
 def delete_item_update(update_id: int) -> bool:
@@ -1850,6 +2719,9 @@ def delete_item_update(update_id: int) -> bool:
         if parent_item:
             parent_item.updated_at = datetime.now(timezone.utc).isoformat()
         session.delete(update_rec)
+        session.flush()
+        if parent_item:
+            _sync_relationships_safely(session, parent_item)
         session.commit()
         return True
 
@@ -1960,6 +2832,11 @@ def delete_item_from_db(item_id: int) -> bool:
             session.delete(upd)
         _remove_orphan_tasks(session, [item_id])
         _remove_item_relations(session, item_id)
+        try:
+            from app.services.relationships import invalidate_relationships_for_deleted_item
+            invalidate_relationships_for_deleted_item(session, owner_id, item_id)
+        except Exception:
+            pass
         for marked in session.scalars(
             select(InboxItemRecord).where(InboxItemRecord.outdated_by_item_id == item_id)
         ).all():
@@ -2002,6 +2879,8 @@ def list_notes_from_db() -> list[dict]:
                 "text": text,
                 "created_at": item["created_at"],
                 "updated_at": item.get("updated_at"),
+                "classification": item.get("classification"),
+                "extraction": item.get("extraction"),
             }
         )
     return notes
@@ -2168,6 +3047,32 @@ def complete_analysis_run(run_id: int, result: dict) -> dict:
                         task = candidate
                         break
 
+            cross_note_matched = False
+            if task is None:
+                from app.attention.dates import parse_timing_phrase
+                from app.services.duplicate import DuplicateDetectionService
+
+                anchor = _today_iso()
+                parsed_timing = parse_timing_phrase(
+                    todo.get("when"), reference=date.fromisoformat(anchor)
+                )
+                t_dup = DuplicateDetectionService.check_task_duplicate_in_session(
+                    session,
+                    owner_id,
+                    todo["task"],
+                    due_on=parsed_timing.normalized_iso,
+                    threshold=0.72,
+                )
+                if t_dup.get("is_duplicate") and t_dup.get("matching_task_id"):
+                    cand_t = session.get(TaskRecord, t_dup["matching_task_id"])
+                    if (
+                        cand_t is not None
+                        and cand_t.owner_user_id == owner_id
+                        and cand_t.status in {TASK_OPEN, TASK_PROPOSED}
+                    ):
+                        task = cand_t
+                        cross_note_matched = True
+
             if task is None:
                 from app.attention.dates import parse_timing_phrase
 
@@ -2200,6 +3105,22 @@ def complete_analysis_run(run_id: int, result: dict) -> dict:
                             item_id=item_id,
                         )
                     )
+            elif cross_note_matched:
+                linked = set(
+                    session.scalars(
+                        select(TaskSourceItemRecord.item_id).where(
+                            TaskSourceItemRecord.task_id == task.id
+                        )
+                    ).all()
+                )
+                for item_id in source_item_ids:
+                    if item_id not in linked:
+                        session.add(
+                            TaskSourceItemRecord(
+                                task_id=task.id,
+                                item_id=item_id,
+                            )
+                        )
             else:
                 from app.attention.dates import parse_timing_phrase
 
@@ -2421,7 +3342,10 @@ def _task_to_dict(session, task: TaskRecord) -> dict:
         .where(TaskSourceItemRecord.task_id == task.id)
         .order_by(TaskSourceItemRecord.item_id.asc())
     ).all()
-    return {
+    from app.services.relationships import get_task_relationship_context
+
+    rel_ctx = get_task_relationship_context(session, task.owner_user_id, task.id, list(source_item_ids))
+    result = {
         "id": task.id,
         "text": task.text,
         "priority": task.priority,
@@ -2440,6 +3364,9 @@ def _task_to_dict(session, task: TaskRecord) -> dict:
         "created_at": task.created_at,
         "updated_at": task.updated_at,
     }
+    if rel_ctx:
+        result["relationship_context"] = rel_ctx
+    return result
 
 
 _KIND_FALLBACK = {"text": "Note", "url": "Saved link", "pdf": "PDF", "image": "Image", "voice": "Voice note"}
@@ -2472,7 +3399,20 @@ def _source_labels(session, owner_id, item_ids: list[int]) -> list[dict]:
         )
     ).all()
     by_id = {r.id: r for r in rows}
-    return [{"id": i, "label": _source_label(by_id[i]), "kind": by_id[i].item_type} for i in item_ids if i in by_id]
+    from app.services.classification import classification_view
+    sources = []
+    for i in item_ids:
+        if i in by_id:
+            entry = {"id": i, "label": _source_label(by_id[i]), "kind": by_id[i].item_type}
+            meaning = classification_view(session, by_id[i])
+            if meaning and meaning.get("primary_type"):
+                entry["classification"] = meaning
+            from app.services.extraction import view as extraction_view
+            extracted = extraction_view(session, by_id[i])
+            if extracted and extracted.get("data"):
+                entry["extraction"] = extracted
+            sources.append(entry)
+    return sources
 
 
 def list_tasks_from_db(status_filter: str = TASK_OPEN, due_date: Optional[str] = None) -> list[dict]:
@@ -2508,6 +3448,11 @@ def set_task_status(task_id: int, task_status: str) -> Optional[dict]:
         if task.status != task_status:
             task.status = task_status
             task.updated_at = datetime.now(timezone.utc).isoformat()
+            try:
+                from app.services.relationships import sync_task_relationship_status
+                sync_task_relationship_status(session, owner_id, task.id, task_status)
+            except Exception:
+                pass
             session.commit()
         return _task_to_dict(session, task)
 
@@ -2516,6 +3461,9 @@ def add_pdf_item_to_db(
     original_filename: str,
     storage_path: str,
     mime_type: str,
+    *,
+    file_sha256: Optional[str] = None,
+    allow_duplicate: bool = False,
 ) -> dict:
     """Persist uploaded PDF metadata before text extraction."""
     now = datetime.now(timezone.utc).isoformat()
@@ -2526,10 +3474,13 @@ def add_pdf_item_to_db(
             storage_path=storage_path,
             mime_type=mime_type,
             processing_status=STATUS_CAPTURED,
+            allow_duplicate=1 if allow_duplicate else 0,
             owner_user_id=require_owner_id(),
             created_at=now,
         )
         session.add(item)
+        session.flush()
+        _upsert_capture_fingerprint(session, item, file_sha256=file_sha256)
         session.commit()
         return _item_to_dict(item)
 
@@ -2542,6 +3493,7 @@ def complete_pdf_item_processing(
     extracted_text: str,
     mime_type: Optional[str],
     capture_meta: Optional[dict] = None,
+    file_sha256: Optional[str] = None,
 ) -> Optional[dict]:
     owner_id = require_owner_id()
     with SessionLocal() as session:
@@ -2557,6 +3509,8 @@ def complete_pdf_item_processing(
         item.processing_status = STATUS_READY
         item.error_message = None
         item.updated_at = datetime.now(timezone.utc).isoformat()
+        _upsert_capture_fingerprint(session, item, file_sha256=file_sha256)
+        _sync_relationships_safely(session, item)
         session.commit()
         return _item_to_dict(item)
 
@@ -2565,6 +3519,9 @@ def add_image_item_to_db(
     original_filename: str,
     storage_path: str,
     mime_type: str,
+    *,
+    file_sha256: Optional[str] = None,
+    allow_duplicate: bool = False,
 ) -> dict:
     """Persist uploaded image metadata before OCR/description."""
     now = datetime.now(timezone.utc).isoformat()
@@ -2575,10 +3532,13 @@ def add_image_item_to_db(
             storage_path=storage_path,
             mime_type=mime_type,
             processing_status=STATUS_CAPTURED,
+            allow_duplicate=1 if allow_duplicate else 0,
             owner_user_id=require_owner_id(),
             created_at=now,
         )
         session.add(item)
+        session.flush()
+        _upsert_capture_fingerprint(session, item, file_sha256=file_sha256)
         session.commit()
         return _item_to_dict(item)
 
@@ -2592,6 +3552,7 @@ def complete_image_item_processing(
     ai_description: str,
     mime_type: Optional[str],
     capture_meta: Optional[dict] = None,
+    file_sha256: Optional[str] = None,
 ) -> Optional[dict]:
     owner_id = require_owner_id()
     with SessionLocal() as session:
@@ -2608,6 +3569,8 @@ def complete_image_item_processing(
         item.processing_status = STATUS_READY
         item.error_message = None
         item.updated_at = datetime.now(timezone.utc).isoformat()
+        _upsert_capture_fingerprint(session, item, file_sha256=file_sha256)
+        _sync_relationships_safely(session, item)
         session.commit()
         return _item_to_dict(item)
 
@@ -2616,6 +3579,9 @@ def add_voice_item_to_db(
     original_filename: str,
     storage_path: str,
     mime_type: str,
+    *,
+    file_sha256: Optional[str] = None,
+    allow_duplicate: bool = False,
 ) -> dict:
     """Persist uploaded voice note metadata before transcription."""
     now = datetime.now(timezone.utc).isoformat()
@@ -2626,10 +3592,13 @@ def add_voice_item_to_db(
             storage_path=storage_path,
             mime_type=mime_type,
             processing_status=STATUS_CAPTURED,
+            allow_duplicate=1 if allow_duplicate else 0,
             owner_user_id=require_owner_id(),
             created_at=now,
         )
         session.add(item)
+        session.flush()
+        _upsert_capture_fingerprint(session, item, file_sha256=file_sha256)
         session.commit()
         return _item_to_dict(item)
 
@@ -2641,6 +3610,7 @@ def complete_voice_item_processing(
     raw_text: str,
     extracted_text: str,
     mime_type: Optional[str],
+    file_sha256: Optional[str] = None,
 ) -> Optional[dict]:
     owner_id = require_owner_id()
     with SessionLocal() as session:
@@ -2657,6 +3627,8 @@ def complete_voice_item_processing(
         item.processing_status = STATUS_READY
         item.error_message = None
         item.updated_at = datetime.now(timezone.utc).isoformat()
+        _upsert_capture_fingerprint(session, item, file_sha256=file_sha256)
+        _sync_relationships_safely(session, item)
         session.commit()
         return _item_to_dict(item)
 
@@ -2684,11 +3656,13 @@ def update_item_extracted_text(
         else:
             item.raw_text = cleaned
         item.updated_at = datetime.now(timezone.utc).isoformat()
+        _upsert_capture_fingerprint(session, item)
+        _sync_relationships_safely(session, item)
         session.commit()
         return _item_to_dict(item)
 
 
-def add_url_item_to_db(url: str) -> dict:
+def add_url_item_to_db(url: str, *, allow_duplicate: bool = False) -> dict:
     """Persist URL first (captured), then return the row for processing."""
     now = datetime.now(timezone.utc).isoformat()
     with SessionLocal() as session:
@@ -2696,10 +3670,13 @@ def add_url_item_to_db(url: str) -> dict:
             item_type=URL_ITEM_TYPE,
             source_url=url,
             processing_status=STATUS_CAPTURED,
+            allow_duplicate=1 if allow_duplicate else 0,
             owner_user_id=require_owner_id(),
             created_at=now,
         )
         session.add(item)
+        session.flush()
+        _upsert_capture_fingerprint(session, item)
         session.commit()
         return _item_to_dict(item)
 
@@ -2713,6 +3690,7 @@ def mark_item_processing(item_id: int) -> Optional[dict]:
         item.processing_status = STATUS_PROCESSING
         item.error_message = None
         item.updated_at = datetime.now(timezone.utc).isoformat()
+        _sync_relationships_safely(session, item)
         session.commit()
         return _item_to_dict(item)
 
@@ -2739,6 +3717,8 @@ def complete_url_item_processing(
         item.processing_status = STATUS_READY
         item.error_message = None
         item.updated_at = datetime.now(timezone.utc).isoformat()
+        _upsert_capture_fingerprint(session, item)
+        _sync_relationships_safely(session, item)
         session.commit()
         return _item_to_dict(item)
 
@@ -2752,6 +3732,7 @@ def fail_item_processing(item_id: int, error_message: str) -> Optional[dict]:
         item.processing_status = STATUS_FAILED
         item.error_message = error_message[:1000]
         item.updated_at = datetime.now(timezone.utc).isoformat()
+        _sync_relationships_safely(session, item)
         session.commit()
         return _item_to_dict(item)
 
@@ -2818,7 +3799,7 @@ def set_task_reminder_in_db(task_id: int, reminder_iso_date: str) -> Optional[di
         return _task_to_dict(session, task)
 
 
-def get_attention_board() -> dict:
+def get_attention_board(task_records: Optional[list[dict]] = None) -> dict:
     from app.attention.dates import (
         classify_attention_bucket,
         parse_timing_phrase,
@@ -2838,7 +3819,10 @@ def get_attention_board() -> dict:
         "reference_date": today.isoformat(),
     }
     stale_sources = outdated_item_ids()
-    for task in list_tasks_from_db(status_filter=TASK_OPEN):
+    tasks = task_records if task_records is not None else list_tasks_from_db(status_filter=TASK_OPEN)
+    for task in tasks:
+        if task.get("status") != TASK_OPEN:
+            continue
         sources = set(task.get("source_item_ids") or [])
         if sources and sources <= stale_sources:
             # Every note behind this task was cancelled by a newer one: keep it out of Today.
@@ -2878,8 +3862,8 @@ def get_attention_board() -> dict:
     return board
 
 
-def get_daily_briefing() -> dict:
-    board = get_attention_board()
+def get_daily_briefing(board: Optional[dict] = None) -> dict:
+    board = board if board is not None else get_attention_board()
     priority_rank = {"High": 0, "Medium": 1, "Low": 2}
     focus = sorted(
         board["overdue"] + board["today"],
@@ -3232,6 +4216,7 @@ def _relation_to_dict(row: ItemRelationRecord) -> dict:
         "score": float(row.score),
         "dismissed": bool(row.dismissed),
         "created_at": row.created_at,
+        "extraction_links": {"a": f"/api/items/{row.item_id_a}/extraction", "b": f"/api/items/{row.item_id_b}/extraction"},
     }
 
 
@@ -3451,7 +4436,26 @@ def _pref_to_dict(row: UserPreferenceRecord) -> dict:
     }
 
 
-SETTING_KEYS = {"ai_enabled", "notifications", "alerts_read", "writing"}
+SETTING_KEYS = {"ai_enabled", "notifications", "alerts_read", "writing", "appearance_theme"}
+
+
+def get_appearance_settings() -> dict:
+    """Return the current owner's validated appearance choice."""
+    raw = get_preference_value("appearance_theme")
+    if raw:
+        try:
+            value = json.loads(raw)
+            theme = value.get("theme")
+            mode = value.get("mode")
+            if theme in {"classic", "cosmic", "cutie"} and mode in {"dark", "light"}:
+                if theme == "cosmic":
+                    return {"theme": theme, "mode": "dark"}
+                if theme == "cutie":
+                    return {"theme": theme, "mode": "light"}
+                return {"theme": theme, "mode": mode}
+        except (ValueError, AttributeError, TypeError):
+            pass
+    return {"theme": "classic", "mode": "dark"}
 
 
 def list_preferences(*, include_settings: bool = False) -> list[dict]:
@@ -3508,6 +4512,80 @@ def delete_preference(key: str) -> bool:
         session.delete(row)
         session.commit()
         return True
+
+
+# Saved places deliberately reuse the owner-scoped preference store. They are
+# user-authored working context, not an AI-derived record, and need no schema.
+SAVED_PLACE_PREFIX = "saved_place:"
+
+
+def list_saved_places() -> list[dict]:
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        rows = session.scalars(
+            select(UserPreferenceRecord).where(
+                UserPreferenceRecord.owner_user_id == owner_id,
+                UserPreferenceRecord.pref_key.like(f"{SAVED_PLACE_PREFIX}%"),
+            ).order_by(UserPreferenceRecord.updated_at.desc())
+        ).all()
+        places = []
+        for row in rows:
+            try:
+                place = json.loads(row.pref_value)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if isinstance(place, dict) and place.get("id") and place.get("project"):
+                places.append({**place, "updated_at": row.updated_at})
+        return places
+
+
+def save_place_in_db(payload: dict) -> dict:
+    """Persist a user-confirmed resume point and reject foreign source links."""
+    import uuid
+
+    owner_id = require_owner_id()
+    place_id = str(payload.get("id") or uuid.uuid4().hex)
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", place_id):
+        raise ValueError("Invalid saved place id.")
+    item_ids = sorted({int(value) for value in payload.get("item_ids", [])})
+    task_ids = sorted({int(value) for value in payload.get("task_ids", [])})
+    with SessionLocal() as session:
+        if item_ids:
+            owned_items = set(session.scalars(select(InboxItemRecord.id).where(
+                InboxItemRecord.owner_user_id == owner_id, InboxItemRecord.id.in_(item_ids)
+            )).all())
+            if owned_items != set(item_ids):
+                raise ValueError("A linked item was not found.")
+        if task_ids:
+            owned_tasks = set(session.scalars(select(TaskRecord.id).where(
+                TaskRecord.owner_user_id == owner_id, TaskRecord.id.in_(task_ids)
+            )).all())
+            if owned_tasks != set(task_ids):
+                raise ValueError("A linked task was not found.")
+    place = {
+        "id": place_id,
+        "project": payload["project"].strip(),
+        "current_objective": payload.get("current_objective"),
+        "last_completed_step": payload.get("last_completed_step"),
+        "unfinished_work": payload.get("unfinished_work"),
+        "decisions": payload.get("decisions"),
+        "blockers": payload.get("blockers"),
+        "people": [str(name).strip() for name in payload.get("people", []) if str(name).strip()],
+        "next_action": payload.get("next_action"),
+        "item_ids": item_ids,
+        "task_ids": task_ids,
+    }
+    saved = set_preference(
+        f"{SAVED_PLACE_PREFIX}{place_id}", json.dumps(place, ensure_ascii=False),
+        f"Saved place: {place['project']}", "saved_place",
+    )
+    return {**place, "updated_at": saved["updated_at"]}
+
+
+def delete_saved_place(place_id: str) -> bool:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", place_id):
+        return False
+    return delete_preference(f"{SAVED_PLACE_PREFIX}{place_id}")
 
 
 def create_task_from_chat(
@@ -3569,6 +4647,8 @@ def create_task_from_chat(
         session.flush()
         if item is not None:
             session.add(TaskSourceItemRecord(task_id=task.id, item_id=item.id))
+            session.flush()
+            _sync_relationships_safely(session, item)
         session.commit()
         return _task_to_dict(session, task), True
 
@@ -3580,6 +4660,8 @@ def create_task_for_item(
     priority: str,
     due_on: Optional[str],
     reminder_at: Optional[str],
+    warn_on_duplicate: bool = False,
+    save_anyway: bool = False,
 ) -> Optional[dict]:
     """The task the person set up while saving this capture (their date, priority, reminder).
 
@@ -3594,9 +4676,28 @@ def create_task_for_item(
         if item is None:
             return None
         task = session.scalars(select(TaskRecord).where(TaskRecord.dedup_key == dedup)).first()
+        effective_text = (text or "").strip()[:200] or _source_label(item)
+        if task is None and warn_on_duplicate and not save_anyway:
+            from app.services.duplicate import DuplicateDetectionService
+
+            dup_res = DuplicateDetectionService.check_task_duplicate_in_session(
+                session,
+                owner_id,
+                effective_text,
+                due_on=due_on,
+                exclude_dedup_key=dedup,
+            )
+            if dup_res.get("is_duplicate") and dup_res.get("matching_task"):
+                raise DuplicateTaskError(
+                    dup_res.get("explanation") or "A similar open task already exists.",
+                    dup_res["matching_task"],
+                    assessment_category=dup_res.get("assessment_category") or "POSSIBLE_TASK_DUPLICATE",
+                    similarity=float(dup_res.get("similarity") or 0.85),
+                    explanation=dup_res.get("explanation"),
+                )
         if task is None:
             task = TaskRecord(
-                text=(text or "").strip()[:200] or _source_label(item),
+                text=effective_text,
                 status=TASK_OPEN,
                 dedup_key=dedup,
                 owner_user_id=owner_id,
@@ -3616,6 +4717,8 @@ def create_task_for_item(
         session.flush()
         if session.get(TaskSourceItemRecord, (task.id, item.id)) is None:
             session.add(TaskSourceItemRecord(task_id=task.id, item_id=item.id))
+        session.flush()
+        _sync_relationships_safely(session, item)
         session.commit()
         return _task_to_dict(session, task)
 
@@ -3705,6 +4808,23 @@ def delete_all_tasks_from_db() -> int:
             session.delete(session.get(TaskRecord, task_id))
         session.commit()
         return len(task_ids)
+
+
+def clear_current_owner_data() -> dict:
+    """Permanently clear product data for exactly the current owner, not their login."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        item_count = session.scalar(select(func.count()).select_from(InboxItemRecord).where(
+            InboxItemRecord.owner_user_id == owner_id)) or 0
+        task_count = session.scalar(select(func.count()).select_from(TaskRecord).where(
+            TaskRecord.owner_user_id == owner_id)) or 0
+        # Keep the user account. Reverse dependency order removes derived children first.
+        for table in reversed(Base.metadata.sorted_tables):
+            owner_column = table.c.get("owner_user_id")
+            if owner_column is not None:
+                session.execute(delete(table).where(owner_column == owner_id))
+        session.commit()
+    return {"deleted_items": int(item_count), "deleted_tasks": int(task_count)}
 
 
 def get_task_for_owner(task_id: int) -> Optional[dict]:
@@ -3921,3 +5041,12 @@ def delete_chat(chat_id: int) -> bool:
         session.delete(chat)
         session.commit()
         return True
+
+
+# Classification follows committed canonical content writes, including imports
+# and rich-capture extraction. The hook never makes a provider call.
+from app.services.classification import install_hooks as _install_classification_hooks
+from app.services.ai_cache import install_cache_invalidation_hooks as _install_cache_hooks
+import sys as _classification_sys
+_install_classification_hooks(SessionLocal, _classification_sys.modules[__name__])
+_install_cache_hooks()

@@ -9,14 +9,11 @@
   <link rel="icon" type="image/svg+xml" href="/static/favicon.svg" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <script>
-    try {
-      var stored = localStorage.getItem('lifeInboxTheme');
-      if (stored === 'light' || stored === 'classic') document.documentElement.dataset.theme = 'light';
-      if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.documentElement.classList.add('hero-intro');
-    } catch (e) { /* storage unavailable: keep the default theme */ }
+    if (!matchMedia('(prefers-reduced-motion: reduce)').matches) document.documentElement.classList.add('hero-intro');
   </script>
   <link rel="preload" href="/static/fonts/inter-latin-var.woff2" as="font" type="font/woff2" crossorigin />
   <link rel="stylesheet" href="/static/styles.css?v=sidebar-width-176" />
+  <link rel="stylesheet" href="/static/themes.css" />
 </head>
 <body>
   <div class="orbs" aria-hidden="true"><i class="orb o1"></i><i class="orb o2"></i><i class="orb o3"></i></div>
@@ -176,6 +173,7 @@
               <form id="homeCaptureForm" class="home-capture-form">
                 <label class="sr" for="homeCaptureText">Note text</label>
                 <textarea id="homeCaptureText" maxlength="2000" placeholder="A thought, a plan, a link to remember…"></textarea>
+                <div id="homeContextSuggestion" class="capture-context-suggestion" hidden></div>
                 <div class="home-capture-foot"><span>Saved to your Library</span><button type="submit" id="homeCaptureButton">Save note <span aria-hidden="true">↗</span></button></div>
               </form>
             </section>
@@ -189,6 +187,15 @@
             <section class="home-card home-topics-card">
               <div class="home-card-head"><div><p class="home-kicker">YOUR SPACE</p><h2>Topics</h2></div><a href="#organize" class="home-small-link">Organize</a></div>
               <div id="homeTopics" class="home-topic-list"><p class="home-empty">Loading topics…</p></div>
+            </section>
+            <section class="home-card" aria-labelledby="savedPlaceTitle">
+              <div class="home-card-head"><div><p class="home-kicker">RESUME LATER</p><h2 id="savedPlaceTitle">Save my place</h2></div></div>
+              <form id="savedPlaceForm" class="home-capture-form">
+                <label class="sr" for="savedPlaceProject">Project or topic</label><input id="savedPlaceProject" maxlength="120" placeholder="Project or topic" required />
+                <label class="sr" for="savedPlaceNext">Next action</label><textarea id="savedPlaceNext" maxlength="1000" placeholder="What should you do next?"></textarea>
+                <div class="home-capture-foot"><span>Saved only to your inbox</span><button type="submit">Save place</button></div>
+              </form>
+              <div id="savedPlacesList" class="home-topic-list" aria-live="polite"></div>
             </section>
           </aside>
           <div class="home-content">
@@ -838,10 +845,13 @@
           <span class="dup-date" id="dupDate"></span>
         </div>
         <div class="dup-snippet" id="dupSnippet"></div>
+        <div class="dup-evidence" id="dupEvidence" hidden></div>
+        <div class="dup-candidates" id="dupCandidates" hidden></div>
       </div>
 
       <div class="dup-actions">
         <button type="button" class="btn primary dup-open-btn" id="dupOpenBtn">Open existing note</button>
+        <button type="button" class="btn secondary dup-correct-btn" id="dupCorrectBtn" hidden>Apply as correction (keep history)</button>
         <button type="button" class="btn secondary dup-update-btn" id="dupUpdateBtn">Add as an update</button>
         <button type="button" class="btn ghost dup-anyway-btn" id="dupAnywayBtn">Save as separate note anyway</button>
         <button type="button" class="btn ghost dup-cancel-btn" id="dupCancelBtn">Cancel</button>
@@ -899,5 +909,6 @@
   <script src="/static/delight.js"></script>
   <script src="/static/smooth.js"></script>
   <script src="/static/tour.js"></script>
+  <script src="/static/themes.js"></script>
 </body>
 </html>

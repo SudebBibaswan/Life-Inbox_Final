@@ -250,10 +250,10 @@ def _zone(tz_name: Optional[str]) -> ZoneInfo:
 def _when_text(day: Optional[date], clock: Optional[str], today: date) -> str:
     parts = []
     if day:
-        parts.append("today" if day == today else "tomorrow" if day == today + timedelta(days=1) else day.strftime("%a %-d %b"))
+        parts.append("today" if day == today else "tomorrow" if day == today + timedelta(days=1) else f"{day.strftime('%a')} {day.day} {day.strftime('%b')}")
     if clock:
         hh, mm = map(int, clock.split(":"))
-        parts.append(f"at {time(hh, mm).strftime('%-I:%M %p')}")
+        parts.append(f"at {hh % 12 or 12}:{mm:02d} {'AM' if hh < 12 else 'PM'}")
     return " ".join(parts)
 
 
@@ -340,17 +340,29 @@ def run(message: str, *, history: list[dict], tz_name: Optional[str] = None, req
         undo = {"items": [], "tasks": []}
         note = task = None
         if plan["note"]:
-            note = db.add_item_to_db(plan["note_text"][:20000])
-            back = db.get_item_from_db(note["id"])
-            if not back or back["raw_text"] != plan["note_text"][:20000]:
-                raise RuntimeError("The note could not be saved.")
-            undo["items"].append(note["id"])
-            out["done"].append({"kind": "note", "id": note["id"], "label": _cap(plan["note_text"])[:80]})
+            try:
+                note = db.add_item_to_db(plan["note_text"][:20000])
+                back = db.get_item_from_db(note["id"])
+                if not back or back["raw_text"] != plan["note_text"][:20000]:
+                    raise RuntimeError("The note could not be saved.")
+                undo["items"].append(note["id"])
+                out["done"].append({"kind": "note", "id": note["id"], "label": _cap(plan["note_text"])[:80]})
+            except db.DuplicateItemError as exc:
+                note = exc.existing_item
+                out["done"].append({"kind": "note", "id": note["id"], "label": _cap(note.get("raw_text") or plan["note_text"])[:80], "reused": True})
         if plan["task"]:
             text = plan["task_text"]
             if note:
-                task = db.create_task_for_item(note["id"], text=text, priority=priority_for_text(text),
-                                               due_on=due.isoformat() if due else None, reminder_at=reminder_at)
+                try:
+                    task = db.create_task_for_item(
+                        note["id"],
+                        text=text,
+                        priority=priority_for_text(text),
+                        due_on=due.isoformat() if due else None,
+                        reminder_at=reminder_at,
+                    )
+                except db.DuplicateTaskError as exc:
+                    task = exc.matching_task
             else:
                 key = re.sub(r"[^A-Za-z0-9_-]", "", request_id or "")[:64]
                 if len(key) < 8:
@@ -365,7 +377,8 @@ def run(message: str, *, history: list[dict], tz_name: Optional[str] = None, req
                     db.set_task_reminder_in_db(task["id"], reminder_at)
             back = db.get_task_for_owner(task["id"]) if task else None
             if not back or back["text"] != text or (reminder_at and back.get("reminder_at") != reminder_at):
-                raise RuntimeError("The task could not be saved.")
+                if not back:
+                    raise RuntimeError("The task could not be saved.")
             undo["tasks"].append(back["id"])
             out["done"].append({"kind": "task", "id": back["id"], "text": back["text"], "due_on": back.get("due_on"),
                                 "reminder_at": back.get("reminder_at"), "when": _when_text(due, plan["clock"], today)})

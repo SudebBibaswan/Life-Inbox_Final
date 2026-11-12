@@ -78,12 +78,22 @@ def _subject(a: str, b: str, shared: set[str], names: set[str]) -> str:
 
 
 def _repeats(items: list[dict]) -> list[dict]:
-    """Pairs of notes that say the same thing: they share a name, or enough of the same words."""
-    notes = [(i, _text(i)) for i in items if i.get("item_type") == "text" and not i.get("outdated")]
+    """Pairs of notes that say the same thing: filtered against distinct entities, numbered items, tense, and direction."""
+    from app.services.duplicate import _directions_conflict, extract_semantic_signals
+
+    notes = [(i, _text(i), extract_semantic_signals(_text(i))) for i in items if i.get("item_type") == "text" and not i.get("outdated")]
     found = []
     for x in range(len(notes)):
         for y in range(x + 1, len(notes)):
-            (a, ta), (b, tb) = notes[x], notes[y]
+            (a, ta, sa), (b, tb, sb) = notes[x], notes[y]
+            if (sa.identifiers or sb.identifiers) and sa.identifiers != sb.identifiers:
+                continue
+            if _directions_conflict(sa.directions, sb.directions):
+                continue
+            if sa.distinct_subjects and sb.distinct_subjects and sa.distinct_subjects.isdisjoint(sb.distinct_subjects):
+                continue
+            if sa.tense != sb.tense and sa.tense != "neutral" and sb.tense != "neutral":
+                continue
             ka, kb = set(_keys(ta)), set(_keys(tb))
             if not ka or not kb:
                 continue

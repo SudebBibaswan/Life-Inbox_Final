@@ -6,13 +6,14 @@ import json
 import logging
 import math
 import os
+import re
 from app.engineering.telemetry import observed
 from collections import Counter
 from dataclasses import dataclass
 from typing import Optional
 
 from app.retrieval.documents import TextPassage, _tokenize, load_passages
-from app.retrieval.meaning import stem, variants
+from app.retrieval.meaning import significant_tokens, stem, variants
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +75,26 @@ def _keyword_score(query_tokens: list[str], passage: TextPassage) -> float:
     return hits / len(query_tokens)
 
 
+def _ask_segments(passages: list[TextPassage]) -> list[TextPassage]:
+    """Split long or multi-person notes into source-exact segments while preserving short cohesive notes."""
+    from dataclasses import replace
+
+    output = []
+    for passage in passages:
+        parts = [part.strip() for part in re.split(r"(?<=[.!?])\s+|;\s+", passage.passage) if part.strip()]
+        if len(parts) <= 1:
+            output.append(passage)
+            continue
+        # Keep short cohesive single-subject notes whole so cross-sentence context (e.g. contact info + fact)
+        # is never stripped when redacting or answering, while splitting multi-person / longer notes cleanly.
+        proper_names = set(re.findall(r"(?<!^)(?<![.!?]\s)\b([A-Z][a-z]{2,})\b", passage.passage))
+        if len(passage.passage) <= 240 and len(parts) <= 2 and len(proper_names) <= 1:
+            output.append(passage)
+            continue
+        output.extend(replace(passage, passage=part) for part in parts)
+    return output
+
+
 def _embedding_scores(query: str, candidates: list[TextPassage]) -> Optional[list[float]]:
     """Rerank a small local candidate set only after an explicit opt-in."""
     enabled = os.getenv("LIFE_INBOX_ENABLE_EMBEDDINGS", "").strip().lower() in {"1", "true", "yes"}
@@ -129,11 +150,14 @@ def search_passages(
     item_id: Optional[int] = None,
     created_after: Optional[str] = None,
     created_before: Optional[str] = None,
+    query_plan: Optional[dict] = None,
 ) -> list[RankedPassage]:
     q = query.strip()
     if not q:
         return []
-    query_tokens = _tokenize(q)
+    # Filler words otherwise dilute short, useful queries such as "what did I
+    # do with Rahul?" into a weak match for the one term that matters.
+    query_tokens = significant_tokens(q)
     passages = load_passages(
         item_type=item_type,
         processing_status=processing_status,
@@ -143,6 +167,24 @@ def search_passages(
     )
     if not passages:
         return []
+    resolved_people = []
+    matched_rel_items: set[int] = set()
+    if query_plan:
+        from app.retrieval.understanding import person_names
+        resolved_people = person_names(query_plan, passages)
+        passages = _ask_segments(passages)
+        try:
+            from app.database import get_current_owner_id
+            from app.services.relationships import query_relationships_for_ask
+            owner_id = get_current_owner_id()
+            if owner_id is not None:
+                matched_rel_items = {
+                    rel["source_item_id"]
+                    for rel in query_relationships_for_ask(owner_id, q, resolved_people, query_plan)
+                    if rel.get("source_item_id") is not None
+                }
+        except Exception:
+            matched_rel_items = set()
 
     vectors, _, _ = _build_tfidf_vectors(passages)
     query_vec: Counter[str] = Counter()
@@ -154,8 +196,28 @@ def search_passages(
     local: list[RankedPassage] = []
     for passage, vec in zip(passages, vectors):
         kw = _keyword_score(query_tokens, passage)
+        from app.services.extraction import matches_entity
+        if matches_entity(q, passage.extraction, passage.passage):
+            kw = max(kw, 1.0)
         sem = _cosine(query_vec, vec)
         score = 0.55 * kw + 0.45 * sem
+        if score >= min_score * 0.8:
+            sk = (passage.source_kind or "").lower()
+            if sk.startswith("note correction"):
+                score += 0.18
+            elif sk.startswith("conflict resolution"):
+                score += 0.15
+            elif sk.startswith("status update"):
+                score += 0.10
+            elif sk.startswith("note update"):
+                score += 0.04
+        if query_plan:
+            from app.retrieval.understanding import relationship_score
+            score = relationship_score(
+                RankedPassage(score, passage, kw, sem), query_plan, resolved_people
+            )
+        if score >= 0 and passage.item_id in matched_rel_items:
+            score += 0.16
         local.append(
             RankedPassage(
                 score=score,
@@ -165,6 +227,29 @@ def search_passages(
             )
         )
     local.sort(key=lambda row: row.score, reverse=True)
+    # Promise direction is a hard retrieval constraint only when a matching
+    # direction exists. If it does not, keep the opposite-direction source so
+    # Ask can explicitly correct the user rather than pretending there is no
+    # evidence at all.
+    if query_plan and resolved_people:
+        direction = query_plan.get("relationship")
+        names = [re.escape(name.casefold()) for name in resolved_people]
+        if direction in {"user_to_person", "person_to_user"}:
+            def _is_expected(row):
+                text = row.passage.passage.casefold()
+                if direction == "user_to_person":
+                    return any(re.search(rf"\b(?:i|we)\b.{{0,30}}\bpromised\b.{{0,30}}\b{name}\b", text) for name in names)
+                return any(
+                    re.search(rf"\b{name}\b.{{0,30}}\bpromised\b", text)
+                    and not re.search(rf"\b(?:i|we)\b.{{0,30}}\bpromised\b.{{0,30}}\b{name}\b", text)
+                    for name in names
+                )
+            if any(_is_expected(row) for row in local):
+                for row in local:
+                    if not _is_expected(row):
+                        row.score = -1.0
+                local = [row for row in local if row.score >= 0]
+                local.sort(key=lambda row: row.score, reverse=True)
     embedding_scores = _embedding_scores(q, [row.passage for row in local[:32]])
     if embedding_scores is not None:
         for row, embedding_score in zip(local, embedding_scores):
@@ -172,4 +257,9 @@ def search_passages(
             row.score = 0.35 * row.keyword_score + 0.20 * row.semantic_score + 0.45 * embedding_score
     ranked = [row for row in local if row.score >= min_score]
     ranked.sort(key=lambda row: row.score, reverse=True)
+    if query_plan:
+        from app.engineering.telemetry import emit
+        emit("operation", "ask.retrieval", status="success", operation="ask_entity_retrieval",
+             outcome=query_plan.get("intent", "memory_lookup"), candidate_count=len(passages),
+             result_count=len(ranked[:limit]), filter_count=int(bool(resolved_people)) + int(bool(query_plan.get("task_only"))))
     return ranked[:limit]

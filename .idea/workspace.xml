@@ -5,24 +5,47 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="28316077-6ad2-46e7-aec8-9ca6aad98103" name="Changes" comment="">
-      <change beforePath="$PROJECT_DIR$/.env.example" beforeDir="false" afterPath="$PROJECT_DIR$/.env.example" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.gitignore" beforeDir="false" afterPath="$PROJECT_DIR$/.gitignore" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/README.md" beforeDir="false" afterPath="$PROJECT_DIR$/README.md" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/auth.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/auth.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/RUN.txt" beforeDir="false" afterPath="$PROJECT_DIR$/RUN.txt" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/assistant.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/assistant.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/assistant_insight.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/assistant_insight.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/attention/headsup.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/attention/headsup.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/attention/overview.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/attention/overview.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/copilot.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/copilot.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/database.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/database.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/demo_workspace.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/demo_workspace.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/engineering/api.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/engineering/api.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/engineering/telemetry.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/engineering/telemetry.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/llm.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/llm.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/main.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/main.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/reminders.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/reminders.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/organizer.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/organizer.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/prompts.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/prompts.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/retrieval/ask.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/retrieval/ask.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/retrieval/documents.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/retrieval/documents.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/retrieval/meaning.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/retrieval/meaning.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/retrieval/search.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/retrieval/search.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/safety.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/safety.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/schemas.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/schemas.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/services/__init__.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/__init__.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/services/citations.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/citations.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/services/duplicate.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/duplicate.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/services/idempotency.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/idempotency.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/services/intelligent_capture.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/intelligent_capture.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/services/jobs.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/jobs.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/services/search.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/search.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/services/verification.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/verification.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/static/app.js" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/app.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/static/delight.js" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/delight.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/static/engineering.css" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/engineering.css" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/static/engineering.js" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/engineering.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/static/nav.js" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/nav.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/static/styles.css" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/styles.css" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/templates/index.html" beforeDir="false" afterPath="$PROJECT_DIR$/app/templates/index.html" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/test_api.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_api.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/test_assistant.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_assistant.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/test_isolation.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_isolation.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/tests/test_migrations.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_migrations.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/test_privacy_notifications.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_privacy_notifications.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/test_retrieval.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_retrieval.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />

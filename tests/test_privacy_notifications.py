@@ -72,7 +72,7 @@ def test_what_is_sent_to_ai_is_redacted_logged_and_the_note_is_unchanged(client,
     assert client.get(f"/api/items/{note['id']}").json()["raw_text"] == NOTE
 
     last = client.get("/api/privacy").json()["last_sent"][0]
-    assert last["feature"] == "ask" and last["template"] == "memory_answer v2"
+    assert last["feature"] == "ask" and last["template"] == "memory_answer v3"
     assert last["hidden"]["phone"] >= 2 and last["hidden"]["email"] == 1
     assert "9876543210" not in last["preview"] and "[phone hidden]" in last["preview"]
 

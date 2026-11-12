@@ -52,6 +52,13 @@ from app.database import (
     add_pdf_item_to_db,
     add_url_item_to_db,
     add_voice_item_to_db,
+    DuplicateItemError,
+    DuplicateTaskError,
+    find_item_by_file_sha256,
+    find_item_by_normalized_url,
+    list_recent_assessments,
+    record_capture_assessment,
+    set_item_file_sha256,
     complete_image_item_processing,
     complete_pdf_item_processing,
     complete_voice_item_processing,
@@ -67,6 +74,7 @@ from app.database import (
     fail_item_processing,
     get_attention_board,
     get_daily_briefing,
+    get_appearance_settings,
     get_item_from_db,
     get_item_insight,
     delete_preference,
@@ -74,6 +82,9 @@ from app.database import (
     list_preferences,
     get_latest_successful_analysis,
     get_organization_dashboard,
+    home_dashboard_summary,
+    list_home_heads_up_items,
+    list_home_tasks,
     init_db,
     schema_problem,
     OwnerRequiredError,
@@ -97,6 +108,7 @@ from app.database import (
     set_chat_message_outcome,
     resolve_task_proposals,
     set_task_status,
+    set_preference,
     snooze_task_in_db,
     start_analysis_run,
     update_item_extracted_text,
@@ -116,6 +128,10 @@ from app.retrieval.ask import build_grounded_answer
 from app.retrieval.search import search_passages
 from app.demo_workspace import WALKTHROUGH, authorize_demo_user, load as load_demo_workspace, remove as remove_demo_workspace, status as demo_workspace_status
 from app.schemas import (
+    CaptureClassification,
+    ClassificationCorrection,
+    InformationExtraction,
+    ExtractionCorrection,
     CopilotRequest,
     CopilotUndo,
     GeminiConnectRequest,
@@ -128,6 +144,7 @@ from app.schemas import (
     AssistantRequest,
     PreferenceOut,
     PreferenceUpdate,
+    AppearanceThemeUpdate,
     ImportRequest,
     ImportResult,
     TaskBulkRequest,
@@ -143,6 +160,8 @@ from app.schemas import (
     InsightOverrideUpdate,
     ItemInsight,
     ItemRelation,
+    SemanticRelationshipUpdate,
+    SavedPlaceUpsert,
     Note,
     NoteCreate,
     NoteUpdate,
@@ -168,8 +187,11 @@ from app.schemas import (
     ItemUpdate,
     ItemUpdateCreate,
     ItemUpdateUpdate,
+    AiBatchCreateRequest,
+    AiQuotaPolicyUpdate,
     CaptureAnalysisRequest,
     CaptureAnalysisResponse,
+    TaskDuplicateCheckRequest,
 )
 
 
@@ -180,7 +202,7 @@ logger = logging.getLogger(__name__)
 async def _lifespan(_app):
     """Start the reminder worker and background job worker with the app and stop them cleanly."""
     from app.reminders import ReminderWorker
-    from app.services import BackgroundJobWorker, register_job_handler
+    from app.services.jobs import BackgroundJobWorker, register_job_handler
 
     def _run_ai_analysis_job(payload: dict, owner_user_id: Optional[int]):
         from app.database import set_current_owner_id
@@ -190,6 +212,10 @@ async def _lifespan(_app):
         _do_analyze_inbox(only_new=payload.get("only_new", False))
 
     register_job_handler("ai_analysis", _run_ai_analysis_job)
+    from app.services.classification import JOB_TYPE, process as classify_capture
+    register_job_handler(JOB_TYPE, classify_capture)
+    from app.services.batch_jobs import BATCH_JOB_TYPE, handle_batch_item_job
+    register_job_handler(BATCH_JOB_TYPE, handle_batch_item_job)
 
     from app.engineering import telemetry
     from app import database as db
@@ -797,31 +823,46 @@ def create_item(
     warn_on_duplicate: bool = Query(False),
     save_anyway: bool = Query(False),
     as_update_to: Optional[int] = Query(None),
+    as_correction_to: Optional[int] = Query(None),
+    update_type: Optional[str] = Query(None),
 ):
     from fastapi.params import Header as HeaderParam, Query as QueryParam
+    from app.database import add_item_update, get_item_from_db
     from app.services import (
-        DuplicateDetectionService,
         IdempotencyConflictError,
         IdempotencyService,
         IntelligentCaptureService,
         VerificationService,
     )
+    from app.services.duplicate import compute_normalized_hash
 
-    # Unwrap FastAPI Query/Header defaults when invoked directly
+    # Unwrap FastAPI Query/Header defaults when invoked directly in unit tests
     real_as_update_to = None if isinstance(as_update_to, (QueryParam, type(Query(None)))) else as_update_to
+    real_as_correction_to = None if isinstance(as_correction_to, (QueryParam, type(Query(None)))) else as_correction_to
+    real_update_type = None if isinstance(update_type, (QueryParam, type(Query(None)))) else update_type
     real_save_anyway = False if isinstance(save_anyway, (QueryParam, type(Query(False)))) else bool(save_anyway)
     real_warn = False if isinstance(warn_on_duplicate, (QueryParam, type(Query(False)))) else bool(warn_on_duplicate)
     real_key = None if isinstance(idempotency_key, (HeaderParam, type(Header(None)))) else idempotency_key
 
     owner_id = require_owner_id()
 
-    # Contextual note update
-    if real_as_update_to is not None:
-        from app.database import add_item_update, get_item_from_db
-        upd = add_item_update(real_as_update_to, payload.raw_text, update_type="update")
+    # Contextual note update or correction (never silently overwrite original note text)
+    target_parent_id = real_as_correction_to if real_as_correction_to is not None else real_as_update_to
+    if target_parent_id is not None:
+        effective_upd_type = real_update_type or ("correction" if real_as_correction_to is not None else "update")
+        upd = add_item_update(target_parent_id, payload.raw_text, update_type=effective_upd_type)
         if upd is None:
             raise HTTPException(status_code=404, detail="Target note not found or invalid.")
-        return get_item_from_db(real_as_update_to)
+        record_capture_assessment(
+            "EXISTING_INFORMATION_CORRECTION" if real_as_correction_to is not None else "EXISTING_INFORMATION_UPDATE",
+            confidence=0.95,
+            similarity_score=0.95,
+            target_item_id=target_parent_id,
+            update_id=upd["id"],
+            input_hash=compute_normalized_hash(payload.raw_text) or None,
+            chosen_action="apply_correction" if real_as_correction_to is not None else "append_update",
+        )
+        return get_item_from_db(target_parent_id)
 
     key = real_key or getattr(payload, "idempotency_key", None)
     req_hash = IdempotencyService.hash_request("POST", "/api/items", payload.model_dump())
@@ -834,7 +875,8 @@ def create_item(
         except IdempotencyConflictError as err:
             raise HTTPException(status_code=422, detail=str(err))
 
-    # Guardrails: Intelligent Capture, Date Validation, and Semantic Duplicate Detection
+    # Capture Intelligence: Date Validation, Exact/Near/Semantic Duplicates, Updates, Corrections & Conflicts
+    analysis = None
     if not real_save_anyway:
         analysis = IntelligentCaptureService.analyze_capture(payload.raw_text, owner_id)
         if analysis.get("is_invalid_date"):
@@ -847,60 +889,105 @@ def create_item(
                     "extracted_date": analysis.get("extracted_date"),
                 },
             )
-        if analysis.get("decision") in {"EXACT_DUPLICATE", "SEMANTIC_DUPLICATE"}:
-            cand = (analysis.get("candidate_items") or [{}])[0]
-            dup_type = "semantic" if analysis.get("decision") == "SEMANTIC_DUPLICATE" else "exact"
-            if real_warn:
-                return {
-                    "status": "duplicate_warning",
-                    "warning": analysis.get("warning"),
-                    "duplicate_type": dup_type,
-                    "similarity": analysis.get("confidence", 1.0),
-                    "matching_item_id": analysis.get("suggested_parent_id"),
-                    "matching_item_title": analysis.get("suggested_parent_title"),
-                    "matching_item": cand,
-                }
-            return JSONResponse(
-                status_code=409,
-                content={
-                    "status": "duplicate_detected",
-                    "duplicate_type": dup_type,
-                    "similarity": analysis.get("confidence", 1.0),
-                    "message": analysis.get("warning") or "This note already exists in your Life Inbox.",
-                    "matching_item_id": analysis.get("suggested_parent_id"),
-                    "matching_item_title": analysis.get("suggested_parent_title"),
-                    "matching_item": cand,
-                },
+        cat = analysis.get("assessment_category") or analysis.get("decision") or "NEW_INFORMATION"
+        interactive_categories = {
+            "EXACT_DUPLICATE",
+            "NEAR_DUPLICATE",
+            "SEMANTIC_DUPLICATE",
+            "EXISTING_INFORMATION_UPDATE",
+            "EXISTING_INFORMATION_CORRECTION",
+            "CONFLICTING_INFORMATION",
+            "AMBIGUOUS_INTENT",
+            "POSSIBLE_TASK_DUPLICATE",
+        }
+        should_block = (cat == "EXACT_DUPLICATE") or (real_warn and cat in interactive_categories)
+        if should_block:
+            cand_items = analysis.get("candidate_items") or []
+            cand_tasks = analysis.get("candidate_tasks") or []
+            cand = cand_items[0] if cand_items else {}
+            match_id = analysis.get("matching_item_id") or analysis.get("suggested_parent_id") or cand.get("id")
+            match_title = (
+                analysis.get("matching_item_title")
+                or analysis.get("suggested_parent_title")
+                or cand.get("title")
+                or cand.get("snippet")
+                or (f"Item {match_id}" if match_id else None)
             )
-
-        dup = DuplicateDetectionService.check_note_duplicate(payload.raw_text, owner_id)
-        if dup.get("is_duplicate"):
-            if real_warn:
-                return {
-                    "status": "duplicate_warning",
-                    "warning": dup.get("warning"),
-                    "duplicate_type": dup.get("duplicate_type"),
-                    "similarity": dup.get("similarity"),
-                    "matching_item_id": dup.get("matching_item_id"),
-                    "matching_item_title": dup.get("matching_item_title"),
-                    "matching_item": dup.get("matching_item"),
-                }
+            match_item = analysis.get("matching_item") or cand or None
+            dup_type = analysis.get("duplicate_type") or (
+                "exact" if cat == "EXACT_DUPLICATE" else ("semantic" if cat == "SEMANTIC_DUPLICATE" else ("near" if cat == "NEAR_DUPLICATE" else cat.lower()))
+            )
+            msg = (
+                analysis.get("warning")
+                or analysis.get("explanation")
+                or "This capture matches existing information in your Life Inbox."
+            )
+            record_capture_assessment(
+                cat,
+                confidence=float(analysis.get("confidence") or 0.0),
+                similarity_score=float(analysis.get("similarity_score") or analysis.get("similarity") or 0.0),
+                target_item_id=match_id,
+                target_task_id=cand_tasks[0].get("id") if cand_tasks else None,
+                input_hash=compute_normalized_hash(payload.raw_text) or None,
+                details={
+                    "evidence": analysis.get("evidence") or [],
+                    "matching_entities": analysis.get("matching_entities") or [],
+                    "conflict_details": analysis.get("conflict_details"),
+                },
+                chosen_action="prompted_user",
+            )
             return JSONResponse(
                 status_code=409,
                 content={
                     "status": "duplicate_detected",
-                    "duplicate_type": dup.get("duplicate_type"),
-                    "similarity": dup.get("similarity"),
-                    "message": dup.get("warning") or "This note already exists in your Life Inbox.",
-                    "matching_item_id": dup.get("matching_item_id"),
-                    "matching_item_title": dup.get("matching_item_title"),
-                    "matching_item": dup.get("matching_item"),
+                    "assessment_category": cat,
+                    "decision": analysis.get("decision") or cat,
+                    "duplicate_type": dup_type,
+                    "similarity": float(analysis.get("similarity_score") or analysis.get("similarity") or analysis.get("confidence") or 1.0),
+                    "confidence": float(analysis.get("confidence") or 1.0),
+                    "confidence_label": analysis.get("confidence_label") or "medium",
+                    "message": msg,
+                    "warning": analysis.get("warning") or msg,
+                    "explanation": analysis.get("explanation") or msg,
+                    "recommended_action": analysis.get("recommended_action") or "review_duplicate",
+                    "suggested_update_type": analysis.get("suggested_update_type"),
+                    "conflict_details": analysis.get("conflict_details"),
+                    "matching_item_id": match_id,
+                    "matching_item_title": match_title,
+                    "matching_item": match_item,
+                    "candidate_items": cand_items,
+                    "candidate_tasks": cand_tasks,
+                    "matching_entities": analysis.get("matching_entities") or [],
+                    "matching_dates": analysis.get("matching_dates") or [],
+                    "matching_activities": analysis.get("matching_activities") or [],
+                    "evidence": analysis.get("evidence") or [],
                 },
             )
 
     try:
-        item = add_item_to_db(payload.raw_text, allow_duplicate=save_anyway)
+        item = add_item_to_db(payload.raw_text, allow_duplicate=real_save_anyway)
         VerificationService.verify_item(item["id"], owner_id)
+        if analysis is not None:
+            cat = analysis.get("assessment_category") or analysis.get("decision") or "NEW_INFORMATION"
+            if cat != "NEW_INFORMATION":
+                record_capture_assessment(
+                    cat,
+                    confidence=float(analysis.get("confidence") or 0.0),
+                    similarity_score=float(analysis.get("similarity_score") or 0.0),
+                    source_item_id=item["id"],
+                    target_item_id=analysis.get("suggested_parent_id"),
+                    input_hash=compute_normalized_hash(payload.raw_text) or None,
+                    chosen_action="saved_as_new",
+                )
+        elif real_save_anyway:
+            record_capture_assessment(
+                "SAVE_ANYWAY_OVERRIDE",
+                confidence=1.0,
+                similarity_score=1.0,
+                source_item_id=item["id"],
+                input_hash=compute_normalized_hash(payload.raw_text) or None,
+                chosen_action="save_anyway",
+            )
         if key:
             IdempotencyService.save_response(owner_id, key, "/api/items", req_hash, 200, item)
         return item
@@ -909,12 +996,18 @@ def create_item(
             status_code=409,
             content={
                 "status": "duplicate_detected",
+                "assessment_category": exc.assessment_category,
+                "decision": exc.assessment_category,
                 "duplicate_type": exc.duplicate_type,
                 "similarity": exc.similarity,
                 "message": str(exc),
+                "warning": str(exc),
+                "explanation": exc.explanation,
                 "matching_item_id": exc.existing_item.get("id"),
                 "matching_item_title": exc.existing_item.get("title") or f"Item {exc.existing_item.get('id')}",
                 "matching_item": exc.existing_item,
+                "candidate_items": exc.candidate_items,
+                "matching_entities": exc.matching_entities,
             },
         )
     except HTTPException:
@@ -928,11 +1021,50 @@ def create_item(
 
 
 @app.post("/api/items/url", response_model=InboxItem, dependencies=[Depends(cost_limit("url"))])
-def create_url_item(payload: UrlItemCreate):
+def create_url_item(
+    payload: UrlItemCreate,
+    warn_on_duplicate: bool = Query(False),
+    save_anyway: bool = Query(False),
+):
+    from fastapi.params import Query as QueryParam
+
+    real_warn = False if isinstance(warn_on_duplicate, (QueryParam, type(Query(False)))) else bool(warn_on_duplicate)
+    real_save_anyway = False if isinstance(save_anyway, (QueryParam, type(Query(False)))) else bool(save_anyway)
     try:
         url = validate_public_http_url(payload.url)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if real_warn and not real_save_anyway:
+        dup_item = find_item_by_normalized_url(url)
+        if dup_item is not None:
+            record_capture_assessment(
+                "EXACT_DUPLICATE",
+                confidence=1.0,
+                similarity_score=1.0,
+                target_item_id=dup_item["id"],
+                chosen_action="prompted_user",
+            )
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "status": "duplicate_detected",
+                    "assessment_category": "EXACT_DUPLICATE",
+                    "decision": "EXACT_DUPLICATE",
+                    "duplicate_type": "exact",
+                    "similarity": 1.0,
+                    "confidence": 1.0,
+                    "confidence_label": "high",
+                    "message": "This URL has already been saved to your Life Inbox.",
+                    "warning": "This URL has already been saved to your Life Inbox.",
+                    "explanation": "Matches an existing saved URL (ignoring tracking query parameters).",
+                    "recommended_action": "review_duplicate",
+                    "matching_item_id": dup_item["id"],
+                    "matching_item_title": dup_item.get("title") or dup_item.get("source_url"),
+                    "matching_item": dup_item,
+                    "candidate_items": [dup_item],
+                },
+            )
 
     try:
         item = add_url_item_to_db(url)
@@ -947,7 +1079,16 @@ def create_url_item(payload: UrlItemCreate):
 
 
 @app.post("/api/items/pdf", response_model=InboxItem, dependencies=[Depends(cost_limit("upload"))])
-async def create_pdf_item(file: UploadFile = File(...)):
+async def create_pdf_item(
+    file: UploadFile = File(...),
+    warn_on_duplicate: bool = Query(False),
+    save_anyway: bool = Query(False),
+):
+    from fastapi.params import Query as QueryParam
+    from app.services.duplicate import compute_file_sha256
+
+    real_warn = False if isinstance(warn_on_duplicate, (QueryParam, type(Query(False)))) else bool(warn_on_duplicate)
+    real_save_anyway = False if isinstance(save_anyway, (QueryParam, type(Query(False)))) else bool(save_anyway)
     data = await file.read()
     try:
         safe_filename = validate_pdf_upload(
@@ -957,6 +1098,39 @@ async def create_pdf_item(file: UploadFile = File(...)):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    file_sha = compute_file_sha256(data)
+    if real_warn and not real_save_anyway:
+        dup_item = find_item_by_file_sha256(file_sha)
+        if dup_item is not None:
+            record_capture_assessment(
+                "EXACT_DUPLICATE",
+                confidence=1.0,
+                similarity_score=1.0,
+                target_item_id=dup_item["id"],
+                input_hash=file_sha,
+                chosen_action="prompted_user",
+            )
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "status": "duplicate_detected",
+                    "assessment_category": "EXACT_DUPLICATE",
+                    "decision": "EXACT_DUPLICATE",
+                    "duplicate_type": "exact",
+                    "similarity": 1.0,
+                    "confidence": 1.0,
+                    "confidence_label": "high",
+                    "message": "This PDF file was already uploaded to your Life Inbox.",
+                    "warning": "This PDF file was already uploaded to your Life Inbox.",
+                    "explanation": "Identical file contents (SHA-256 fingerprint match).",
+                    "recommended_action": "review_duplicate",
+                    "matching_item_id": dup_item["id"],
+                    "matching_item_title": dup_item.get("title") or dup_item.get("original_filename"),
+                    "matching_item": dup_item,
+                    "candidate_items": [dup_item],
+                },
+            )
 
     try:
         storage_path = store_pdf_bytes(data)
@@ -972,6 +1146,7 @@ async def create_pdf_item(file: UploadFile = File(...)):
     mime_type = (file.content_type or "application/pdf").split(";", 1)[0].strip()
     try:
         item = add_pdf_item_to_db(safe_filename, storage_path, mime_type)
+        set_item_file_sha256(item["id"], file_sha)
     except Exception as exc:
         logger.exception("Failed to save PDF item")
         raise HTTPException(
@@ -983,7 +1158,16 @@ async def create_pdf_item(file: UploadFile = File(...)):
 
 
 @app.post("/api/items/image", response_model=InboxItem, dependencies=[Depends(cost_limit("upload"))])
-async def create_image_item(file: UploadFile = File(...)):
+async def create_image_item(
+    file: UploadFile = File(...),
+    warn_on_duplicate: bool = Query(False),
+    save_anyway: bool = Query(False),
+):
+    from fastapi.params import Query as QueryParam
+    from app.services.duplicate import compute_file_sha256
+
+    real_warn = False if isinstance(warn_on_duplicate, (QueryParam, type(Query(False)))) else bool(warn_on_duplicate)
+    real_save_anyway = False if isinstance(save_anyway, (QueryParam, type(Query(False)))) else bool(save_anyway)
     data = await file.read()
     try:
         safe_filename, detected_mime, extension = validate_image_upload(
@@ -993,6 +1177,31 @@ async def create_image_item(file: UploadFile = File(...)):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    file_sha = compute_file_sha256(data)
+    if real_warn and not real_save_anyway:
+        dup_item = find_item_by_file_sha256(file_sha)
+        if dup_item is not None:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "status": "duplicate_detected",
+                    "assessment_category": "EXACT_DUPLICATE",
+                    "decision": "EXACT_DUPLICATE",
+                    "duplicate_type": "exact",
+                    "similarity": 1.0,
+                    "confidence": 1.0,
+                    "confidence_label": "high",
+                    "message": "This image file was already uploaded to your Life Inbox.",
+                    "warning": "This image file was already uploaded to your Life Inbox.",
+                    "explanation": "Identical image file fingerprint (SHA-256 match).",
+                    "recommended_action": "review_duplicate",
+                    "matching_item_id": dup_item["id"],
+                    "matching_item_title": dup_item.get("title") or dup_item.get("original_filename"),
+                    "matching_item": dup_item,
+                    "candidate_items": [dup_item],
+                },
+            )
 
     try:
         storage_path = store_image_bytes(data, extension)
@@ -1018,6 +1227,7 @@ async def create_image_item(file: UploadFile = File(...)):
             mime_type = declared
     try:
         item = add_image_item_to_db(safe_filename, storage_path, mime_type)
+        set_item_file_sha256(item["id"], file_sha)
     except Exception as exc:
         logger.exception("Failed to save image item")
         raise HTTPException(
@@ -1029,7 +1239,16 @@ async def create_image_item(file: UploadFile = File(...)):
 
 
 @app.post("/api/items/voice", response_model=InboxItem, dependencies=[Depends(cost_limit("voice"))])
-async def create_voice_item(file: UploadFile = File(...)):
+async def create_voice_item(
+    file: UploadFile = File(...),
+    warn_on_duplicate: bool = Query(False),
+    save_anyway: bool = Query(False),
+):
+    from fastapi.params import Query as QueryParam
+    from app.services.duplicate import compute_file_sha256
+
+    real_warn = False if isinstance(warn_on_duplicate, (QueryParam, type(Query(False)))) else bool(warn_on_duplicate)
+    real_save_anyway = False if isinstance(save_anyway, (QueryParam, type(Query(False)))) else bool(save_anyway)
     data = await file.read()
     try:
         safe_filename, detected_mime, extension = validate_audio_upload(
@@ -1039,6 +1258,31 @@ async def create_voice_item(file: UploadFile = File(...)):
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    file_sha = compute_file_sha256(data)
+    if real_warn and not real_save_anyway:
+        dup_item = find_item_by_file_sha256(file_sha)
+        if dup_item is not None:
+            return JSONResponse(
+                status_code=409,
+                content={
+                    "status": "duplicate_detected",
+                    "assessment_category": "EXACT_DUPLICATE",
+                    "decision": "EXACT_DUPLICATE",
+                    "duplicate_type": "exact",
+                    "similarity": 1.0,
+                    "confidence": 1.0,
+                    "confidence_label": "high",
+                    "message": "This voice recording was already uploaded to your Life Inbox.",
+                    "warning": "This voice recording was already uploaded to your Life Inbox.",
+                    "explanation": "Identical audio file fingerprint (SHA-256 match).",
+                    "recommended_action": "review_duplicate",
+                    "matching_item_id": dup_item["id"],
+                    "matching_item_title": dup_item.get("title") or dup_item.get("original_filename"),
+                    "matching_item": dup_item,
+                    "candidate_items": [dup_item],
+                },
+            )
 
     try:
         storage_path = store_audio_bytes(data, extension)
@@ -1070,6 +1314,7 @@ async def create_voice_item(file: UploadFile = File(...)):
             mime_type = declared if declared != "video/webm" else "audio/webm"
     try:
         item = add_voice_item_to_db(safe_filename, storage_path, mime_type)
+        set_item_file_sha256(item["id"], file_sha)
     except Exception as exc:
         logger.exception("Failed to save voice item")
         raise HTTPException(
@@ -1295,6 +1540,116 @@ def item_calendar(
     return {"month": month, "days": item_day_counts(year, mon, tz_offset)}
 
 
+@app.get("/api/items/{item_id}/extraction", response_model=Optional[InformationExtraction])
+def item_extraction(item_id: int):
+    """Read owner-scoped, source-versioned extraction; null means not processed."""
+    item = get_item_from_db(item_id)
+    if item is None:
+        raise HTTPException(404, "Item not found.")
+    return item.get("extraction")
+
+
+@app.post("/api/items/{item_id}/extraction", response_model=Optional[InformationExtraction], dependencies=[Depends(cost_limit("analyze"))])
+def retry_item_extraction(item_id: int):
+    """Reuse current classification and queue extraction in the existing worker."""
+    if get_item_from_db(item_id) is None:
+        raise HTTPException(404, "Item not found.")
+    from app.services.classification import schedule
+    from app.services.extraction import get
+    schedule(item_id, require_owner_id(), retry=True, extract=True)
+    return get(item_id)
+
+
+@app.patch("/api/items/{item_id}/extraction", response_model=InformationExtraction)
+def correct_item_extraction(item_id: int, payload: ExtractionCorrection):
+    """Save an evidence-validated user correction without changing the original note."""
+    from app.services.extraction import correct, SourceConflict
+    try:
+        result = correct(item_id, payload)
+    except SourceConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    except ValueError:
+        raise HTTPException(422, "Extraction correction must use supported source evidence and fields.") from None
+    if result is None:
+        raise HTTPException(404, "Item not found.")
+    return result
+
+
+@app.delete("/api/items/{item_id}/extraction/correction", response_model=Optional[InformationExtraction])
+def clear_item_extraction_correction(item_id: int, source_version: str = Query(..., pattern=r"^[a-f0-9]{64}$")):
+    """Discard this user's extraction override and reveal retained AI suggestions."""
+    from app.services.extraction import clear_correction, SourceConflict
+    try:
+        result = clear_correction(item_id, source_version)
+    except SourceConflict as exc:
+        raise HTTPException(409, str(exc)) from None
+    if result is None:
+        raise HTTPException(404, "Extraction not found.")
+    return result
+
+
+@app.get("/api/entities/mentions")
+def entity_mentions(name: str = Query(..., min_length=1, max_length=160),
+                    kind: Optional[Literal["people", "organisations", "places", "projects", "products", "events"]] = None,
+                    limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0, le=100000)):
+    """Indexed name lookup for the current owner's non-stale source mentions; not person identity resolution."""
+    from app.services.extraction import find_mentions
+    return find_mentions(name, kind, limit=limit, offset=offset)
+
+
+@app.get("/api/entities")
+def entity_index(kind: Literal["people", "organisations", "places", "projects", "products", "events"] = Query("people"),
+                 limit: int = Query(100, ge=1, le=200)):
+    """Browsable, owner-scoped structured entity index; no model call."""
+    from app.services.extraction import list_entity_index
+    return {"kind": kind, "entities": list_entity_index(kind, limit=limit)}
+
+
+@app.get("/api/entities/diagnostics")
+def entity_index_diagnostics_api():
+    from app.services.classification import entity_index_diagnostics
+    return entity_index_diagnostics(require_owner_id())
+
+
+@app.post("/api/entities/backfill")
+def entity_index_backfill(limit: int = Query(200, ge=1, le=1000)):
+    """Queue a resumable, idempotent structured-index refresh for this owner."""
+    from app.services.classification import schedule_entity_backfill
+    return schedule_entity_backfill(require_owner_id(), limit=limit)
+
+
+@app.get("/api/items/{item_id}/classification", response_model=Optional[CaptureClassification])
+def item_classification(item_id: int):
+    """Read current owner-scoped classification. A null response means not processed yet."""
+    item = get_item_from_db(item_id)
+    if item is None:
+        raise HTTPException(404, "Item not found.")
+    return item.get("classification")
+
+
+@app.post("/api/items/{item_id}/classification", response_model=Optional[CaptureClassification], dependencies=[Depends(cost_limit("analyze"))])
+def retry_item_classification(item_id: int):
+    """Queue classification/retry for one saved source; unchanged ready results are reused."""
+    if get_item_from_db(item_id) is None:
+        raise HTTPException(404, "Item not found.")
+    from app.services.classification import schedule, get_classification
+    schedule(item_id, require_owner_id(), retry=True)
+    return get_classification(item_id)
+
+
+@app.patch("/api/items/{item_id}/classification", response_model=CaptureClassification)
+def correct_item_classification(item_id: int, payload: ClassificationCorrection):
+    """Correct the meaning label; never changes note text, tags, tasks or reminders."""
+    from app.services.classification import correct
+    try:
+        result = correct(item_id, payload)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from None
+    if result is None:
+        raise HTTPException(404, "Item not found.")
+    return result
+
+
 @app.get("/api/items/{item_id}", response_model=InboxItem)
 def read_item(item_id: int):
     item = get_item_from_db(item_id)
@@ -1437,9 +1792,31 @@ def unpin_item(item_id: int):
 
 
 @app.put("/api/items/{item_id}", response_model=InboxItem)
-def update_item(item_id: int, payload: InboxItemUpdate):
+def update_item(
+    item_id: int,
+    payload: InboxItemUpdate,
+    save_anyway: bool = Query(False),
+):
+    from fastapi.params import Query as QueryParam
+
+    real_save_anyway = False if isinstance(save_anyway, (QueryParam, type(Query(False)))) else bool(save_anyway)
     try:
-        item = update_item_in_db(item_id, payload.raw_text)
+        item = update_item_in_db(item_id, payload.raw_text, allow_duplicate=real_save_anyway)
+    except DuplicateItemError as exc:
+        return JSONResponse(
+            status_code=409,
+            content={
+                "status": "duplicate_detected",
+                "assessment_category": exc.assessment_category,
+                "duplicate_type": exc.duplicate_type,
+                "similarity": exc.similarity,
+                "message": str(exc),
+                "warning": str(exc),
+                "matching_item_id": exc.existing_item.get("id"),
+                "matching_item_title": exc.existing_item.get("title") or f"Item {exc.existing_item.get('id')}",
+                "matching_item": exc.existing_item,
+            },
+        )
     except Exception as exc:
         logger.exception("Failed to update inbox item")
         raise HTTPException(
@@ -1475,10 +1852,32 @@ def restore_item(item_id: int, version_id: int):
 @app.post("/api/items/{item_id}/updates", response_model=ItemUpdate)
 def create_item_update(item_id: int, payload: ItemUpdateCreate):
     from app.database import add_item_update
+    from app.services.duplicate import compute_normalized_hash
 
-    upd = add_item_update(item_id, payload.content, payload.update_type)
+    upd = add_item_update(
+        item_id,
+        payload.content,
+        payload.update_type,
+        supersedes_update_id=payload.supersedes_update_id,
+        metadata=payload.metadata,
+    )
     if upd is None:
         raise HTTPException(status_code=404, detail="Item not found or empty update content.")
+    if upd["update_type"] in {"correction", "conflict_resolution", "status_update"}:
+        cat = (
+            "EXISTING_INFORMATION_CORRECTION"
+            if upd["update_type"] == "correction"
+            else ("CONFLICTING_INFORMATION" if upd["update_type"] == "conflict_resolution" else "EXISTING_INFORMATION_UPDATE")
+        )
+        record_capture_assessment(
+            cat,
+            confidence=0.95,
+            similarity_score=0.95,
+            target_item_id=item_id,
+            update_id=upd["id"],
+            input_hash=compute_normalized_hash(payload.content) or None,
+            chosen_action=f"update_{upd['update_type']}",
+        )
     return upd
 
 
@@ -1499,7 +1898,12 @@ def edit_item_update(item_id: int, update_id: int, payload: ItemUpdateUpdate):
     existing = get_item_update(update_id)
     if existing is None or existing["item_id"] != item_id:
         raise HTTPException(status_code=404, detail="Update not found.")
-    upd = update_item_update(update_id, payload.content, payload.update_type)
+    upd = update_item_update(
+        update_id,
+        payload.content,
+        payload.update_type,
+        metadata=payload.metadata,
+    )
     if upd is None:
         raise HTTPException(status_code=400, detail="Failed to update note update.")
     return upd
@@ -1523,7 +1927,13 @@ def analyze_capture_input(payload: CaptureAnalysisRequest):
     from app.services.intelligent_capture import IntelligentCaptureService
 
     owner_id = require_owner_id()
-    result = IntelligentCaptureService.analyze_capture(payload.text, owner_id)
+    result = IntelligentCaptureService.analyze_capture(
+        payload.text,
+        owner_id,
+        exclude_item_id=payload.exclude_item_id,
+        include_tasks=payload.include_tasks,
+        use_llm=bool(payload.use_llm and not payload.is_typing),
+    )
     return result
 
 
@@ -1649,6 +2059,33 @@ def delete_all_tasks():
             status_code=500,
             detail="Unable to delete tasks. Please try again.",
         ) from exc
+
+
+@app.delete("/api/account/data")
+def clear_account_data(confirm: Literal["DELETE MY DATA"] = Query(...)):
+    """Deliberate account-scoped reset. The login remains; product data is removed."""
+    from app.database import clear_current_owner_data
+    return clear_current_owner_data()
+
+
+@app.post("/api/demo-profiles/compact")
+def load_compact_demo_profile(confirm: Literal["LOAD COMPACT DEMO"] = Query(...)):
+    """Replace only this owner's data with the quick Ask demonstration set."""
+    from app.database import clear_current_owner_data, require_owner_id
+    from scripts.seed_compact_demo import load
+    owner_id = require_owner_id()
+    clear_current_owner_data()
+    return {"profile": "compact", **load(owner_id)}
+
+
+@app.post("/api/demo-profiles/showcase")
+def load_showcase_demo_profile(confirm: Literal["LOAD FEATURE SHOWCASE"] = Query(...)):
+    """Replace only this owner's data with the rich no-LLM feature showcase."""
+    from app.database import clear_current_owner_data, require_owner_id
+    owner_id = require_owner_id()
+    clear_current_owner_data()
+    result = load_demo_workspace(owner_id, refresh=True)
+    return {"profile": "showcase", **result}
 
 
 @app.get("/api/focus")
@@ -2058,9 +2495,16 @@ def add_task_for_item(
     item_id: int,
     payload: CaptureTaskRequest,
     idempotency_key: Optional[str] = Header(None, alias="Idempotency-Key"),
+    warn_on_duplicate: bool = Query(False),
+    save_anyway: bool = Query(False),
 ):
     """Make this capture a task, with the person's own priority, due date and reminder."""
+    from fastapi.params import Header as HeaderParam, Query as QueryParam
     from app.services import IdempotencyConflictError, IdempotencyService, VerificationService
+
+    real_key = None if isinstance(idempotency_key, (HeaderParam, type(Header(None)))) else idempotency_key
+    real_warn = False if isinstance(warn_on_duplicate, (QueryParam, type(Query(False)))) else bool(warn_on_duplicate)
+    real_save_anyway = False if isinstance(save_anyway, (QueryParam, type(Query(False)))) else bool(save_anyway)
 
     owner_id = require_owner_id()
     from app.services.date_validation import DateValidationService
@@ -2073,7 +2517,7 @@ def add_task_for_item(
         if not rem_val.is_valid and rem_val.error_message:
             raise HTTPException(status_code=400, detail=rem_val.error_message)
 
-    key = idempotency_key or getattr(payload, "idempotency_key", None)
+    key = real_key or getattr(payload, "idempotency_key", None)
     req_hash = IdempotencyService.hash_request("POST", f"/api/items/{item_id}/task", payload.model_dump())
 
     if key:
@@ -2084,13 +2528,36 @@ def add_task_for_item(
         except IdempotencyConflictError as err:
             raise HTTPException(status_code=422, detail=str(err))
 
-    task = create_task_for_item(
-        item_id,
-        text=payload.text,
-        priority=payload.priority,
-        due_on=payload.due_on,
-        reminder_at=payload.reminder_at,
-    )
+    try:
+        task = create_task_for_item(
+            item_id,
+            text=payload.text,
+            priority=payload.priority,
+            due_on=payload.due_on,
+            reminder_at=payload.reminder_at,
+            warn_on_duplicate=real_warn,
+            save_anyway=real_save_anyway,
+        )
+    except DuplicateTaskError as exc:
+        record_capture_assessment(
+            exc.assessment_category,
+            confidence=exc.similarity,
+            similarity_score=exc.similarity,
+            source_item_id=item_id,
+            target_task_id=exc.matching_task.get("id"),
+            chosen_action="prompted_user",
+        )
+        return JSONResponse(
+            status_code=409,
+            content={
+                "status": "task_duplicate_detected",
+                "assessment_category": exc.assessment_category,
+                "similarity": exc.similarity,
+                "message": exc.explanation,
+                "matching_task_id": exc.matching_task.get("id"),
+                "matching_task": exc.matching_task,
+            },
+        )
     if task is None:
         raise HTTPException(status_code=404, detail="Item not found.")
 
@@ -2127,13 +2594,61 @@ def set_task_reminder(task_id: int, payload: TaskReminderRequest):
 @app.get("/api/attention")
 def attention_board():
     try:
-        return get_attention_board()
+        from app.services.relationships import get_attention_relationships
+
+        board = get_attention_board()
+        board["relationships"] = get_attention_relationships()
+        return board
     except Exception as exc:
         logger.exception("Failed to load attention board")
         raise HTTPException(
             status_code=500,
             detail="Unable to load attention board. Please try again.",
         ) from exc
+
+
+@app.get("/api/home/summary")
+def home_summary(date: Optional[str] = Query(None, alias="date")):
+    """Lean Home-only payload; avoids serializing the full inbox and derived data."""
+    try:
+        return home_dashboard_summary(date)
+    except Exception as exc:
+        logger.exception("Failed to load Home summary")
+        raise HTTPException(status_code=500, detail="Unable to load Home summary. Please try again.") from exc
+
+
+@app.get("/api/home/workload")
+def home_workload():
+    """Load Home task fields once and derive attention and briefing from that same snapshot."""
+    try:
+        tasks = list_home_tasks()
+        board = get_attention_board(task_records=tasks)
+        return {"tasks": tasks, "attention": board, "briefing": get_daily_briefing(board)}
+    except Exception as exc:
+        logger.exception("Failed to load Home task workload")
+        raise HTTPException(status_code=500, detail="Unable to load Home tasks. Please try again.") from exc
+
+
+@app.get("/api/home/heads-up")
+def home_heads_up():
+    """Same heads-up rules as the general endpoint, using minimal database projections."""
+    from app.attention.dates import today_in_configured_tz
+    from app.attention.headsup import build_heads_up
+    from app.notifications import current_settings
+
+    prefs = {p["key"]: p["value"] for p in list_preferences()}
+    try:
+        daily_max = int(prefs.get("daily_plan_max", "0")) or None
+    except ValueError:
+        daily_max = None
+    result = build_heads_up(
+        list_home_heads_up_items(), list_home_tasks(),
+        today=today_in_configured_tz(), daily_max=daily_max,
+    )
+    settings = current_settings()
+    result["paused"] = not settings["heads_up"]
+    result["heads_up"] = [] if result["paused"] else result["heads_up"][: settings["heads_up_max"]]
+    return result
 
 
 @app.get("/api/briefing")
@@ -2411,6 +2926,96 @@ def dismiss_relation(relation_id: int):
     return relation
 
 
+@app.get("/api/items/{item_id}/relationships")
+def get_item_relationships(item_id: int, include_inactive: bool = Query(False)):
+    from app.services.relationships import get_item_relationships_from_db
+
+    rows = get_item_relationships_from_db(item_id, include_inactive=include_inactive)
+    if rows is None:
+        raise HTTPException(status_code=404, detail="Item not found.")
+    return {"item_id": item_id, "relationships": rows}
+
+
+@app.get("/api/relationships")
+def list_semantic_relationships(
+    relation_type: Optional[str] = Query(None, max_length=80),
+    status: Optional[str] = Query(None, max_length=40),
+    person: Optional[str] = Query(None, max_length=120),
+    project: Optional[str] = Query(None, max_length=120),
+    include_stale: bool = Query(False),
+    include_dismissed: bool = Query(False),
+    limit: int = Query(100, ge=1, le=200),
+):
+    from app.services.relationships import list_relationships_from_db
+
+    return list_relationships_from_db(
+        relation_type=relation_type,
+        status=status,
+        person=person,
+        project=project,
+        include_stale=include_stale,
+        include_dismissed=include_dismissed,
+        limit=limit,
+    )
+
+
+@app.get("/api/relationships/catch-me-up")
+def relationships_catch_me_up():
+    from app.services.relationships import get_catch_me_up_summary
+
+    return get_catch_me_up_summary()
+
+
+@app.get("/api/saved-places")
+def list_saved_places_api():
+    from app.database import list_saved_places
+    return {"saved_places": list_saved_places()}
+
+
+@app.post("/api/saved-places")
+def save_place_api(payload: SavedPlaceUpsert):
+    from app.database import save_place_in_db
+    try:
+        return save_place_in_db(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@app.delete("/api/saved-places/{place_id}", status_code=204)
+def delete_saved_place_api(place_id: str):
+    from app.database import delete_saved_place
+    if not delete_saved_place(place_id):
+        raise HTTPException(status_code=404, detail="Saved place not found.")
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get("/api/relationships/decisions")
+def relationships_decisions():
+    from app.services.relationships import get_decisions_summary
+
+    return {"decisions": get_decisions_summary()}
+
+
+@app.patch("/api/relationships/{relationship_id}")
+def update_semantic_relationship(relationship_id: int, payload: SemanticRelationshipUpdate):
+    from app.services.relationships import update_relationship_in_db
+
+    updated = update_relationship_in_db(relationship_id, payload.model_dump(exclude_unset=True))
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Relationship not found.")
+    return updated
+
+
+@app.post("/api/relationships/{relationship_id}/dismiss")
+def dismiss_semantic_relationship(relationship_id: int):
+    from app.services.relationships import dismiss_relationship_in_db
+
+    dismissed = dismiss_relationship_in_db(relationship_id)
+    if dismissed is None:
+        raise HTTPException(status_code=404, detail="Relationship not found.")
+    return dismissed
+
+
 @app.get("/api/search", response_model=list[SearchHit])
 def search_inbox(
     q: str = Query(..., min_length=1, max_length=200),
@@ -2440,6 +3045,8 @@ def search_inbox(
             score=round(row.score, 4),
             keyword_score=round(row.keyword_score, 4),
             semantic_score=round(row.semantic_score, 4),
+            classification=row.passage.classification,
+            extraction=row.passage.extraction,
         )
         for row in ranked
     ]
@@ -2483,6 +3090,7 @@ def assistant_message(payload: AssistantRequest):
             [turn.model_dump() for turn in payload.history],
             preferences=list_preferences(),
             open_tasks=list_tasks_from_db("open"),
+            chat_id=payload.chat_id,
         )
     except OwnerRequiredError:
         raise
@@ -2551,6 +3159,20 @@ def forget_preference(key: str):
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
+@app.get("/api/theme")
+def appearance_theme():
+    return get_appearance_settings()
+
+
+@app.put("/api/theme")
+def update_appearance_theme(payload: AppearanceThemeUpdate):
+    theme = payload.theme
+    mode = "dark" if theme == "cosmic" else "light" if theme == "cutie" else payload.mode
+    appearance = {"theme": theme, "mode": mode}
+    set_preference("appearance_theme", json.dumps(appearance), "Appearance & Themes", "settings")
+    return appearance
+
+
 @app.post("/api/ask", response_model=AskResponse, dependencies=[Depends(cost_limit("ask"))])
 def ask_my_inbox(payload: AskRequest):
     import time as _time
@@ -2565,7 +3187,9 @@ def ask_my_inbox(payload: AskRequest):
             payload.question.strip(),
             item_type=payload.item_type,
             item_id=payload.item_id,
-            active_tasks=list_tasks_from_db("open"),
+            history=payload.history,
+            active_tasks=list_tasks_from_db("all"),
+            chat_id=payload.chat_id,
         )
         tokens, cost = estimate_cost(take_sent_chars())
         try:
@@ -2576,6 +3200,8 @@ def ask_my_inbox(payload: AskRequest):
         except Exception:
             logger.warning("Could not record the route log.", exc_info=True)
         return answer
+    except OwnerRequiredError:
+        raise
     except Exception as exc:
         logger.exception("Ask My Inbox failed")
         raise HTTPException(
@@ -2596,12 +3222,14 @@ def heads_up():
     except ValueError:
         daily_max = None
     from app.notifications import current_settings
+    from app.services.relationships import get_attention_relationships
 
     result = build_heads_up(
         list_items_from_db(limit=None),
         list_tasks_from_db("all"),
         today=today_in_configured_tz(),
         daily_max=daily_max,
+        attention_relationships=get_attention_relationships(),
     )
     settings = current_settings()
     # The person decides whether heads-ups show at all, and how many.
@@ -2939,8 +3567,32 @@ def ai_usage_telemetry():
 @app.post("/api/items/check-duplicate")
 def check_item_duplicate(payload: InboxItemCreate):
     from app.services import DuplicateDetectionService
+
     owner_id = require_owner_id()
-    return DuplicateDetectionService.check_note_duplicate(payload.raw_text, owner_id)
+    return DuplicateDetectionService.analyze_against_library(
+        payload.raw_text,
+        owner_id,
+        include_tasks=True,
+        use_llm=True,
+    )
+
+
+@app.post("/api/tasks/check-duplicate")
+def check_task_duplicate(payload: TaskDuplicateCheckRequest):
+    from app.services import DuplicateDetectionService
+
+    owner_id = require_owner_id()
+    return DuplicateDetectionService.check_task_duplicate(
+        payload.text,
+        owner_id,
+        due_on=payload.due_on,
+        exclude_task_id=payload.exclude_task_id,
+    )
+
+
+@app.get("/api/assessments")
+def recent_capture_assessments(limit: int = Query(20, ge=1, le=100)):
+    return {"assessments": list_recent_assessments(limit=limit)}
 
 
 @app.get("/api/facts")
@@ -3040,6 +3692,109 @@ def share_target():
     return (APP_DIR / "templates" / "share.html").read_text(encoding="utf-8")
 
 
+@app.get("/api/ai/quota")
+def get_ai_quota_status():
+    from app.services.ai_quotas import AIQuotaService
+
+    owner_id = require_owner_id()
+    return AIQuotaService.get_status(owner_id)
+
+
+@app.put("/api/ai/quota/policy")
+def update_ai_quota_policy(payload: AiQuotaPolicyUpdate):
+    from app.services.ai_quotas import AIQuotaService
+
+    owner_id = require_owner_id()
+    AIQuotaService.set_policy(
+        owner_id,
+        daily_call_limit=payload.daily_call_limit,
+        daily_input_token_limit=payload.daily_input_token_limit,
+        daily_output_token_limit=payload.daily_output_token_limit,
+        monthly_token_limit=payload.monthly_token_limit,
+        monthly_cost_limit_usd=payload.monthly_cost_limit_usd,
+        per_feature_limits=payload.per_feature_limits,
+        enabled=payload.enabled,
+    )
+    return AIQuotaService.get_status(owner_id)
+
+
+@app.get("/api/ai/cache/stats")
+def get_ai_cache_stats():
+    from app.services.ai_cache import AICacheService
+
+    owner_id = require_owner_id()
+    return {"owner_user_id": owner_id, **AICacheService.stats(owner_id)}
+
+
+@app.post("/api/ai/cache/invalidate")
+def invalidate_ai_cache(payload: Optional[dict] = None):
+    from app.services.ai_cache import AICacheService
+
+    owner_id = require_owner_id()
+    raw_features = payload.get("features") if isinstance(payload, dict) else None
+    features = tuple(str(f) for f in raw_features if f) if isinstance(raw_features, list) and raw_features else None
+    invalidated = AICacheService.invalidate_owner(owner_id, features=features)
+    return {"owner_user_id": owner_id, "invalidated": invalidated}
+
+
+@app.post("/api/ai/batches")
+def create_ai_batch(payload: AiBatchCreateRequest):
+    from app.services.batch_jobs import BatchJobService
+
+    owner_id = require_owner_id()
+    try:
+        return BatchJobService.create_batch(
+            owner_id,
+            batch_type=payload.batch_type,
+            item_ids=payload.item_ids,
+            limit=payload.limit,
+            skip_unchanged=payload.skip_unchanged,
+        )
+    except ValueError as err:
+        raise HTTPException(status_code=400, detail=str(err))
+
+
+@app.get("/api/ai/batches")
+def list_ai_batches(limit: int = Query(default=25, ge=1, le=100)):
+    from app.services.batch_jobs import BatchJobService
+
+    owner_id = require_owner_id()
+    return {"batches": BatchJobService.list_batches(owner_id, limit=limit)}
+
+
+@app.get("/api/ai/batches/{batch_id}")
+def get_ai_batch(batch_id: str):
+    from app.services.batch_jobs import BatchJobService
+
+    owner_id = require_owner_id()
+    batch = BatchJobService.get_batch(batch_id, owner_id)
+    if batch is None:
+        raise HTTPException(status_code=404, detail="Batch job not found.")
+    return batch
+
+
+@app.post("/api/ai/batches/{batch_id}/cancel")
+def cancel_ai_batch(batch_id: str):
+    from app.services.batch_jobs import BatchJobService
+
+    owner_id = require_owner_id()
+    batch = BatchJobService.cancel_batch(batch_id, owner_id)
+    if batch is None:
+        raise HTTPException(status_code=404, detail="Batch job not found.")
+    return batch
+
+
+@app.post("/api/ai/batches/{batch_id}/resume")
+def resume_ai_batch(batch_id: str):
+    from app.services.batch_jobs import BatchJobService
+
+    owner_id = require_owner_id()
+    batch = BatchJobService.resume_batch(batch_id, owner_id)
+    if batch is None:
+        raise HTTPException(status_code=404, detail="Batch job not found.")
+    return batch
+
+
 @app.get("/manifest.webmanifest")
 def web_manifest():
     return Response(
@@ -3062,6 +3817,21 @@ def index():
     import re
 
     html = (APP_DIR / "templates" / "index.html").read_text(encoding="utf-8")
+    try:
+        appearance = get_appearance_settings()
+    except OwnerRequiredError:
+        appearance = {"theme": "classic", "mode": "dark"}
+    theme = appearance["theme"]
+    mode = appearance["mode"]
+    try:
+        appearance_owner_id = require_owner_id()
+    except OwnerRequiredError:
+        appearance_owner_id = ""
+    theme_attr = ' data-theme="light"' if theme == "cutie" or (theme == "classic" and mode == "light") else ""
+    html = html.replace(
+        '<html lang="en">',
+        f'<html lang="en" data-workspace-theme="{theme}" data-color-mode="{mode}" data-appearance-owner-id="{appearance_owner_id}"{theme_attr}>',
+    )
     version = _asset_version()
     return re.sub(
         r'(?P<attr>(?:href|src)=")(?P<url>/static/[^"?#]+\.(?:css|js))"',

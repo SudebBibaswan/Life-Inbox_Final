@@ -209,22 +209,21 @@
     if (e.key === '/') { e.preventDefault(); location.hash = '#ask'; setTimeout(function () { document.getElementById('askQuestion').focus(); }, 50); }
   });
 
-  // Theme: dark (Synapse, default) or light
+  // Classic retains its light/dark switch; the workspace themes have their own complete palette.
   const themeToggle = document.getElementById('themeToggle');
   function paintThemeToggle() {
-    const light = document.documentElement.dataset.theme === 'light';
+    const root = document.documentElement;
+    const classic = (root.dataset.workspaceTheme || 'classic') === 'classic';
+    const light = root.dataset.colorMode === 'light';
+    themeToggle.hidden = !classic;
     themeToggle.setAttribute('aria-label', light ? 'Switch to dark theme' : 'Switch to light theme');
     themeToggle.title = light ? 'Switch to dark theme' : 'Switch to light theme';
-    const meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', light ? '#f6f5f2' : '#030303');
   }
-  themeToggle.hidden = false;
+  document.addEventListener('appearance:changed', paintThemeToggle);
   themeToggle.addEventListener('click', function () {
-    const light = document.documentElement.dataset.theme === 'light';
-    if (light) delete document.documentElement.dataset.theme;
-    else document.documentElement.dataset.theme = 'light';
-    try { localStorage.setItem('lifeInboxTheme', light ? 'dark' : 'light'); } catch (e) { /* not saved */ }
-    paintThemeToggle();
+    if ((document.documentElement.dataset.workspaceTheme || 'classic') !== 'classic') return;
+    const nextMode = document.documentElement.dataset.colorMode === 'light' ? 'dark' : 'light';
+    window.saveLifeInboxAppearance?.('classic', nextMode).catch(() => {});
   });
   paintThemeToggle();
 

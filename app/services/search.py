@@ -82,9 +82,18 @@ class HybridSearchService:
         if not passages:
             return {"total": 0, "results": [], "limit": limit, "offset": offset}
 
-        # 2. Pre-fetch task relations for context scoring
+        # 2. Pre-fetch task relations and semantic relationships for context scoring
         item_ids = [p.item_id for p in passages]
         items_with_tasks = set()
+        rels_by_item: dict[int, list[dict]] = {}
+        try:
+            from app.services.relationships import query_relationships_for_ask
+            for rel in query_relationships_for_ask(owner_user_id, clean_query, [], None):
+                sid = rel.get("source_item_id")
+                if sid is not None:
+                    rels_by_item.setdefault(sid, []).append(rel)
+        except Exception:
+            rels_by_item = {}
         with SessionLocal() as session:
             rows = session.scalars(
                 select(TaskSourceItemRecord.item_id)
@@ -140,6 +149,9 @@ class HybridSearchService:
                 elif any(v in words_set or stem(v) in stems_set for v in variants(qt)[1:]):
                     kw_hits += 0.8
             keyword_score = kw_hits / max(1, len(query_tokens))
+            from app.services.extraction import matches_entity
+            if matches_entity(clean_query, passage.extraction, passage.passage):
+                keyword_score = max(keyword_score, 1.0)
 
             # TF-IDF Cosine similarity
             dot = sum(query_vec[t] * doc_vec.get(t, 0.0) for t in query_vec)
@@ -159,6 +171,8 @@ class HybridSearchService:
                 base_score += 0.20
             if has_tasks:
                 base_score += 0.05
+            if passage.item_id in rels_by_item:
+                base_score += 0.10
             # Recency gentle boost (up to +15%)
             final_score = base_score * (0.85 + 0.15 * recency)
 
@@ -182,6 +196,8 @@ class HybridSearchService:
         candidates.sort(key=lambda r: r.score, reverse=True)
         total = len(candidates)
         paginated = candidates[offset : offset + limit]
+        classifications = {p.item_id: p.classification for p in passages}
+        extractions = {p.item_id: p.extraction for p in passages}
 
         return {
             "total": total,
@@ -198,6 +214,9 @@ class HybridSearchService:
                     "exact_match": r.exact_match,
                     "has_active_tasks": r.has_active_tasks,
                     "recency_factor": r.recency_factor,
+                    "classification": classifications.get(r.item_id),
+                    "extraction": extractions.get(r.item_id),
+                    **({"relationships": rels_by_item[r.item_id][:4]} if r.item_id in rels_by_item else {}),
                 }
                 for r in paginated
             ],

@@ -19,6 +19,9 @@ class TextPassage:
     preview_url: Optional[str] = None
     created_at: Optional[str] = None
     page: Optional[int] = None
+    classification: Optional[dict] = None
+    extraction: Optional[dict] = None
+    source_text: Optional[str] = None
 
 
 def _tokenize(text: str) -> list[str]:
@@ -87,6 +90,9 @@ def load_passages(
                             preview_url=f"/api/items/{item['id']}/file#page={page['page']}",
                             created_at=item.get("created_at"),
                             page=page["page"],
+                            classification=item.get("classification"),
+                            extraction=item.get("extraction"),
+                            source_text=page["text"],
                         )
                     )
             continue
@@ -112,6 +118,9 @@ def load_passages(
                         source_kind=label,
                         preview_url=preview_url,
                         created_at=item.get("created_at"),
+                        classification=item.get("classification"),
+                        extraction=item.get("extraction"),
+                        source_text=body,
                     )
                 )
 
@@ -119,17 +128,33 @@ def load_passages(
             upd_text = (upd.get("content") or "").strip()
             if upd_text:
                 created_date = (upd.get("created_at") or "")[:10]
-                upd_label = f"note update ({created_date})" if created_date else "note update"
+                utype = (upd.get("update_type") or "update").lower()
+                if utype == "correction":
+                    base_kind = "note correction"
+                    title_suffix = "Correction"
+                elif utype == "conflict_resolution":
+                    base_kind = "conflict resolution"
+                    title_suffix = "Resolution"
+                elif utype == "status_update":
+                    base_kind = "status update"
+                    title_suffix = "Status Update"
+                else:
+                    base_kind = "note update"
+                    title_suffix = "Update"
+                upd_label = f"{base_kind} ({created_date})" if created_date else base_kind
                 for chunk in _split_passages(upd_text):
                     passages.append(
                         TextPassage(
                             item_id=item["id"],
                             item_type=item["item_type"],
-                            title=f"{title} (Update)",
+                            title=f"{title} ({title_suffix})",
                             passage=chunk,
                             source_kind=upd_label,
                             preview_url=preview_url,
                             created_at=upd.get("created_at") or item.get("created_at"),
+                            classification=item.get("classification"),
+                            extraction=item.get("extraction"),
+                            source_text=upd_text,
                         )
                     )
     return passages

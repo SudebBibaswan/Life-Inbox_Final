@@ -72,8 +72,12 @@ def _seed_user(client: TestClient, sentinel: str, token: str) -> dict:
         f"SECRET PROJECT {token} launches Friday.",
     ]
     note_ids = [
-        client.post("/api/items", json={"raw_text": text}).json()["id"]
-        for text in texts
+        client.post(
+            "/api/items",
+            params={"save_anyway": "true"} if idx == 1 else None,
+            json={"raw_text": text},
+        ).json()["id"]
+        for idx, text in enumerate(texts)
     ]
     topic = client.post("/api/topics", json={"name": f"Topic {sentinel}"}).json()
     pdf = client.post(
@@ -186,6 +190,10 @@ COLLECTION_ROUTES = [
     "/api/analyze/latest",
     "/api/attention",
     "/api/briefing",
+    "/api/home/summary",
+    "/api/home/workload",
+    "/api/home/heads-up",
+    "/api/theme",
     "/api/auth/me",
 ]
 
@@ -197,6 +205,12 @@ def test_collections_never_include_the_other_users_data(two_users):
             response = client.get(route)
             assert response.status_code == 200, (route, response.text)
             _assert_no_leak(response, other.leak, route)
+
+        selected = "cosmic" if viewer is two_users.a else "cutie"
+        changed = client.put("/api/theme", json={"theme": selected, "mode": "dark"})
+        assert changed.status_code == 200, changed.text
+        assert client.get("/api/theme").json()["theme"] == selected
+        assert other.client.get("/api/theme").json()["theme"] != selected
 
         own_ids = set(viewer.seed["item_ids"])
         assert client.get("/api/search", params={"q": other.token}).json() == []
@@ -573,6 +587,11 @@ def test_non_local_without_session_fails_closed(app_env, monkeypatch):
         ("GET", "/api/analyze/latest", None),
         ("GET", "/api/attention", None),
         ("GET", "/api/briefing", None),
+        ("GET", "/api/home/summary", None),
+        ("GET", "/api/home/workload", None),
+        ("GET", "/api/home/heads-up", None),
+        ("GET", "/api/theme", None),
+        ("PUT", "/api/theme", {"theme": "cosmic", "mode": "dark"}),
         ("POST", "/api/calendar/preview", {"task_id": 1}),
         ("POST", "/api/assistant", {"message": "What is private?"}),
         ("POST", "/api/assistant/confirm", {"proposal": {"type": "save_note", "text": "anonymous write"}}),

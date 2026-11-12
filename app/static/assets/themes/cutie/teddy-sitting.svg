@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <!-- Original Life Inbox Cutie Patootie Companion: Sitting Teddy -->
+  <ellipse cx="60" cy="109" rx="30" ry="6" fill="#E8C6D8" fill-opacity="0.45"/>
+  <circle cx="33" cy="30" r="13.5" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <circle cx="33" cy="31" r="7" fill="#FCD5E5"/>
+  <circle cx="87" cy="30" r="13.5" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <circle cx="87" cy="31" r="7" fill="#FCD5E5"/>
+  <!-- Torso -->
+  <ellipse cx="60" cy="83" rx="24" ry="23" fill="#DFA783" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="60" cy="85" rx="14.5" ry="15" fill="#FFF3EB"/>
+  <!-- Paws -->
+  <rect x="27" y="69" width="14" height="23" rx="7" transform="rotate(-14 34 80)" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <rect x="79" y="69" width="14" height="23" rx="7" transform="rotate(14 86 80)" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <!-- Sitting Feet -->
+  <ellipse cx="42" cy="101" rx="11" ry="8.5" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="42" cy="101.5" rx="6" ry="4.5" fill="#FCD5E5"/>
+  <ellipse cx="78" cy="101" rx="11" ry="8.5" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="78" cy="101.5" rx="6" ry="4.5" fill="#FCD5E5"/>
+  <!-- Head -->
+  <ellipse cx="60" cy="48" rx="28" ry="24" fill="#E4B08D" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="60" cy="55" rx="12" ry="9.5" fill="#FFF5EE"/>
+  <ellipse cx="60" cy="52" rx="4.5" ry="3.2" fill="#6B4C5B"/>
+  <path d="M60 55.2V58.4M55.8 58.3C57 60.4 59 60.4 60 58.8C61 60.4 63 60.4 64.2 58.3" stroke="#6B4C5B" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="47.5" cy="45.5" r="3.2" fill="#4A3342"/>
+  <circle cx="48.5" cy="44.3" r="1.1" fill="#FFFFFF"/>
+  <circle cx="72.5" cy="45.5" r="3.2" fill="#4A3342"/>
+  <circle cx="73.5" cy="44.3" r="1.1" fill="#FFFFFF"/>
+  <ellipse cx="40.5" cy="53" rx="4.5" ry="2.7" fill="#FF9EBB" fill-opacity="0.68"/>
+  <ellipse cx="79.5" cy="53" rx="4.5" ry="2.7" fill="#FF9EBB" fill-opacity="0.68"/>
+  <!-- Mint Neck Ribbon -->
+  <path d="M60 72L50 67V77L60 72Z" fill="#B8EDE0" stroke="#6B4C5B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M60 72L70 67V77L60 72Z" fill="#B8EDE0" stroke="#6B4C5B" stroke-width="2" stroke-linejoin="round"/>
+  <circle cx="60" cy="72" r="3.2" fill="#FFE07D" stroke="#6B4C5B" stroke-width="2"/>
+</svg>

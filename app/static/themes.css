@@ -1,0 +1,1401 @@
+/* ==========================================================================
+   Life Inbox — Visual Identity Upgrade for Cosmic Stardust & Cutie Patootie
+   Loaded after styles.css so every view, modal, popover, empty state,
+   loading skeleton, tooltip, and Focus Capsule honors the active theme
+   without altering Classic Life Inbox or application logic.
+   ========================================================================== */
+
+/* Shared theme overlay roots (managed dynamically by themes.js) */
+.theme-atmo-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.shell {
+  position: relative;
+  z-index: 1;
+}
+
+/* ==========================================================================
+   1. COSMIC STARDUST — "We are made of stardust ~ Carl Sagan"
+   ========================================================================== */
+
+html[data-workspace-theme="cosmic"] {
+  color-scheme: dark;
+  --bg: #040816;
+  --surface: rgba(13, 21, 46, 0.78);
+  --surface-2: rgba(126, 138, 220, 0.13);
+  --raise: rgba(146, 158, 236, 0.21);
+  --glass: rgba(8, 13, 32, 0.85);
+  --glass-strong: rgba(8, 13, 32, 0.96);
+  --border: rgba(168, 180, 244, 0.16);
+  --border-strong: rgba(186, 196, 252, 0.28);
+  --hover-border: rgba(208, 198, 255, 0.48);
+  --ink: #f1f4ff;
+  --muted: #a8b4d9;
+  --accent: #c5b6ff;
+  --accent-2: #7de2f4;
+  --accent-strong: #937ef9;
+  --accent-soft: rgba(147, 126, 249, 0.19);
+  --ok: #6be2c8;
+  --danger: #ff8aa4;
+  --warn-bg: rgba(247, 198, 114, 0.15);
+  --warn-ink: #ffd180;
+  --medium: #ffd180;
+  --shadow-sm: inset 0 1px 0 rgba(214, 212, 255, 0.08), 0 14px 34px -24px rgba(1, 3, 14, 0.85);
+  --shadow-md: 0 28px 64px -26px rgba(1, 4, 16, 0.92), 0 0 0 1px rgba(182, 192, 252, 0.09);
+  --shiny-fill: #0d1530;
+  --ticker-bg: rgba(7, 12, 29, 0.78);
+  --shimmer-a: #c3b2ff;
+  --shimmer-m: #f4f2ff;
+  --shimmer-b: #7de2f4;
+  --btn-bg: #8b74f7;
+  --btn-ink: #ffffff;
+  --spot: rgba(175, 165, 255, 0.075);
+  scrollbar-color: rgba(147, 126, 249, 0.42) transparent;
+}
+
+html[data-workspace-theme="cosmic"] body {
+  background-color: #030714;
+  background-image:
+    radial-gradient(ellipse 95% 65% at 18% -12%, rgba(92, 65, 184, 0.34), transparent 56%),
+    radial-gradient(ellipse 75% 58% at 92% 16%, rgba(30, 112, 165, 0.22), transparent 52%),
+    radial-gradient(ellipse 80% 60% at 52% 108%, rgba(76, 48, 152, 0.24), transparent 55%),
+    linear-gradient(180deg, #030612 0%, #050a1c 48%, #070e26 100%);
+}
+
+html[data-workspace-theme="cosmic"] ::-webkit-scrollbar-thumb {
+  background: rgba(154, 137, 250, 0.35);
+}
+html[data-workspace-theme="cosmic"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(178, 164, 255, 0.65);
+}
+
+/* Cosmic nebula orbs inside default .orbs layer */
+html[data-workspace-theme="cosmic"] .orbs { opacity: 0.92; }
+html[data-workspace-theme="cosmic"] .orb.o1 {
+  background: radial-gradient(circle, rgba(139, 92, 246, 0.42), rgba(79, 70, 229, 0.15) 60%, transparent);
+  opacity: 0.45;
+}
+html[data-workspace-theme="cosmic"] .orb.o2 {
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.28), rgba(99, 102, 241, 0.14) 65%, transparent);
+  opacity: 0.3;
+}
+html[data-workspace-theme="cosmic"] .orb.o3 {
+  background: radial-gradient(circle, rgba(168, 85, 247, 0.32), rgba(59, 130, 246, 0.12) 65%, transparent);
+  opacity: 0.28;
+}
+
+/* Deep cosmic starfield & nebula atmospheric layer */
+.cosmic-sky {
+  background: radial-gradient(circle at 75% 22%, rgba(124, 93, 250, 0.08), transparent 46%);
+}
+
+.cosmic-nebula {
+  position: absolute;
+  inset: -12%;
+  pointer-events: none;
+  mix-blend-mode: screen;
+}
+.cosmic-nebula-1 {
+  background:
+    radial-gradient(ellipse 46% 34% at 24% 28%, rgba(133, 98, 255, 0.16), transparent 68%),
+    radial-gradient(ellipse 38% 30% at 76% 68%, rgba(56, 189, 248, 0.11), transparent 68%);
+  animation: cosmicNebulaDrift 38s ease-in-out infinite alternate;
+}
+.cosmic-nebula-2 {
+  background:
+    radial-gradient(ellipse 40% 28% at 72% 18%, rgba(167, 139, 250, 0.13), transparent 70%),
+    radial-gradient(ellipse 42% 32% at 32% 82%, rgba(99, 102, 241, 0.11), transparent 72%);
+  animation: cosmicNebulaDrift 48s ease-in-out infinite alternate-reverse;
+}
+
+/* Layered pinpoint & medium stars using tiled multi-star gradients (~250+ visible stars, GPU-cheap) */
+.cosmic-stars {
+  position: absolute;
+  inset: 0;
+  background-repeat: repeat;
+}
+.cosmic-stars-far {
+  opacity: 0.65;
+  background-size: 320px 320px;
+  background-image:
+    radial-gradient(1px 1px at 24px 36px, rgba(255, 255, 255, 0.85), transparent),
+    radial-gradient(1px 1px at 78px 112px, rgba(196, 212, 255, 0.72), transparent),
+    radial-gradient(1px 1px at 142px 48px, rgba(255, 255, 255, 0.78), transparent),
+    radial-gradient(1px 1px at 198px 164px, rgba(216, 198, 255, 0.74), transparent),
+    radial-gradient(1px 1px at 264px 92px, rgba(186, 230, 253, 0.72), transparent),
+    radial-gradient(1px 1px at 42px 218px, rgba(255, 255, 255, 0.65), transparent),
+    radial-gradient(1px 1px at 116px 268px, rgba(224, 231, 255, 0.72), transparent),
+    radial-gradient(1px 1px at 234px 254px, rgba(255, 255, 255, 0.8), transparent),
+    radial-gradient(1px 1px at 296px 198px, rgba(210, 200, 255, 0.68), transparent),
+    radial-gradient(1px 1px at 172px 298px, rgba(255, 255, 255, 0.65), transparent),
+    radial-gradient(1px 1px at 88px 18px, rgba(253, 230, 138, 0.58), transparent),
+    radial-gradient(1px 1px at 286px 28px, rgba(255, 255, 255, 0.74), transparent);
+}
+.cosmic-stars-mid {
+  opacity: 0.85;
+  background-size: 460px 460px;
+  background-position: 60px 85px;
+  background-image:
+    radial-gradient(1.4px 1.4px at 48px 72px, rgba(242, 245, 255, 0.92), transparent),
+    radial-gradient(1.5px 1.5px at 165px 130px, rgba(196, 181, 253, 0.88), transparent),
+    radial-gradient(1.3px 1.3px at 288px 54px, rgba(186, 230, 253, 0.9), transparent),
+    radial-gradient(1.6px 1.6px at 392px 210px, rgba(255, 255, 255, 0.95), transparent),
+    radial-gradient(1.3px 1.3px at 94px 318px, rgba(253, 230, 138, 0.76), transparent),
+    radial-gradient(1.5px 1.5px at 245px 368px, rgba(233, 213, 255, 0.88), transparent),
+    radial-gradient(1.4px 1.4px at 358px 402px, rgba(165, 243, 252, 0.84), transparent),
+    radial-gradient(1.5px 1.5px at 432px 104px, rgba(255, 255, 255, 0.88), transparent),
+    radial-gradient(1.2px 1.2px at 18px 420px, rgba(224, 231, 255, 0.78), transparent);
+  animation: cosmicTwinkleSlow 7.5s ease-in-out infinite;
+}
+.cosmic-stars-near {
+  opacity: 0.92;
+  background-size: 640px 640px;
+  background-position: 140px 30px;
+  background-image:
+    radial-gradient(2px 2px at 110px 95px, rgba(255, 255, 255, 0.95) 0%, rgba(196, 181, 253, 0.42) 55%, transparent 100%),
+    radial-gradient(2.2px 2.2px at 410px 165px, rgba(224, 242, 254, 0.96) 0%, rgba(125, 226, 244, 0.45) 55%, transparent 100%),
+    radial-gradient(2px 2px at 250px 440px, rgba(243, 232, 255, 0.95) 0%, rgba(167, 139, 250, 0.42) 55%, transparent 100%),
+    radial-gradient(2.1px 2.1px at 560px 390px, rgba(254, 243, 199, 0.9) 0%, rgba(251, 191, 36, 0.32) 55%, transparent 100%),
+    radial-gradient(1.8px 1.8px at 88px 540px, rgba(255, 255, 255, 0.92) 0%, rgba(165, 180, 252, 0.35) 55%, transparent 100%);
+  animation: cosmicTwinkleBright 5.8s ease-in-out infinite;
+}
+
+.cosmic-constellations {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0.52;
+  animation: cosmicConstellationGlow 10s ease-in-out infinite;
+}
+
+/* Occasional, gentle shooting stars */
+.cosmic-shooting-star {
+  position: absolute;
+  width: 120px;
+  height: 1.5px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent 0%, rgba(167, 139, 250, 0.25) 45%, rgba(235, 242, 255, 0.85) 100%);
+  box-shadow: 0 0 8px rgba(196, 181, 253, 0.45);
+  opacity: 0;
+  transform: rotate(28deg);
+  pointer-events: none;
+}
+.cosmic-shooting-star.m1 {
+  top: 12%;
+  left: 62%;
+  animation: cosmicMeteorA 22s ease-out 3s infinite;
+}
+.cosmic-shooting-star.m2 {
+  top: 26%;
+  left: 24%;
+  width: 96px;
+  animation: cosmicMeteorB 31s ease-out 14s infinite;
+}
+
+@keyframes cosmicNebulaDrift {
+  0% { transform: translate3d(-1.5%, -1%, 0) scale(1); }
+  100% { transform: translate3d(1.5%, 1.4%, 0) scale(1.04); }
+}
+@keyframes cosmicTwinkleSlow {
+  0%, 100% { opacity: 0.58; }
+  50% { opacity: 0.94; }
+}
+@keyframes cosmicTwinkleBright {
+  0%, 100% { opacity: 0.95; }
+  45% { opacity: 0.45; }
+  75% { opacity: 0.88; }
+}
+@keyframes cosmicConstellationGlow {
+  0%, 100% { opacity: 0.44; }
+  50% { opacity: 0.66; }
+}
+@keyframes cosmicMeteorA {
+  0%, 88% { opacity: 0; transform: translate3d(0, 0, 0) rotate(26deg) scaleX(0.4); }
+  90% { opacity: 0.68; transform: translate3d(28px, 14px, 0) rotate(26deg) scaleX(1); }
+  95% { opacity: 0; transform: translate3d(175px, 86px, 0) rotate(26deg) scaleX(0.7); }
+  100% { opacity: 0; transform: translate3d(175px, 86px, 0) rotate(26deg) scaleX(0.7); }
+}
+@keyframes cosmicMeteorB {
+  0%, 91% { opacity: 0; transform: translate3d(0, 0, 0) rotate(32deg) scaleX(0.35); }
+  93% { opacity: 0.56; transform: translate3d(22px, 14px, 0) rotate(32deg) scaleX(1); }
+  97% { opacity: 0; transform: translate3d(145px, 92px, 0) rotate(32deg) scaleX(0.65); }
+  100% { opacity: 0; transform: translate3d(145px, 92px, 0) rotate(32deg) scaleX(0.65); }
+}
+
+/* Signature Carl Sagan Quote Centerpiece — slim, wide, high-visibility banner */
+.cosmic-quote.cosmic-marquee {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  text-align: center;
+  gap: 8px 16px;
+  width: 100%;
+  margin: 0 0 14px;
+  padding: 13px 24px;
+  border-radius: 18px;
+  background:
+    radial-gradient(ellipse 70% 110% at 50% 0%, rgba(147, 126, 249, 0.22), transparent 65%),
+    radial-gradient(ellipse 60% 90% at 88% 95%, rgba(125, 226, 244, 0.14), transparent 62%),
+    linear-gradient(145deg, rgba(14, 22, 54, 0.9), rgba(7, 12, 32, 0.92));
+  border: 1px solid rgba(197, 182, 255, 0.34);
+  box-shadow:
+    inset 0 1px 0 rgba(242, 238, 255, 0.16),
+    inset 0 0 32px -16px rgba(147, 126, 249, 0.28),
+    0 14px 36px -20px rgba(2, 4, 18, 0.9),
+    0 0 36px -16px rgba(147, 126, 249, 0.45);
+}
+.cosmic-marquee-stars {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.85;
+  background-image:
+    radial-gradient(1.5px 1.5px at 6% 32%, rgba(255, 255, 255, 0.9), transparent),
+    radial-gradient(1.4px 1.4px at 14% 72%, rgba(197, 182, 255, 0.85), transparent),
+    radial-gradient(1.8px 1.8px at 88% 28%, rgba(253, 230, 138, 0.85), transparent),
+    radial-gradient(1.4px 1.4px at 94% 68%, rgba(125, 226, 244, 0.85), transparent);
+}
+.cosmic-marquee-text {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: nowrap;
+  gap: 10px;
+  font-size: clamp(19px, 2.35vw, 27px);
+  font-weight: 600;
+  font-style: italic;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: #f3f0ff;
+  filter: drop-shadow(0 0 16px rgba(147, 126, 249, 0.35));
+}
+.cosmic-marquee-text > span:not(.cosmic-quote-star) {
+  background: linear-gradient(100deg, #ffffff 0%, #e4dcff 48%, #a5f3fc 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: transparent;
+}
+.cosmic-marquee-author {
+  position: relative;
+  z-index: 1;
+  color: #fde68a;
+  font-size: clamp(12.5px, 1.25vw, 15px);
+  font-weight: 550;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-shadow: 0 0 14px rgba(253, 230, 138, 0.45);
+}
+.cosmic-quote-star {
+  color: #fde68a;
+  -webkit-text-fill-color: #fde68a;
+  font-style: normal;
+  font-size: clamp(13px, 1.5vw, 17px);
+  text-shadow: 0 0 12px rgba(253, 230, 138, 0.75);
+}
+
+html[data-workspace-theme="cosmic"] #homeDate::after {
+  content: "  ✦ ✧";
+  color: #d6ccff;
+  margin-left: 6px;
+  opacity: 0.88;
+}
+
+/* Intro banner moment when activating Cosmic Stardust */
+.cosmic-intro-toast {
+  background: linear-gradient(135deg, rgba(16, 24, 58, 0.96), rgba(35, 26, 74, 0.96)) !important;
+  border-color: rgba(197, 182, 255, 0.42) !important;
+  box-shadow: 0 0 36px -6px rgba(147, 126, 249, 0.55), 0 18px 42px -18px rgba(0, 0, 0, 0.85) !important;
+}
+
+/* Sidebar cosmic glow & subtle stars */
+html[data-workspace-theme="cosmic"] .sidebar {
+  background-color: rgba(7, 12, 30, 0.84);
+  background-image:
+    radial-gradient(circle at 22% 14%, rgba(255, 255, 255, 0.12) 0 1px, transparent 1.4px),
+    radial-gradient(circle at 76% 32%, rgba(197, 182, 255, 0.22) 0 1.2px, transparent 1.6px),
+    radial-gradient(circle at 38% 72%, rgba(125, 226, 244, 0.18) 0 1px, transparent 1.4px),
+    radial-gradient(circle at 82% 84%, rgba(255, 255, 255, 0.14) 0 1px, transparent 1.4px),
+    linear-gradient(180deg, rgba(22, 31, 68, 0.42), rgba(7, 11, 28, 0.5));
+  border-color: rgba(182, 192, 252, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(228, 225, 255, 0.1),
+    0 20px 54px -20px rgba(0, 0, 0, 0.85),
+    0 0 42px -18px rgba(147, 126, 249, 0.45);
+}
+html[data-workspace-theme="cosmic"] .nav-indicator {
+  background: linear-gradient(115deg, rgba(147, 126, 249, 0.28), rgba(125, 226, 244, 0.14));
+  box-shadow:
+    inset 0 0 0 1px rgba(203, 189, 255, 0.34),
+    0 0 24px -5px rgba(147, 126, 249, 0.65);
+}
+html[data-workspace-theme="cosmic"] .nav a.is-active {
+  color: #f6f3ff;
+  background: linear-gradient(105deg, rgba(147, 126, 249, 0.24), rgba(88, 134, 214, 0.16));
+  box-shadow: inset 0 0 0 1px rgba(197, 182, 255, 0.28), 0 0 22px -6px rgba(147, 126, 249, 0.55);
+}
+html[data-workspace-theme="cosmic"] .nav a.is-active::after {
+  content: "✦";
+  margin-left: auto;
+  font-size: 9px;
+  color: #d6c8ff;
+  opacity: 0.9;
+  text-shadow: 0 0 8px rgba(197, 182, 255, 0.8);
+}
+
+/* Home cards, stats, calendar celestial details */
+html[data-workspace-theme="cosmic"] .home-header h1 {
+  color: #f5f6ff;
+  text-shadow: 0 0 32px rgba(167, 139, 250, 0.22);
+}
+html[data-workspace-theme="cosmic"] #homeName {
+  background: linear-gradient(95deg, #f3f0ff 0%, #cfc1ff 55%, #8ee8f8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+html[data-workspace-theme="cosmic"] :is(.home-card, .home-stat, .panel, .set-card, .cluster, .ins-card, .insight, .source) {
+  background-color: rgba(13, 21, 46, 0.78);
+  background-image: linear-gradient(160deg, rgba(38, 49, 98, 0.22), rgba(9, 14, 34, 0.16) 65%);
+  border-color: rgba(176, 186, 248, 0.18);
+  box-shadow: inset 0 1px 0 rgba(224, 222, 255, 0.08), 0 16px 38px -24px rgba(1, 3, 14, 0.85);
+}
+html[data-workspace-theme="cosmic"] .home-stat:hover,
+html[data-workspace-theme="cosmic"] .home-card:hover {
+  border-color: rgba(197, 182, 255, 0.34);
+}
+html[data-workspace-theme="cosmic"] .home-insight-card {
+  background-image:
+    radial-gradient(125% 95% at 100% 0%, rgba(147, 126, 249, 0.22), transparent 60%),
+    linear-gradient(160deg, rgba(28, 38, 78, 0.36), rgba(10, 16, 38, 0.24));
+}
+html[data-workspace-theme="cosmic"] .home-quick-card {
+  background-image:
+    radial-gradient(110% 80% at 92% 8%, rgba(125, 226, 244, 0.14), transparent 55%),
+    linear-gradient(160deg, rgba(24, 34, 72, 0.35), rgba(10, 15, 36, 0.22));
+}
+html[data-workspace-theme="cosmic"] .home-topic-dot {
+  background: #8ee8f8;
+  box-shadow: 0 0 8px rgba(125, 226, 244, 0.7);
+}
+html[data-workspace-theme="cosmic"] :is(.home-small-link, .home-insight-source, .home-stat-foot i) {
+  color: #a9d9ff;
+}
+html[data-workspace-theme="cosmic"] .home-small-link:hover,
+html[data-workspace-theme="cosmic"] .home-task-copy > a.home-task-title:hover,
+html[data-workspace-theme="cosmic"] .home-recent-row:hover .home-recent-copy b {
+  color: #d7cbff;
+}
+
+/* Calendar tiny celestial accents */
+html[data-workspace-theme="cosmic"] .home-cal-day.is-today:not(.is-selected) {
+  outline: 1.5px solid #c5b6ff;
+  box-shadow: 0 0 12px -2px rgba(197, 182, 255, 0.55);
+  background: rgba(147, 126, 249, 0.16) !important;
+}
+html[data-workspace-theme="cosmic"] .home-cal-day.is-selected {
+  outline-color: #7de2f4 !important;
+  box-shadow: inset 0 0 0 2px rgba(125, 226, 244, 0.45), 0 0 14px -4px rgba(125, 226, 244, 0.5) !important;
+}
+html[data-workspace-theme="cosmic"] .home-cal-day.heat-1 { background: rgba(147, 126, 249, 0.16) !important; color: var(--ink) !important; }
+html[data-workspace-theme="cosmic"] .home-cal-day.heat-2 { background: rgba(147, 126, 249, 0.28) !important; color: var(--ink) !important; }
+html[data-workspace-theme="cosmic"] .home-cal-day.heat-3 { background: rgba(103, 185, 238, 0.32) !important; color: var(--ink) !important; }
+html[data-workspace-theme="cosmic"] .home-cal-day.heat-4 { background: rgba(125, 226, 244, 0.42) !important; color: #f6faff !important; }
+html[data-workspace-theme="cosmic"] .home-cal-day i {
+  color: #fde68a;
+  text-shadow: 0 0 6px rgba(253, 230, 138, 0.75);
+}
+
+/* Focus Capsule: Quiet Cosmic Sanctuary */
+html[data-workspace-theme="cosmic"] .focus-capsule-card {
+  position: relative;
+  overflow: hidden;
+  background-color: rgba(8, 14, 36, 0.9);
+  background-image:
+    radial-gradient(ellipse 85% 65% at 50% 18%, rgba(124, 93, 250, 0.28), transparent 62%),
+    radial-gradient(circle at 82% 82%, rgba(56, 189, 248, 0.16), transparent 55%),
+    linear-gradient(170deg, rgba(14, 22, 54, 0.92), rgba(6, 10, 26, 0.96));
+  border-color: rgba(188, 178, 255, 0.3);
+  box-shadow:
+    inset 0 1px 0 rgba(235, 230, 255, 0.14),
+    0 24px 56px -22px rgba(2, 4, 18, 0.95),
+    0 0 38px -18px rgba(147, 126, 249, 0.45);
+}
+.cosmic-capsule-stars {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.72;
+  background-image:
+    radial-gradient(1.2px 1.2px at 14% 22%, rgba(255, 255, 255, 0.9), transparent),
+    radial-gradient(1.4px 1.4px at 86% 18%, rgba(197, 182, 255, 0.85), transparent),
+    radial-gradient(1px 1px at 78% 58%, rgba(125, 226, 244, 0.85), transparent),
+    radial-gradient(1.3px 1.3px at 18% 72%, rgba(253, 230, 138, 0.75), transparent),
+    radial-gradient(1px 1px at 52% 12%, rgba(255, 255, 255, 0.72), transparent),
+    radial-gradient(1.2px 1.2px at 90% 88%, rgba(255, 255, 255, 0.7), transparent),
+    radial-gradient(1px 1px at 8% 45%, rgba(214, 224, 255, 0.65), transparent);
+}
+html[data-workspace-theme="cosmic"] .focus-capsule-card > *:not(.cosmic-capsule-stars) {
+  position: relative;
+  z-index: 1;
+}
+html[data-workspace-theme="cosmic"] .focus-timer {
+  color: #f6f4ff;
+  text-shadow: 0 0 28px rgba(167, 139, 250, 0.42), 0 0 8px rgba(125, 226, 244, 0.25);
+}
+html[data-workspace-theme="cosmic"] .focus-task-select option {
+  background-color: #0b122b;
+  color: #f1f4ff;
+}
+
+/* Capture view & stardust capture feedback */
+html[data-workspace-theme="cosmic"] #view-capture .hero-aurora i:nth-child(1) {
+  background: radial-gradient(circle, rgba(139, 92, 246, 0.36), transparent 65%);
+}
+html[data-workspace-theme="cosmic"] #view-capture .hero-aurora i:nth-child(2) {
+  background: radial-gradient(circle, rgba(56, 189, 248, 0.24), transparent 65%);
+}
+html[data-workspace-theme="cosmic"] #view-capture .hero-aurora i:nth-child(3) {
+  background: radial-gradient(circle, rgba(168, 85, 247, 0.24), transparent 65%);
+}
+html[data-workspace-theme="cosmic"] .composer:focus-within {
+  border-color: rgba(197, 182, 255, 0.46);
+  box-shadow: 0 0 32px -12px rgba(147, 126, 249, 0.55), var(--shadow-md);
+}
+.cosmic-capture-flash {
+  animation: cosmicCapturePulse 0.75s cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes cosmicCapturePulse {
+  0% { box-shadow: 0 0 0 0 rgba(197, 182, 255, 0.65); }
+  50% { box-shadow: 0 0 32px 6px rgba(125, 226, 244, 0.38); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+.cosmic-spark-dot {
+  position: fixed;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  pointer-events: none;
+  z-index: 99;
+  animation: cosmicSparkFly 0.85s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes cosmicSparkFly {
+  0% { transform: translate(0, 0) scale(1.1); opacity: 1; }
+  100% { transform: translate(var(--dx), var(--dy)) scale(0.15); opacity: 0; }
+}
+
+/* Library: constellation cards & cosmic empty state */
+html[data-workspace-theme="cosmic"] .note.note-tile {
+  background-color: rgba(13, 21, 46, 0.82);
+  background-image:
+    radial-gradient(circle at 92% 14%, rgba(197, 182, 255, 0.16) 0 1.2px, transparent 1.8px),
+    radial-gradient(circle at 86% 22%, rgba(125, 226, 244, 0.14) 0 1px, transparent 1.6px),
+    linear-gradient(155deg, rgba(32, 43, 86, 0.25), rgba(8, 13, 30, 0.25));
+  border-color: rgba(176, 186, 248, 0.2);
+}
+html[data-workspace-theme="cosmic"] .note.note-tile:hover {
+  border-color: rgba(197, 182, 255, 0.45);
+  box-shadow: 0 26px 52px -24px rgba(1, 3, 14, 0.92), 0 0 26px -10px rgba(147, 126, 249, 0.4);
+}
+html[data-workspace-theme="cosmic"] .empty-card,
+html[data-workspace-theme="cosmic"] #notes > .panel.muted,
+html[data-workspace-theme="cosmic"] #tasks > .panel.muted {
+  background: radial-gradient(ellipse at 50% 0%, rgba(147, 126, 249, 0.14), rgba(10, 16, 38, 0.84) 68%);
+  border: 1px dashed rgba(186, 196, 252, 0.3);
+  border-radius: 22px;
+  padding: 36px 24px;
+  text-align: center;
+  color: var(--muted);
+}
+html[data-workspace-theme="cosmic"] .empty-card::before {
+  display: none;
+}
+
+.theme-empty-graphic {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.theme-empty-graphic svg {
+  width: 72px;
+  height: 56px;
+}
+
+/* Ask view: galaxy environment & glowing assistant aura */
+html[data-workspace-theme="cosmic"] #view-ask .ask-main {
+  background:
+    radial-gradient(ellipse 68% 42% at 50% 10%, rgba(114, 86, 224, 0.13), transparent 65%),
+    radial-gradient(circle at 88% 82%, rgba(56, 189, 248, 0.08), transparent 55%);
+}
+html[data-workspace-theme="cosmic"] .ask-orb {
+  background: radial-gradient(circle at 35% 30%, rgba(197, 182, 255, 0.35), rgba(88, 66, 184, 0.36) 55%, rgba(14, 22, 54, 0.92));
+  border: 1px solid rgba(203, 189, 255, 0.45);
+  box-shadow: 0 0 36px -4px rgba(147, 126, 249, 0.65), 0 0 64px -14px rgba(125, 226, 244, 0.35);
+}
+html[data-workspace-theme="cosmic"] .ask-orb svg { stroke: #f2ecff; }
+html[data-workspace-theme="cosmic"] .chat-turn .chat-you {
+  background: linear-gradient(135deg, rgba(147, 126, 249, 0.22), rgba(76, 132, 214, 0.16));
+  box-shadow: inset 0 0 0 1px rgba(197, 182, 255, 0.28);
+}
+html[data-workspace-theme="cosmic"] .chat-turn .answer-text {
+  padding-left: 12px;
+  border-left: 2px solid rgba(197, 182, 255, 0.32);
+}
+
+/* Today & Tasks: star completion indicators & celestial priority accents */
+html[data-workspace-theme="cosmic"] :is(.task, .focus-card) {
+  background-color: rgba(13, 21, 46, 0.82);
+  background-image: linear-gradient(160deg, rgba(35, 46, 92, 0.24), rgba(8, 13, 30, 0.18));
+  border-color: rgba(176, 186, 248, 0.2);
+}
+html[data-workspace-theme="cosmic"] .task[data-priority="high"],
+html[data-workspace-theme="cosmic"] .focus-card[data-priority="high"] {
+  --prio: #ff8aa4;
+  border-left: 3px solid rgba(255, 138, 164, 0.72);
+}
+html[data-workspace-theme="cosmic"] .task[data-priority="medium"],
+html[data-workspace-theme="cosmic"] .focus-card[data-priority="medium"] {
+  --prio: #ffd180;
+  border-left: 3px solid rgba(255, 209, 128, 0.72);
+}
+html[data-workspace-theme="cosmic"] .task[data-priority="low"],
+html[data-workspace-theme="cosmic"] .focus-card[data-priority="low"] {
+  --prio: #7de2f4;
+  border-left: 3px solid rgba(125, 226, 244, 0.68);
+}
+html[data-workspace-theme="cosmic"] .check input:checked + .box,
+html[data-workspace-theme="cosmic"] button.home-task-mark.is-checked {
+  background: linear-gradient(135deg, #937ef9, #6be2c8);
+  border-color: #c5b6ff;
+  box-shadow: 0 0 12px rgba(147, 126, 249, 0.55);
+}
+html[data-workspace-theme="cosmic"] button.home-task-mark {
+  border-color: rgba(197, 182, 255, 0.72);
+}
+html[data-workspace-theme="cosmic"] button.home-task-mark:hover {
+  background: rgba(147, 126, 249, 0.25);
+  box-shadow: 0 0 10px rgba(197, 182, 255, 0.45);
+}
+
+/* Primary buttons, Focus controls, Capture features, overlays & cards in Cosmic */
+html[data-workspace-theme="cosmic"] .scroll-progress {
+  background: linear-gradient(90deg, #937ef9, #7de2f4, #c5b6ff);
+  box-shadow: 0 0 14px rgba(147, 126, 249, 0.75);
+}
+html[data-workspace-theme="cosmic"] .feature {
+  background-color: rgba(13, 21, 46, 0.78);
+  background-image: linear-gradient(160deg, rgba(32, 43, 88, 0.24), rgba(8, 13, 30, 0.18));
+  border-color: rgba(176, 186, 248, 0.2);
+}
+html[data-workspace-theme="cosmic"] .feature:hover {
+  border-color: rgba(197, 182, 255, 0.44);
+  background-color: rgba(19, 30, 64, 0.86);
+  box-shadow: 0 0 28px -10px rgba(147, 126, 249, 0.5), var(--shadow-md);
+}
+html[data-workspace-theme="cosmic"] .feature:nth-child(1) .f-icon {
+  background: rgba(147, 126, 249, 0.18);
+  color: #cbbcff;
+}
+html[data-workspace-theme="cosmic"] .feature:nth-child(2) .f-icon {
+  background: rgba(125, 226, 244, 0.16);
+  color: #7de2f4;
+}
+html[data-workspace-theme="cosmic"] .feature:nth-child(3) .f-icon {
+  background: rgba(107, 226, 200, 0.16);
+  color: #6be2c8;
+}
+
+html[data-workspace-theme="cosmic"] :is(
+  .btn.primary,
+  .btn-primary,
+  .home-header .home-capture-cta,
+  .home-capture-foot button,
+  .focus-session-actions .home-capture-cta,
+  .bulk-bar button[data-bulk="complete"]
+) {
+  background: linear-gradient(135deg, #8b74f7, #5b72e8);
+  color: #ffffff;
+  box-shadow: 0 10px 26px -12px rgba(139, 116, 247, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+html[data-workspace-theme="cosmic"] :is(
+  .btn.primary,
+  .btn-primary,
+  .home-header .home-capture-cta,
+  .home-capture-foot button,
+  .focus-session-actions .home-capture-cta,
+  .bulk-bar button[data-bulk="complete"]
+):hover:not(:disabled) {
+  background: linear-gradient(135deg, #9d88ff, #6d84f5);
+}
+
+html[data-workspace-theme="cosmic"] :is(.focus-controls button, .focus-presets button, .home-month-nav button, .focus-this-task) {
+  background: rgba(18, 28, 60, 0.72);
+  border-color: rgba(186, 196, 252, 0.26);
+  color: #e6ebff;
+}
+html[data-workspace-theme="cosmic"] .focus-presets button.is-active {
+  background: linear-gradient(135deg, rgba(147, 126, 249, 0.36), rgba(125, 226, 244, 0.24));
+  border-color: rgba(197, 182, 255, 0.65);
+  color: #ffffff;
+  box-shadow: 0 0 14px -4px rgba(147, 126, 249, 0.65);
+}
+html[data-workspace-theme="cosmic"] .focus-capsule-card.is-running {
+  border-color: rgba(125, 226, 244, 0.56);
+  box-shadow:
+    inset 0 1px 0 rgba(235, 230, 255, 0.18),
+    0 0 38px -8px rgba(125, 226, 244, 0.36),
+    0 24px 56px -22px rgba(2, 4, 18, 0.95);
+}
+html[data-workspace-theme="cosmic"] .focus-capsule-card.is-running .focus-timer {
+  color: #a5f3fc;
+  text-shadow: 0 0 32px rgba(125, 226, 244, 0.55), 0 0 12px rgba(197, 182, 255, 0.45);
+}
+html[data-workspace-theme="cosmic"] .focus-capsule-card.is-running .focus-status {
+  color: #e4dcff;
+}
+html[data-workspace-theme="cosmic"] :is(.focus-controls button, .focus-presets button, .home-month-nav button, .focus-this-task):hover:not(:disabled) {
+  background: rgba(147, 126, 249, 0.22);
+  border-color: rgba(197, 182, 255, 0.48);
+  color: #ffffff;
+}
+html[data-workspace-theme="cosmic"] .focus-session-actions button:not(.home-capture-cta) {
+  background: rgba(147, 126, 249, 0.14);
+  border: 1px solid rgba(186, 196, 252, 0.28);
+  color: #eef2ff;
+}
+html[data-workspace-theme="cosmic"] .focus-session-actions button:not(.home-capture-cta):hover:not(:disabled) {
+  background: rgba(147, 126, 249, 0.26);
+  border-color: rgba(197, 182, 255, 0.46);
+}
+html[data-workspace-theme="cosmic"] .bulk-bar {
+  background: rgba(10, 16, 40, 0.94);
+  border-color: rgba(186, 196, 252, 0.3);
+  box-shadow: 0 0 32px -10px rgba(147, 126, 249, 0.42), var(--shadow-md);
+}
+html[data-workspace-theme="cosmic"] .update-entry {
+  background: rgba(24, 34, 72, 0.56);
+  border-left-color: #937ef9;
+}
+html[data-workspace-theme="cosmic"] .note-update-composer {
+  background: rgba(18, 28, 60, 0.48);
+  border-color: rgba(186, 196, 252, 0.28);
+}
+html[data-workspace-theme="cosmic"] .context-banner {
+  background: rgba(24, 34, 72, 0.72);
+  border-color: rgba(197, 182, 255, 0.34);
+}
+html[data-workspace-theme="cosmic"] :is(.ia-sheet, .ia-sheet.is-scrolled .ia-head, .bell-panel, .account-pop, .chat-menu, .pick-sheet, .note-sheet-panel, .editor-dialog, .palette-card, .day-pop, .sp-menu, .tune-menu, .remind-menu, .gate-card, .dup-card, .cop-panel) {
+  background-color: rgba(9, 15, 36, 0.96) !important;
+  background-image: radial-gradient(120% 70% at 50% -10%, rgba(147, 126, 249, 0.16), transparent 60%);
+  border-color: rgba(186, 196, 252, 0.28) !important;
+  color: var(--ink);
+  box-shadow:
+    inset 0 1px 0 rgba(224, 222, 255, 0.1),
+    0 0 38px -8px rgba(147, 126, 249, 0.36),
+    0 30px 76px -28px rgba(1, 3, 14, 0.95) !important;
+}
+html[data-workspace-theme="cosmic"] .toast {
+  background: rgba(10, 16, 40, 0.95);
+  border-color: rgba(186, 196, 252, 0.32);
+  box-shadow: 0 0 28px -8px rgba(147, 126, 249, 0.4), 0 18px 40px -20px rgba(0, 0, 0, 0.9);
+}
+html[data-workspace-theme="cosmic"] .wr-note,
+html[data-workspace-theme="cosmic"] .cop-orb-label {
+  background: rgba(11, 18, 42, 0.96);
+  border: 1px solid rgba(186, 196, 252, 0.28);
+  color: #eff2ff;
+}
+html[data-workspace-theme="cosmic"] .skel-card {
+  background: rgba(13, 21, 46, 0.72);
+  border-color: rgba(176, 186, 248, 0.16);
+}
+html[data-workspace-theme="cosmic"] .skel {
+  background: linear-gradient(100deg, rgba(125, 136, 210, 0.12) 30%, rgba(197, 182, 255, 0.24) 50%, rgba(125, 136, 210, 0.12) 70%);
+  background-size: 220% 100%;
+}
+html[data-workspace-theme="cosmic"] .fchip.is-active {
+  background: rgba(147, 126, 249, 0.24);
+  color: #f4f1ff;
+  box-shadow: inset 0 0 0 1px rgba(197, 182, 255, 0.45);
+}
+html[data-workspace-theme="cosmic"] :is(#headsUpList > .hu, #reminderList > .suggest-row, #suggestList > .suggest-row, .parked-row) {
+  background: rgba(13, 21, 46, 0.78);
+  border-color: rgba(176, 186, 248, 0.18);
+}
+
+/* ==========================================================================
+   2. CUTIE PATOOTIE — Teddy Bears, Doraemon & Shinchan Pastel Universe
+   Note: Cutie runs with data-theme="light", so every rule uses
+   html[data-workspace-theme="cutie"] (higher specificity than [data-theme="light"])
+   to guarantee zero Classic light/grey colors bleed through.
+   ========================================================================== */
+
+html[data-workspace-theme="cutie"] {
+  color-scheme: light;
+  --bg: #fff6fa;
+  --surface: rgba(255, 252, 253, 0.94);
+  --surface-2: rgba(250, 226, 238, 0.62);
+  --raise: #fffbfd;
+  --glass: rgba(255, 248, 252, 0.9);
+  --glass-strong: rgba(255, 251, 254, 0.98);
+  --border: rgba(154, 96, 138, 0.15);
+  --border-strong: rgba(154, 96, 138, 0.24);
+  --hover-border: rgba(208, 108, 160, 0.44);
+  --ink: #3a263f;
+  --muted: #755b78;
+  --accent: #a65ec7;
+  --accent-2: #5cb9cf;
+  --accent-strong: #944eb8;
+  --accent-soft: rgba(214, 152, 224, 0.22);
+  --ok: #2f9679;
+  --danger: #d15278;
+  --warn-bg: #fff2d6;
+  --warn-ink: #9c5d19;
+  --medium: #a8641c;
+  --shadow-sm: 0 3px 10px rgba(164, 102, 146, 0.06), 0 14px 28px -18px rgba(155, 95, 145, 0.22);
+  --shadow-md: 0 22px 48px -22px rgba(150, 90, 142, 0.26), 0 0 0 1px rgba(185, 120, 168, 0.08);
+  --shiny-fill: #fdf2fa;
+  --ticker-bg: rgba(255, 248, 252, 0.88);
+  --shimmer-a: #d86aa3;
+  --shimmer-m: #944eb8;
+  --shimmer-b: #53b8cf;
+  --btn-bg: #944eb8;
+  --btn-ink: #ffffff;
+  --btn-shadow: 0 10px 24px -12px rgba(166, 94, 199, 0.55);
+  --radius: 24px;
+  --ring: rgba(216, 106, 163, 0.42);
+  scrollbar-color: rgba(206, 132, 184, 0.45) transparent;
+}
+
+html[data-workspace-theme="cutie"] body {
+  background-color: #fff6fa;
+  background-image:
+    radial-gradient(ellipse 68% 46% at 88% 2%, rgba(255, 206, 229, 0.55), transparent 54%),
+    radial-gradient(ellipse 58% 48% at 4% 26%, rgba(223, 214, 255, 0.48), transparent 52%),
+    radial-gradient(ellipse 52% 45% at 96% 92%, rgba(202, 240, 250, 0.5), transparent 50%),
+    radial-gradient(ellipse 46% 38% at 22% 96%, rgba(255, 232, 206, 0.42), transparent 50%),
+    linear-gradient(180deg, #fff6fa 0%, #fffbf6 52%, #f7f4ff 100%);
+}
+
+html[data-workspace-theme="cutie"] ::-webkit-scrollbar-thumb {
+  background: rgba(216, 134, 184, 0.4);
+}
+html[data-workspace-theme="cutie"] ::-webkit-scrollbar-thumb:hover {
+  background: rgba(196, 102, 162, 0.65);
+}
+
+/* Soft pastel sky backdrop behind .shell */
+.cutie-sky {
+  background: transparent;
+}
+.cutie-cloud {
+  position: absolute;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 12px 32px rgba(226, 178, 210, 0.16);
+}
+.cutie-cloud.c1 { width: 160px; height: 48px; top: 8%; right: 6%; opacity: 0.7; }
+.cutie-cloud.c1::before { content: ""; position: absolute; width: 72px; height: 72px; border-radius: 50%; background: inherit; top: -28px; left: 26px; }
+.cutie-cloud.c1::after { content: ""; position: absolute; width: 52px; height: 52px; border-radius: 50%; background: inherit; top: -18px; right: 24px; }
+.cutie-cloud.c2 { width: 120px; height: 38px; bottom: 12%; left: 210px; opacity: 0.55; }
+.cutie-cloud.c2::before { content: ""; position: absolute; width: 54px; height: 54px; border-radius: 50%; background: inherit; top: -22px; left: 20px; }
+
+.cutie-pastel-sparkles {
+  position: absolute;
+  inset: 0;
+  background-size: 480px 480px;
+  opacity: 0.6;
+  background-image:
+    radial-gradient(3px 3px at 64px 88px, rgba(255, 173, 210, 0.5), transparent),
+    radial-gradient(2.5px 2.5px at 212px 140px, rgba(186, 224, 255, 0.6), transparent),
+    radial-gradient(3px 3px at 360px 92px, rgba(255, 224, 130, 0.58), transparent),
+    radial-gradient(2.5px 2.5px at 140px 320px, rgba(184, 240, 218, 0.58), transparent),
+    radial-gradient(3px 3px at 410px 340px, rgba(212, 194, 255, 0.55), transparent);
+}
+
+html[data-workspace-theme="cutie"] .orb.o1 { background: rgba(255, 192, 222, 0.45); }
+html[data-workspace-theme="cutie"] .orb.o2 { background: rgba(182, 228, 250, 0.38); }
+html[data-workspace-theme="cutie"] .orb.o3 { background: rgba(216, 196, 255, 0.4); }
+html[data-workspace-theme="cutie"] .scroll-progress {
+  background: linear-gradient(90deg, #f48fb1, #a678d6, #6ecde0, #ffd166);
+}
+
+/* Sidebar & Nav Pills in Cutie Patootie */
+html[data-workspace-theme="cutie"] .sidebar {
+  background: linear-gradient(180deg, rgba(255, 250, 253, 0.94), rgba(251, 244, 255, 0.92));
+  border-color: rgba(198, 138, 182, 0.25);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 16px 38px -20px rgba(176, 108, 158, 0.28);
+}
+html[data-workspace-theme="cutie"] .nav-indicator {
+  background: linear-gradient(120deg, #ffeaf3, #eee5ff);
+  box-shadow: 0 6px 16px -8px rgba(182, 102, 178, 0.42), inset 0 0 0 1px rgba(216, 130, 184, 0.3);
+}
+html[data-workspace-theme="cutie"] .nav a.is-active {
+  background: linear-gradient(110deg, #ffe6f2, #ede3ff 62%, #e3f5fc);
+  color: #4f2f60;
+  box-shadow: inset 0 0 0 1px rgba(208, 136, 188, 0.32), 0 6px 14px -8px rgba(184, 114, 172, 0.35);
+}
+html[data-workspace-theme="cutie"] .avatar {
+  background: linear-gradient(135deg, #f48fb1, #a678d6 55%, #6ecde0);
+}
+html[data-workspace-theme="cutie"] .account-chip {
+  box-shadow: 0 0 0 2px #fff7fb, 0 0 0 3px rgba(228, 136, 186, 0.48);
+}
+
+/* Companion Asset Containers (Teddy, Doraemon Slot, Shinchan Slot) */
+.cutie-companion {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  flex: none;
+}
+.cutie-companion img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 12px rgba(154, 96, 138, 0.16));
+  transition: transform 0.35s cubic-bezier(0.22, 1.2, 0.36, 1);
+}
+.cutie-companion:hover img {
+  transform: translateY(-2px) rotate(-3deg) scale(1.04);
+}
+.cutie-companion-wave:hover img {
+  animation: cutieGentleWave 0.9s ease-in-out;
+}
+@keyframes cutieGentleWave {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-6deg) translateY(-2px); }
+  55% { transform: rotate(5deg) translateY(-3px); }
+  80% { transform: rotate(-3deg); }
+}
+
+.cutie-home-companions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: linear-gradient(120deg, rgba(255, 232, 243, 0.85), rgba(235, 244, 255, 0.85));
+  border: 1px solid rgba(214, 146, 186, 0.3);
+  box-shadow: 0 6px 18px -10px rgba(176, 108, 158, 0.25);
+  margin-left: auto;
+  flex: none;
+}
+.cutie-home-companions .cutie-companion {
+  width: 42px;
+  height: 42px;
+}
+.cutie-home-companions .cutie-slot-doraemon {
+  width: 38px;
+  height: 38px;
+}
+
+.cutie-capture-companions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 10px;
+  vertical-align: middle;
+}
+.cutie-capture-companions .cutie-companion {
+  width: 44px;
+  height: 44px;
+}
+
+.cutie-quick-badge {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #dff3ff, #ffeaf3);
+  border: 1px solid rgba(164, 198, 232, 0.45);
+  padding: 2px;
+}
+
+.cutie-focus-buddies {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 1px solid rgba(196, 152, 212, 0.28);
+}
+.cutie-focus-buddies .cutie-companion {
+  width: 34px;
+  height: 34px;
+}
+
+.cutie-empty-scene {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0 auto 10px;
+}
+.cutie-empty-scene .cutie-companion {
+  width: 68px;
+  height: 68px;
+}
+.cutie-empty-scene .cutie-companion.is-buddy {
+  width: 56px;
+  height: 56px;
+}
+.cutie-mini-empty {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+.cutie-mini-empty img {
+  width: 28px;
+  height: 28px;
+  display: block;
+}
+
+/* Home, Cards, Stats & Calendar in Cutie Patootie */
+html[data-workspace-theme="cutie"] .home-header h1 { color: #43284b; }
+html[data-workspace-theme="cutie"] #homeName {
+  background: linear-gradient(95deg, #b84a89, #8d55ba 55%, #419cb8);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+html[data-workspace-theme="cutie"] :is(.home-card, .home-stat, .panel, .set-card, .cluster, .ins-card, .insight, .source, .task, .focus-card, .note, .composer) {
+  background-color: rgba(255, 252, 254, 0.94) !important;
+  border-color: rgba(196, 138, 178, 0.22) !important;
+  border-radius: 24px;
+  box-shadow: var(--shadow-sm);
+}
+html[data-workspace-theme="cutie"] .home-quick-card {
+  background-image: linear-gradient(155deg, rgba(255, 236, 245, 0.72), rgba(255, 252, 254, 0.96) 65%) !important;
+}
+html[data-workspace-theme="cutie"] .home-calendar-card {
+  background-image: linear-gradient(155deg, rgba(235, 246, 255, 0.65), rgba(255, 252, 254, 0.96) 65%) !important;
+}
+html[data-workspace-theme="cutie"] .home-topics-card {
+  background-image: linear-gradient(155deg, rgba(230, 250, 242, 0.58), rgba(255, 252, 254, 0.96) 65%) !important;
+}
+html[data-workspace-theme="cutie"] .home-insight-card {
+  background-image: linear-gradient(145deg, rgba(255, 245, 214, 0.52), rgba(247, 235, 255, 0.6) 55%, rgba(255, 252, 254, 0.96)) !important;
+}
+html[data-workspace-theme="cutie"] .parking-card {
+  background-image: linear-gradient(150deg, rgba(255, 238, 224, 0.65), rgba(255, 252, 254, 0.96) 65%) !important;
+}
+html[data-workspace-theme="cutie"] .home-stat:nth-child(1) {
+  background-image: linear-gradient(155deg, rgba(255, 229, 241, 0.62), rgba(255, 253, 254, 0.96)) !important;
+}
+html[data-workspace-theme="cutie"] .home-stat:nth-child(2) {
+  background-image: linear-gradient(155deg, rgba(237, 230, 255, 0.62), rgba(255, 253, 254, 0.96)) !important;
+}
+html[data-workspace-theme="cutie"] .home-stat:nth-child(3) {
+  background-image: linear-gradient(155deg, rgba(220, 247, 236, 0.62), rgba(255, 253, 254, 0.96)) !important;
+}
+html[data-workspace-theme="cutie"] .home-stat:hover {
+  border-color: rgba(216, 118, 174, 0.45) !important;
+  transform: translateY(-2px);
+}
+html[data-workspace-theme="cutie"] :is(.home-card-icon, .home-spark, .home-recent-type) {
+  background: linear-gradient(135deg, #ffe0ef, #efe3ff);
+  color: #8f4fb3;
+}
+html[data-workspace-theme="cutie"] .home-topic-dot {
+  background: #5bc6a7;
+  box-shadow: 0 0 0 3px rgba(91, 198, 167, 0.22);
+}
+html[data-workspace-theme="cutie"] :is(.home-small-link, .home-insight-source, .home-stat-foot i) {
+  color: #9e4b96;
+}
+html[data-workspace-theme="cutie"] .home-small-link:hover,
+html[data-workspace-theme="cutie"] .home-task-copy > a.home-task-title:hover {
+  color: #c24b8a;
+}
+
+/* Focus Capsule in Cutie Patootie */
+html[data-workspace-theme="cutie"] .focus-capsule-card {
+  background-image:
+    radial-gradient(ellipse 90% 60% at 88% 8%, rgba(255, 214, 233, 0.56), transparent 55%),
+    radial-gradient(ellipse 80% 55% at 10% 92%, rgba(212, 239, 255, 0.55), transparent 55%),
+    linear-gradient(160deg, #fff5fa, #f6f0ff 54%, #eefaff 100%) !important;
+  border-color: rgba(208, 146, 196, 0.34) !important;
+}
+html[data-workspace-theme="cutie"] .focus-timer {
+  color: #5a2f6e;
+  text-shadow: 0 4px 18px rgba(216, 128, 184, 0.22);
+}
+html[data-workspace-theme="cutie"] :is(.focus-controls button, .focus-presets button, .home-month-nav button, .focus-this-task) {
+  background: rgba(255, 255, 255, 0.88);
+  border-color: rgba(196, 138, 178, 0.3);
+  color: #5b3b68;
+  border-radius: 999px;
+}
+html[data-workspace-theme="cutie"] .focus-presets button.is-active {
+  background: linear-gradient(135deg, #ffe0ef, #efe3ff);
+  border-color: rgba(208, 108, 160, 0.58);
+  color: #4f2f60;
+}
+html[data-workspace-theme="cutie"] .focus-capsule-card.is-running {
+  border-color: rgba(214, 114, 166, 0.55) !important;
+  box-shadow: 0 0 0 2px rgba(244, 143, 177, 0.2), 0 20px 44px -20px rgba(182, 102, 168, 0.36);
+}
+html[data-workspace-theme="cutie"] .focus-capsule-card.is-running .focus-timer {
+  color: #b84a89;
+}
+html[data-workspace-theme="cutie"] .focus-capsule-card.is-running .focus-status {
+  color: #4f2f60;
+}
+html[data-workspace-theme="cutie"] :is(.focus-controls button, .focus-presets button, .home-month-nav button, .focus-this-task):hover:not(:disabled) {
+  background: #ffe8f3;
+  border-color: rgba(214, 114, 166, 0.48);
+  color: #4f2f60;
+}
+html[data-workspace-theme="cutie"] .focus-session-actions button:not(.home-capture-cta) {
+  background: rgba(255, 244, 250, 0.92);
+  border: 1px solid rgba(196, 138, 178, 0.32);
+  color: #5b3b68;
+  border-radius: 999px;
+}
+html[data-workspace-theme="cutie"] .focus-session-actions button:not(.home-capture-cta):hover:not(:disabled) {
+  background: #ffe6f2;
+  border-color: rgba(214, 114, 166, 0.52);
+}
+html[data-workspace-theme="cutie"] .focus-task-select,
+html[data-workspace-theme="cutie"] .focus-general {
+  background-color: #fffbfc;
+  border-color: rgba(196, 138, 178, 0.3);
+  border-radius: 16px;
+}
+
+/* Calendar pastel heatmap & indicators */
+html[data-workspace-theme="cutie"] .home-view button.home-cal-day.is-today:not(.is-selected) {
+  outline: 2px solid #e06d9f !important;
+  background: rgba(255, 224, 238, 0.55) !important;
+}
+html[data-workspace-theme="cutie"] .home-view button.home-cal-day.is-selected {
+  outline: 2px solid #944eb8 !important;
+  box-shadow: inset 0 0 0 2px rgba(148, 78, 184, 0.28) !important;
+  background: rgba(235, 218, 255, 0.72) !important;
+}
+html[data-workspace-theme="cutie"] .home-view button.home-cal-day.heat-1 { background: rgba(182, 236, 219, 0.42) !important; }
+html[data-workspace-theme="cutie"] .home-view button.home-cal-day.heat-2 { background: rgba(186, 226, 252, 0.52) !important; }
+html[data-workspace-theme="cutie"] .home-view button.home-cal-day.heat-3 { background: rgba(221, 206, 255, 0.62) !important; }
+html[data-workspace-theme="cutie"] .home-view button.home-cal-day.heat-4 { background: rgba(255, 198, 225, 0.72) !important; color: #3a263f !important; }
+html[data-workspace-theme="cutie"] .home-cal-day i { color: #b84a89; }
+
+/* Buttons & Shiny CTAs in Cutie Patootie */
+html[data-workspace-theme="cutie"] :is(
+  .btn.primary,
+  .btn-primary,
+  .home-header .home-capture-cta,
+  .home-capture-foot button,
+  .focus-session-actions .home-capture-cta,
+  .bulk-bar button[data-bulk="complete"]
+) {
+  background: linear-gradient(135deg, #c25fb3, #8f58bd);
+  color: #ffffff;
+  border-radius: 999px;
+  box-shadow: 0 10px 22px -12px rgba(166, 94, 199, 0.6);
+}
+html[data-workspace-theme="cutie"] :is(
+  .btn.primary,
+  .btn-primary,
+  .home-header .home-capture-cta,
+  .home-capture-foot button,
+  .focus-session-actions .home-capture-cta,
+  .bulk-bar button[data-bulk="complete"]
+):hover:not(:disabled) {
+  background: linear-gradient(135deg, #b54ea5, #7e48ad);
+}
+html[data-workspace-theme="cutie"] button.btn-shiny::before {
+  background: conic-gradient(from var(--shiny-a), #f48fb1, #a678d6, #6ecde0, #ffd166, #f48fb1) !important;
+}
+html[data-workspace-theme="cutie"] button.btn-shiny {
+  background: #fff9fc;
+  color: #4f2f60;
+}
+
+/* Capture, Feature cards, Bulk bar, Updates, Library, Ask, Today, Tasks in Cutie Patootie */
+html[data-workspace-theme="cutie"] #view-capture .hero-aurora i:nth-child(1) { background: rgba(255, 182, 217, 0.45); }
+html[data-workspace-theme="cutie"] #view-capture .hero-aurora i:nth-child(2) { background: rgba(176, 224, 255, 0.4); }
+html[data-workspace-theme="cutie"] #view-capture .hero-aurora i:nth-child(3) { background: rgba(255, 225, 168, 0.38); }
+html[data-workspace-theme="cutie"] .feature {
+  background: linear-gradient(160deg, rgba(255, 250, 253, 0.94), rgba(247, 241, 255, 0.92));
+  border-color: rgba(196, 138, 178, 0.24);
+  border-radius: 26px;
+}
+html[data-workspace-theme="cutie"] .feature:hover {
+  border-color: rgba(214, 114, 166, 0.48);
+  box-shadow: 0 18px 38px -18px rgba(176, 108, 158, 0.34);
+}
+html[data-workspace-theme="cutie"] .feature:nth-child(1) .f-icon { background: #ffe4f1; color: #b84a89; }
+html[data-workspace-theme="cutie"] .feature:nth-child(2) .f-icon { background: #e3f5fc; color: #398fa8; }
+html[data-workspace-theme="cutie"] .feature:nth-child(3) .f-icon { background: #dff7ef; color: #2b8a6e; }
+html[data-workspace-theme="cutie"] .bulk-bar {
+  background: rgba(255, 249, 253, 0.96);
+  border-color: rgba(196, 138, 178, 0.34);
+  box-shadow: 0 18px 42px -18px rgba(154, 96, 138, 0.36);
+}
+html[data-workspace-theme="cutie"] .update-entry {
+  background: rgba(255, 241, 248, 0.72);
+  border-left: 3px solid #d86aa3;
+  border-radius: 0 12px 12px 0;
+}
+html[data-workspace-theme="cutie"] .note-update-composer {
+  background: rgba(255, 247, 252, 0.9);
+  border-color: rgba(196, 138, 178, 0.34);
+  border-radius: 14px;
+}
+html[data-workspace-theme="cutie"] .context-banner {
+  background: linear-gradient(135deg, rgba(255, 240, 247, 0.92), rgba(242, 238, 255, 0.92));
+  border-color: rgba(196, 138, 178, 0.36);
+  border-radius: 18px;
+}
+html[data-workspace-theme="cutie"] .fchip.is-active {
+  background: rgba(244, 152, 198, 0.22);
+  color: #582e66;
+  box-shadow: inset 0 0 0 1px rgba(216, 106, 163, 0.48);
+}
+html[data-workspace-theme="cutie"] .empty-card,
+html[data-workspace-theme="cutie"] #notes > .panel.muted,
+html[data-workspace-theme="cutie"] #tasks > .panel.muted {
+  background: linear-gradient(155deg, rgba(255, 240, 247, 0.9), rgba(242, 238, 255, 0.88)) !important;
+  border: 1.5px dashed rgba(208, 134, 184, 0.42) !important;
+  border-radius: 26px;
+  padding: 36px 24px;
+  text-align: center;
+  color: #6b5374;
+}
+html[data-workspace-theme="cutie"] .empty-card::before {
+  display: none;
+}
+
+/* Ask & Copilot in Cutie Patootie */
+html[data-workspace-theme="cutie"] #view-ask .ask-main {
+  background:
+    radial-gradient(ellipse 64% 36% at 50% 8%, rgba(255, 218, 236, 0.35), transparent 65%),
+    radial-gradient(circle at 86% 85%, rgba(208, 240, 255, 0.3), transparent 60%);
+}
+html[data-workspace-theme="cutie"] .ask-orb {
+  background: linear-gradient(145deg, #ffe4f1, #e8e2ff);
+  border: 1px solid rgba(216, 134, 184, 0.38);
+  box-shadow: 0 12px 28px -10px rgba(208, 120, 174, 0.35);
+}
+html[data-workspace-theme="cutie"] .ask-orb svg,
+html[data-workspace-theme="cutie"] .atr-ic,
+html[data-workspace-theme="cutie"] .cop-spark svg {
+  stroke: #a64d94 !important;
+}
+html[data-workspace-theme="cutie"] .ask-name {
+  background-image: linear-gradient(90deg, #b84a89, #8d55ba 55%, #419cb8) !important;
+}
+html[data-workspace-theme="cutie"] .chat-turn .chat-you {
+  background: linear-gradient(135deg, #ffe2f0, #f3e4ff) !important;
+  color: #41274a;
+  box-shadow: inset 0 0 0 1px rgba(216, 134, 184, 0.32);
+  border-radius: 24px 24px 8px 24px;
+}
+html[data-workspace-theme="cutie"] .chat-turn .answer-text {
+  padding: 12px 16px;
+  border-radius: 20px;
+  background: rgba(255, 251, 253, 0.85);
+  border: 1px solid rgba(214, 184, 224, 0.35);
+}
+html[data-workspace-theme="cutie"] button.ghost.cop-orb {
+  color: #82449e !important;
+  background: radial-gradient(120% 120% at 30% 15%, #fff5fa, #efe5ff) !important;
+  border: 1px solid rgba(216, 134, 184, 0.42);
+  box-shadow: 0 12px 26px -10px rgba(176, 108, 158, 0.42);
+}
+
+/* Task completion & Priorities in Cutie Patootie */
+html[data-workspace-theme="cutie"] .task[data-priority="high"],
+html[data-workspace-theme="cutie"] .focus-card[data-priority="high"] {
+  --prio: #d15278;
+  border-left: 4px solid #f48fb1 !important;
+}
+html[data-workspace-theme="cutie"] .task[data-priority="medium"],
+html[data-workspace-theme="cutie"] .focus-card[data-priority="medium"] {
+  --prio: #c27829;
+  border-left: 4px solid #ffd166 !important;
+}
+html[data-workspace-theme="cutie"] .task[data-priority="low"],
+html[data-workspace-theme="cutie"] .focus-card[data-priority="low"] {
+  --prio: #2f9679;
+  border-left: 4px solid #81dec2 !important;
+}
+html[data-workspace-theme="cutie"] .home-task-priority.priority-high { background: #ffe0ec; color: #a32852; }
+html[data-workspace-theme="cutie"] .home-task-priority.priority-medium { background: #fff0d4; color: #915214; }
+html[data-workspace-theme="cutie"] .home-task-priority.priority-low { background: #dcf7ec; color: #1c6b53; }
+html[data-workspace-theme="cutie"] .check input:checked + .box,
+html[data-workspace-theme="cutie"] button.home-task-mark.is-checked {
+  background: linear-gradient(135deg, #eb6da4, #945ec7) !important;
+  border-color: #d85a94 !important;
+}
+html[data-workspace-theme="cutie"] button.home-task-mark {
+  border-color: #c270a6;
+}
+html[data-workspace-theme="cutie"] button.home-task-mark:hover {
+  background: rgba(244, 143, 177, 0.24);
+}
+html[data-workspace-theme="cutie"] .task.done-anim,
+html[data-workspace-theme="cutie"] .focus-card.done-anim {
+  background: linear-gradient(135deg, rgba(255, 229, 241, 0.85), rgba(224, 248, 240, 0.85)) !important;
+  border-color: rgba(224, 128, 178, 0.5) !important;
+}
+
+/* Today section rows in Cutie Patootie */
+html[data-workspace-theme="cutie"] #view-today :is(#headsUpList > .hu, #reminderList > .suggest-row, #suggestList > .suggest-row, .parked-row) {
+  background: rgba(255, 252, 254, 0.92) !important;
+  border-color: rgba(196, 138, 178, 0.24) !important;
+  border-radius: 20px;
+}
+html[data-workspace-theme="cutie"] #view-today .sec-ic {
+  color: #82449e !important;
+  background: linear-gradient(135deg, #ffeaf3, #f0e8ff) !important;
+  box-shadow: inset 0 0 0 1px rgba(208, 136, 188, 0.26) !important;
+}
+
+/* Overlays, Modals, Sheets, Dropdowns, Skeletons, Tooltips in Cutie Patootie */
+html[data-workspace-theme="cutie"] :is(.ia-sheet, .ia-sheet.is-scrolled .ia-head, .bell-panel, .account-pop, .chat-menu, .pick-sheet, .note-sheet-panel, .editor-dialog, .palette-card, .day-pop, .sp-menu, .tune-menu, .remind-menu, .gate-card, .dup-card, .cop-panel) {
+  background-color: #fffafd !important;
+  background-image: linear-gradient(160deg, rgba(255, 238, 246, 0.65), rgba(245, 240, 255, 0.45) 60%, rgba(255, 252, 254, 0.98)) !important;
+  border-color: rgba(196, 138, 178, 0.3) !important;
+  border-radius: 26px;
+  color: var(--ink) !important;
+  box-shadow: 0 0 0 1px rgba(208, 136, 188, 0.2), 0 24px 52px -22px rgba(154, 96, 138, 0.32) !important;
+}
+html[data-workspace-theme="cutie"] .palette {
+  background: rgba(255, 236, 245, 0.56);
+}
+html[data-workspace-theme="cutie"] .note-sheet,
+html[data-workspace-theme="cutie"] .editor-backdrop,
+html[data-workspace-theme="cutie"] .gate {
+  background: rgba(250, 232, 242, 0.52);
+}
+html[data-workspace-theme="cutie"] .toast {
+  background: linear-gradient(135deg, #fff9fc, #f5efff);
+  border-color: rgba(208, 136, 188, 0.36);
+  color: #3a263f;
+  box-shadow: 0 14px 34px -16px rgba(154, 96, 138, 0.34);
+}
+html[data-workspace-theme="cutie"] .wr-note,
+html[data-workspace-theme="cutie"] .cop-orb-label {
+  background: #fff9fc !important;
+  border: 1px solid rgba(208, 136, 188, 0.35);
+  color: #4d2e56 !important;
+}
+html[data-workspace-theme="cutie"] .skel-card {
+  background: linear-gradient(145deg, rgba(255, 242, 248, 0.85), rgba(246, 240, 255, 0.85)) !important;
+  border-color: rgba(208, 136, 188, 0.25) !important;
+}
+html[data-workspace-theme="cutie"] .skel {
+  background: linear-gradient(100deg, #ffe3ef 28%, #fffbfd 50%, #eae0ff 72%);
+  background-size: 220% 100%;
+}
+html[data-workspace-theme="cutie"] .bp-empty-ic {
+  background: linear-gradient(135deg, #ffe2ef, #e8f6ff);
+  box-shadow: inset 0 0 0 1px rgba(216, 134, 184, 0.35);
+}
+html[data-workspace-theme="cutie"] .bp-empty-ic svg { stroke: #b84a89; }
+
+.cutie-loading-banner {
+  grid-column: 1 / -1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 10px 16px;
+  border-radius: 999px;
+  background: rgba(255, 240, 247, 0.92);
+  border: 1px solid rgba(214, 146, 186, 0.35);
+  color: #6b4c6b;
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.cutie-loading-banner img {
+  width: 30px;
+  height: 30px;
+}
+
+.cutie-capture-pop {
+  animation: cutiePop 0.55s cubic-bezier(0.22, 1.25, 0.36, 1);
+}
+@keyframes cutiePop {
+  0% { transform: scale(0.96); }
+  45% { transform: scale(1.03); }
+  100% { transform: scale(1); }
+}
+
+/* ==========================================================================
+   3. RESPONSIVE COMPACTNESS & REDUCED MOTION RESPECT
+   ========================================================================== */
+
+@media (max-width: 960px) {
+  .cutie-cloud.c2 { left: 14px; bottom: 8%; }
+  .cutie-home-companions { margin-left: 0; }
+}
+
+@media (max-width: 640px) {
+  .cosmic-quote.cosmic-marquee {
+    padding: 20px 18px;
+    margin: 4px 0 18px;
+    border-radius: 22px;
+  }
+  .cosmic-marquee-text {
+    font-size: clamp(20px, 6vw, 28px);
+    gap: 8px;
+  }
+  .cosmic-marquee-author {
+    font-size: 13px;
+  }
+  .cutie-home-companions .cutie-companion {
+    width: 36px;
+    height: 36px;
+  }
+  .cutie-home-companions .cutie-slot-doraemon {
+    width: 32px;
+    height: 32px;
+  }
+  .cutie-capture-companions {
+    display: inline-flex;
+    margin-left: 6px;
+  }
+  .cutie-capture-companions .cutie-companion {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cosmic-nebula-1,
+  .cosmic-nebula-2,
+  .cosmic-stars-mid,
+  .cosmic-stars-near,
+  .cosmic-constellations,
+  .cosmic-shooting-star,
+  .cosmic-capture-flash,
+  .cosmic-spark-dot,
+  .cutie-companion-wave:hover img,
+  .cutie-capture-pop {
+    animation: none !important;
+    transition: none !important;
+  }
+  .cosmic-shooting-star {
+    display: none !important;
+  }
+}

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <!-- Original Life Inbox Cutie Patootie Companion: Sleeping Teddy on Pillow -->
+  <ellipse cx="60" cy="104" rx="40" ry="7" fill="#D9CEF7" fill-opacity="0.5"/>
+  <!-- Cozy Lavender Cloud Pillow -->
+  <path d="M22 86C16 86 12 81 13 75C14 69 20 65 26 67C30 60 39 58 46 62C53 56 67 56 74 62C81 58 90 60 94 67C100 65 106 69 107 75C108 81 104 86 98 86C99 95 91 102 82 102H38C29 102 21 95 22 86Z" fill="#EFE6FF" stroke="#6B4C5B" stroke-width="2.6" stroke-linejoin="round"/>
+  <!-- Ears -->
+  <circle cx="39" cy="40" r="12" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <circle cx="39.5" cy="41" r="6.2" fill="#FCD5E5"/>
+  <circle cx="81" cy="40" r="12" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <circle cx="80.5" cy="41" r="6.2" fill="#FCD5E5"/>
+  <!-- Blanket Body -->
+  <path d="M32 76C32 66 44 61 60 61C76 61 88 66 88 76V89C88 94 82 97 75 97H45C38 97 32 94 32 89V76Z" fill="#FFD9E8" stroke="#6B4C5B" stroke-width="2.6"/>
+  <path d="M40 77C48 73 72 73 80 77" stroke="#FFAFCC" stroke-width="2.6" stroke-linecap="round"/>
+  <!-- Head Resting -->
+  <ellipse cx="60" cy="54" rx="25" ry="20.5" fill="#E4B08D" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="60" cy="60.5" rx="11" ry="8" fill="#FFF5EE"/>
+  <ellipse cx="60" cy="57.8" rx="4" ry="2.8" fill="#6B4C5B"/>
+  <!-- Calm Closed Happy Eyes -->
+  <path d="M43.5 52.5C45.5 55.2 49.5 55.2 51.5 52.5" stroke="#6B4C5B" stroke-width="2.4" stroke-linecap="round"/>
+  <path d="M68.5 52.5C70.5 55.2 74.5 55.2 76.5 52.5" stroke="#6B4C5B" stroke-width="2.4" stroke-linecap="round"/>
+  <ellipse cx="41" cy="58.5" rx="4.2" ry="2.5" fill="#FF9EBB" fill-opacity="0.72"/>
+  <ellipse cx="79" cy="58.5" rx="4.2" ry="2.5" fill="#FF9EBB" fill-opacity="0.72"/>
+  <!-- Tiny Paws on Blanket -->
+  <ellipse cx="43" cy="73" rx="7" ry="5" fill="#E4B08D" stroke="#6B4C5B" stroke-width="2.3"/>
+  <ellipse cx="77" cy="73" rx="7" ry="5" fill="#E4B08D" stroke="#6B4C5B" stroke-width="2.3"/>
+  <!-- Floating Zzz & Tiny Star -->
+  <path d="M90 28H97L91 36H98" stroke="#8D61BB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M99 17H104L100 22.5H105" stroke="#8D61BB" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M22 25L23.6 28.6L27.2 30.2L23.6 31.8L22 35.4L20.4 31.8L16.8 30.2L20.4 28.6L22 25Z" fill="#FFE07D"/>
+</svg>

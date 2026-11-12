@@ -9,10 +9,11 @@ import random
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 
 from app.database import BackgroundJobRecord
 from app.engineering.telemetry import observed
@@ -38,7 +39,14 @@ def register_job_handler(job_type: str, handler: Callable[[dict, int], Any]) -> 
     _JOB_HANDLERS[job_type] = handler
 
 
+INTERACTIVE_PRIORITY = 10
+NORMAL_PRIORITY = 50
+BATCH_PRIORITY = 80
+
+
 class JobService:
+    """Durable SQL-backed asynchronous job queue with atomic CAS claiming and priority order."""
+
     @staticmethod
     @observed("jobs.enqueue")
     def enqueue(
@@ -48,12 +56,15 @@ class JobService:
         idempotency_key: Optional[str] = None,
         delay_seconds: int = 0,
         max_attempts: int = 3,
+        priority: int = NORMAL_PRIORITY,
+        batch_id: Optional[str] = None,
     ) -> dict:
         """Persist a background job to the relational database before processing."""
         now = datetime.now(timezone.utc)
         run_at = (now + timedelta(seconds=max(0, delay_seconds))).isoformat()
         now_iso = now.isoformat()
         payload_str = json.dumps(payload, sort_keys=True)
+        resolved_priority = max(1, min(100, int(priority)))
 
         with _session() as session:
             # Check idempotency
@@ -70,6 +81,8 @@ class JobService:
                         "job_type": existing.job_type,
                         "status": existing.status,
                         "attempts": existing.attempts,
+                        "priority": int(getattr(existing, "priority", NORMAL_PRIORITY) or NORMAL_PRIORITY),
+                        "batch_id": getattr(existing, "batch_id", None),
                         "run_at": existing.run_at,
                         "reused": True,
                     }
@@ -79,6 +92,8 @@ class JobService:
                 job_type=job_type,
                 payload_json=payload_str,
                 status=JOB_STATUS_PENDING,
+                priority=resolved_priority,
+                batch_id=batch_id,
                 attempts=0,
                 max_attempts=max_attempts,
                 idempotency_key=idempotency_key,
@@ -92,6 +107,8 @@ class JobService:
                 "job_type": job.job_type,
                 "status": job.status,
                 "attempts": job.attempts,
+                "priority": resolved_priority,
+                "batch_id": batch_id,
                 "run_at": job.run_at,
                 "reused": False,
             }
@@ -99,40 +116,70 @@ class JobService:
     @staticmethod
     @observed("jobs.claim")
     def claim_job(worker_id: str, job_types: Optional[List[str]] = None) -> Optional[dict]:
-        """Atomically claim the next eligible pending job for processing."""
-        now_iso = datetime.now(timezone.utc).isoformat()
+        """Atomically claim the next highest-priority eligible pending job for processing."""
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.isoformat()
         with _session() as session:
-            query = select(BackgroundJobRecord).where(
-                BackgroundJobRecord.status == JOB_STATUS_PENDING,
-                BackgroundJobRecord.run_at <= now_iso,
-            )
-            if job_types:
-                query = query.where(BackgroundJobRecord.job_type.in_(job_types))
-            query = query.order_by(BackgroundJobRecord.id.asc()).limit(1)
+            for _ in range(3):
+                query = select(BackgroundJobRecord).where(
+                    BackgroundJobRecord.status == JOB_STATUS_PENDING,
+                    BackgroundJobRecord.run_at <= now_iso,
+                )
+                if job_types:
+                    query = query.where(BackgroundJobRecord.job_type.in_(job_types))
+                query = query.order_by(
+                    BackgroundJobRecord.priority.asc(),
+                    BackgroundJobRecord.run_at.asc(),
+                    BackgroundJobRecord.id.asc(),
+                ).limit(1)
 
-            job = session.scalar(query)
-            if not job:
-                return None
+                job = session.scalar(query)
+                if not job:
+                    return None
 
-            job.status = JOB_STATUS_PROCESSING
-            job.locked_at = now_iso
-            job.locked_by = worker_id
-            job.attempts += 1
-            session.commit()
+                wait_ms: Optional[float] = None
+                try:
+                    created_dt = datetime.fromisoformat(job.created_at)
+                    wait_ms = max(0.0, round((now_dt - created_dt).total_seconds() * 1000.0, 2))
+                except Exception:
+                    wait_ms = None
 
-            try:
-                payload = json.loads(job.payload_json)
-            except Exception:
-                payload = {}
+                claimed = session.execute(
+                    update(BackgroundJobRecord)
+                    .where(
+                        BackgroundJobRecord.id == job.id,
+                        BackgroundJobRecord.status == JOB_STATUS_PENDING,
+                    )
+                    .values(
+                        status=JOB_STATUS_PROCESSING,
+                        locked_at=now_iso,
+                        locked_by=worker_id,
+                        queue_wait_ms=wait_ms,
+                        attempts=BackgroundJobRecord.attempts + 1,
+                    )
+                )
+                session.commit()
+                if claimed.rowcount != 1:
+                    continue
 
-            return {
-                "id": job.id,
-                "owner_user_id": job.owner_user_id,
-                "job_type": job.job_type,
-                "payload": payload,
-                "attempts": job.attempts,
-                "max_attempts": job.max_attempts,
-            }
+                session.refresh(job)
+                try:
+                    payload = json.loads(job.payload_json)
+                except Exception:
+                    payload = {}
+
+                return {
+                    "id": job.id,
+                    "owner_user_id": job.owner_user_id,
+                    "job_type": job.job_type,
+                    "payload": payload,
+                    "attempts": job.attempts,
+                    "max_attempts": job.max_attempts,
+                    "priority": int(getattr(job, "priority", NORMAL_PRIORITY) or NORMAL_PRIORITY),
+                    "batch_id": getattr(job, "batch_id", None),
+                    "queue_wait_ms": wait_ms,
+                }
+            return None
 
     @staticmethod
     @observed("jobs.complete")
@@ -279,6 +326,9 @@ class JobService:
                     "owner_user_id": j.owner_user_id,
                     "job_type": j.job_type,
                     "status": j.status,
+                    "priority": int(j.priority) if j.priority is not None else NORMAL_PRIORITY,
+                    "batch_id": j.batch_id,
+                    "queue_wait_ms": j.queue_wait_ms,
                     "attempts": j.attempts,
                     "max_attempts": j.max_attempts,
                     "last_error": j.last_error,
@@ -291,10 +341,18 @@ class JobService:
 
 
 class BackgroundJobWorker:
-    """Lightweight background thread that polls and processes durable jobs."""
+    """Lightweight background thread that polls and processes durable jobs with bounded concurrency."""
 
-    def __init__(self, poll_interval: float = 2.0):
+    def __init__(self, poll_interval: float = 2.0, max_workers: Optional[int] = None):
         self.poll_interval = poll_interval
+        if max_workers is None:
+            try:
+                # Phi-3/Ollama is local and a concurrent indexing pair can starve
+                # interactive Ask requests or fail under limited VRAM/RAM.
+                max_workers = int(os.getenv("LIFE_INBOX_WORKER_CONCURRENCY", "1"))
+            except ValueError:
+                max_workers = 2
+        self.max_workers = max(1, min(4, int(max_workers)))
         self._stop_event = threading.Event()
         self._worker_id = f"worker-{os.getpid()}-{uuid.uuid4().hex[:6]}"
         self._thread = threading.Thread(target=self._loop, name="life-inbox-job-worker", daemon=True)
@@ -303,15 +361,16 @@ class BackgroundJobWorker:
         if os.getenv("LIFE_INBOX_JOB_WORKER", "1").strip().lower() not in {"0", "false", "no"}:
             JobService.recover_stale_jobs()
             self._thread.start()
-            logger.info("Background job worker %s started.", self._worker_id)
+            logger.info("Background job worker %s started (concurrency=%d).", self._worker_id, self.max_workers)
         return self
 
     def stop(self) -> None:
         self._stop_event.set()
 
-    def process_one(self) -> bool:
+    def process_one(self, *, worker_suffix: str = "") -> bool:
         """Process a single job. Useful for test runners or manual processing."""
-        job = JobService.claim_job(self._worker_id)
+        claim_name = f"{self._worker_id}{worker_suffix}"
+        job = JobService.claim_job(claim_name)
         if not job:
             return False
 
@@ -332,12 +391,31 @@ class BackgroundJobWorker:
             JobService.fail_job(job_id, str(exc), retryable=True)
             return True
 
+    def process_available(self, max_jobs: int = 20) -> int:
+        """Process up to max_jobs pending jobs respecting priority and bounded concurrency."""
+        if self.max_workers <= 1:
+            count = 0
+            while count < max_jobs and self.process_one():
+                count += 1
+            return count
+
+        processed = 0
+        with ThreadPoolExecutor(max_workers=self.max_workers, thread_name_prefix="life-inbox-job") as pool:
+            while processed < max_jobs and not self._stop_event.is_set():
+                batch_size = min(self.max_workers, max_jobs - processed)
+                futures = [pool.submit(self.process_one, worker_suffix=f"-t{i}") for i in range(batch_size)]
+                round_done = sum(1 for f in futures if f.result())
+                processed += round_done
+                if round_done < batch_size:
+                    break
+        return processed
+
     def _loop(self) -> None:
         while not self._stop_event.wait(self.poll_interval):
             try:
                 while not self._stop_event.is_set():
-                    did_work = self.process_one()
-                    if not did_work:
+                    did = self.process_available(max_jobs=self.max_workers * 4)
+                    if did == 0:
                         break
             except Exception:
                 logger.exception("Job worker loop encountered an error; retrying next cycle.")

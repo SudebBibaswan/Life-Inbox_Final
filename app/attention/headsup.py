@@ -62,7 +62,13 @@ def _evidence_task(task: dict, note: str) -> dict:
 
 
 def build_heads_up(
-    items: list[dict], tasks: list[dict], *, today: date, daily_max: Optional[int] = None, limit: int = 3
+    items: list[dict],
+    tasks: list[dict],
+    *,
+    today: date,
+    daily_max: Optional[int] = None,
+    limit: int = 3,
+    attention_relationships: Optional[dict] = None,
 ) -> dict:
     items = [i for i in items if not i.get("outdated")]
     by_item = {i["id"]: i for i in items}
@@ -144,6 +150,48 @@ def build_heads_up(
         heads.append({"kind": "promise", "label": "Something you said you'd do", "title": action,
                       "evidence": [_evidence_note(item)], "proposal_text": action,
                       "short": action, "when": "You said", "why": f"From your note of {_nice(_evidence_note(item)['date'])} · no task yet"})
+
+    # Structured relationship signals (confirmed pending blockers, follow-ups, and recently resolved blockers).
+    if attention_relationships:
+        seen_rel_notes = {
+            e.get("item_id") for h in heads for e in h.get("evidence", []) if isinstance(e, dict) and e.get("item_id")
+        }
+        for rel in (attention_relationships.get("waiting_or_blocked") or [])[:limit]:
+            sid = rel.get("source_item_id")
+            if sid and sid in by_item and sid not in seen_rel_notes:
+                seen_rel_notes.add(sid)
+                summary = (
+                    f"{rel['source_label']} blocked on {rel['target_label']}"
+                    if rel["relation_type"] in {"TASK_DEPENDS_ON", "TASK_BLOCKED_BY_PERSON"}
+                    else f"Waiting for {rel['target_label']}"
+                )
+                heads.append(
+                    {
+                        "kind": "waiting",
+                        "label": "Blocked / Waiting on someone",
+                        "title": summary,
+                        "short": summary,
+                        "when": "Active dependency" if rel["relation_type"].startswith("TASK_") else "Pending",
+                        "why": f"Detected from “{rel.get('source_item_title') or 'note'}” ({rel.get('evidence_excerpt', '')[:80]})",
+                        "evidence": [_evidence_note(by_item[sid])],
+                        "relationship_id": rel["id"],
+                    }
+                )
+        for rel in (attention_relationships.get("resolved_blockers") or [])[:2]:
+            sid = rel.get("source_item_id")
+            if sid and sid in by_item:
+                heads.append(
+                    {
+                        "kind": "resolved_blocker",
+                        "label": "Blocker resolved",
+                        "title": f"{rel['target_label']} — resolved",
+                        "short": f"Unblocked: {rel['target_label']}",
+                        "when": "Resolved",
+                        "why": f"Originally tracked in “{rel.get('source_item_title') or 'note'}”, updated by newer note",
+                        "evidence": [_evidence_note(by_item[sid])],
+                        "relationship_id": rel["id"],
+                    }
+                )
 
     # Today's plan: overdue, then due today, then the rest by priority; capped by the person's rule.
     def plan_key(t):

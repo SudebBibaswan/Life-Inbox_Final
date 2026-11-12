@@ -18,6 +18,12 @@ from app.attention.headsup import PROMISE, WAITING, _text, build_heads_up
 from app.retrieval.meaning import significant_tokens, stem, variants
 
 _NOT_NAMES = {"Why", "Are", "You", "What", "Who", "Is", "Should", "Would", "Can", "Please", "Contact", "Call", "Ask"}
+_BLOCKER_SENTENCE = re.compile(
+    r"\b(?:waiting\s+(?:on|for)|blocked(?:\s+until|\s+by)?|"
+    r"depend(?:s)?\s+on|cannot|can't|can(?:not|'t)\s+\w+.*?\buntil\b|"
+    r"requires|awaiting|pending)\b",
+    re.I,
+)
 
 
 def _answer(question: str, text: str, kind: str, citations: list[dict], confidence: str = "high") -> dict:
@@ -54,6 +60,17 @@ def _mentions(item: dict, tokens: list[str]) -> bool:
     return any(
         t in words or any(v in words or stem(v) in stems for v in variants(t)) for t in tokens
     )
+
+
+def _blocker_statements(item: dict) -> list[str]:
+    """Return only the source sentences that explain a delay or dependency."""
+    text = re.sub(r"\s+", " ", _text(item)).strip()
+    sentences = [
+        sentence.strip().rstrip(".")
+        for sentence in re.split(r"(?<=[.!?])\s+|;\s+", text)
+        if sentence.strip()
+    ]
+    return [sentence for sentence in sentences if _BLOCKER_SENTENCE.search(sentence)][:2]
 
 
 # ---- Plan my day / schedule ------------------------------------------------------------------------
@@ -147,7 +164,11 @@ def whats_stopping(question: str, topic: str, items: list[dict], tasks: list[dic
                 if item:
                     related[nid] = item
 
-    blockers = [i for i in related.values() if WAITING.search(_text(i))]
+    blocker_details = {
+        item["id"]: _blocker_statements(item)
+        for item in related.values()
+    }
+    blockers = [item for item in related.values() if blocker_details[item["id"]]]
     open_tasks = [t for t in tasks if t["status"] == "open" and set(t.get("source_item_ids") or []) & set(related)]
     if not blockers and not open_tasks:
         text = f"I can't see anything holding up “{topic}” in your notes." if base else f"I couldn't find “{topic}” in your notes."
@@ -155,8 +176,8 @@ def whats_stopping(question: str, topic: str, items: list[dict], tasks: list[dic
 
     lines = []
     for item in sorted(blockers, key=lambda i: str(i.get("created_at")))[:3]:
-        snippet = re.sub(r"\s+", " ", _text(item)).strip().rstrip(".")
-        lines.append(f"• {snippet[:110]} (your note of {_day(item)})")
+        statements = ". ".join(blocker_details[item["id"]])
+        lines.append(f"• {statements}. (your note of {_day(item)})")
     for task in open_tasks[:3]:
         lines.append(f"• “{task['text'][:80]}” is still open")
     head = {1: "One thing is", 2: "Two things are"}.get(len(lines), "These are") + f" holding up your {topic}:"

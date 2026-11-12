@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none" data-asset-slot="doraemon">
+  <!--
+    CUTIE PATOOTIE ASSET SLOT: doraemon
+    Temporary original blue robotic-cat-inspired illustration.
+    To use an authorized/licensed Doraemon graphic, replace this file at:
+      app/static/assets/themes/cutie/doraemon-slot.svg
+    while preserving a square viewBox (1:1 aspect ratio).
+  -->
+  <ellipse cx="60" cy="109" rx="28" ry="6" fill="#BAE6FD" fill-opacity="0.55"/>
+  <!-- Tiny Round Tail -->
+  <circle cx="90" cy="89" r="5" fill="#FF7396" stroke="#3B4D6B" stroke-width="2.2"/>
+  <!-- Rounded Blue Body -->
+  <path d="M36 74C36 62 46 58 60 58C74 58 84 62 84 74V93C84 100 77 104 68 104H52C43 104 36 100 36 93V74Z" fill="#5BB8FF" stroke="#3B4D6B" stroke-width="2.6"/>
+  <!-- Cream Belly + Iconic Semi-Circular Pocket -->
+  <ellipse cx="60" cy="85" rx="18" ry="15" fill="#FFFDF8" stroke="#3B4D6B" stroke-width="2"/>
+  <path d="M47 84H73C73 91.5 67.2 96.5 60 96.5C52.8 96.5 47 91.5 47 84Z" fill="#F2F9FF" stroke="#3B4D6B" stroke-width="2" stroke-linejoin="round"/>
+  <!-- Waving Left Arm & Right Arm with Soft Cream Mitten Paws -->
+  <path d="M37 72L23 60" stroke="#5BB8FF" stroke-width="11" stroke-linecap="round"/>
+  <path d="M37 72L23 60" stroke="#3B4D6B" stroke-width="2.6" stroke-linecap="round" opacity="0.15"/>
+  <circle cx="22" cy="59" r="7.5" fill="#FFFDF8" stroke="#3B4D6B" stroke-width="2.4"/>
+  <circle cx="87" cy="83" r="7.5" fill="#FFFDF8" stroke="#3B4D6B" stroke-width="2.4"/>
+  <!-- Rounded Feet -->
+  <ellipse cx="47" cy="104" rx="10" ry="5.5" fill="#FFFDF8" stroke="#3B4D6B" stroke-width="2.4"/>
+  <ellipse cx="73" cy="104" rx="10" ry="5.5" fill="#FFFDF8" stroke="#3B4D6B" stroke-width="2.4"/>
+  <!-- Spherical Sky-Blue Head -->
+  <ellipse cx="60" cy="43" rx="30" ry="27" fill="#5BB8FF" stroke="#3B4D6B" stroke-width="2.6"/>
+  <!-- Soft Cream Inner Face -->
+  <ellipse cx="60" cy="47.5" rx="24.5" ry="21" fill="#FFFDF8" stroke="#3B4D6B" stroke-width="2"/>
+  <!-- Eyes -->
+  <ellipse cx="52.5" cy="34.5" rx="6.5" ry="7.8" fill="#FFFFFF" stroke="#3B4D6B" stroke-width="2.2"/>
+  <ellipse cx="67.5" cy="34.5" rx="6.5" ry="7.8" fill="#FFFFFF" stroke="#3B4D6B" stroke-width="2.2"/>
+  <circle cx="54.2" cy="35.5" r="2.5" fill="#3B4D6B"/>
+  <circle cx="55" cy="34.4" r="0.9" fill="#FFFFFF"/>
+  <circle cx="65.8" cy="35.5" r="2.5" fill="#3B4D6B"/>
+  <circle cx="66.6" cy="34.4" r="0.9" fill="#FFFFFF"/>
+  <!-- Cute Nose, Smile & Whiskers -->
+  <circle cx="60" cy="43.5" r="4.2" fill="#FF7396" stroke="#3B4D6B" stroke-width="2"/>
+  <circle cx="61.2" cy="42.2" r="1.2" fill="#FFFFFF"/>
+  <path d="M60 47.7V54.5M47 51.5C50 57.5 70 57.5 73 51.5" stroke="#3B4D6B" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M35 45L45 47M34 50.5L44.5 50.5M36 56L45 54M85 45L75 47M86 50.5L75.5 50.5M84 56L75 54" stroke="#3B4D6B" stroke-width="1.8" stroke-linecap="round"/>
+  <!-- Coral Collar & Golden Bell -->
+  <rect x="39" y="64.5" width="42" height="6" rx="3" fill="#FF7396" stroke="#3B4D6B" stroke-width="2.2"/>
+  <circle cx="60" cy="70.5" r="5.5" fill="#FFE066" stroke="#3B4D6B" stroke-width="2.2"/>
+  <path d="M56.2 70H63.8M60 72.5V75" stroke="#3B4D6B" stroke-width="1.8" stroke-linecap="round"/>
+</svg>

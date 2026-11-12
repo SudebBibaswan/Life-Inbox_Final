@@ -86,9 +86,11 @@ def retention_hours():
 _NUMERIC = {"input_tokens", "output_tokens", "cached_tokens", "total_tokens", "retry_attempt",
             "request_bytes", "response_bytes", "result_count", "candidate_count", "job_id",
             "attempts", "max_attempts", "estimated_cost_usd", "filter_count", "rate_limit",
+            "budget_allocated", "budget_trimmed", "queue_wait_ms", "cache_hit",
             "cpu_seconds", "threads", "uptime_seconds", "rss_bytes", "disk_free_bytes"}
 _LABELS = {"provider", "model", "operation", "outcome", "error_type", "sql_operation", "actor",
-           "token_source", "pricing_version", "environment", "level", "code_location", "job_type"}
+           "token_source", "pricing_version", "environment", "level", "code_location", "job_type",
+           "ai_feature", "decision_route", "request_type", "error_code", "fallback_used"}
 
 
 def safe_details(values):
@@ -401,6 +403,14 @@ def pricing(model, input_tokens, output_tokens, cached_tokens=0):
         return None, None
 
 
+import contextvars
+
+_ACTIVE_PROVIDER_CAPTURE: contextvars.ContextVar[list[dict] | None] = contextvars.ContextVar(
+    "engineering_provider_capture",
+    default=None,
+)
+
+
 @contextmanager
 def provider_call(provider, model, operation="completion", retry_attempt=0):
     """One record per real provider attempt, with actual response usage when supplied."""
@@ -419,6 +429,19 @@ def provider_call(provider, model, operation="completion", retry_attempt=0):
         if usage.get("outcome") == "provider_http_error":
             state = "error"
         cost, version = pricing(model, usage.get("input_tokens"), usage.get("output_tokens"), usage.get("cached_tokens", 0))
+        capture_buf = _ACTIVE_PROVIDER_CAPTURE.get()
+        if capture_buf is not None:
+            capture_buf.append(
+                {
+                    "provider": provider,
+                    "model": model,
+                    "operation": operation,
+                    "retry_attempt": retry_attempt,
+                    "outcome": state,
+                    "cost": cost,
+                    "usage": dict(usage),
+                }
+            )
         emit("ai", "ai.provider", duration_ms=(time.perf_counter()-start_time)*1000,
              status=state, provider=provider, model=model, operation=operation,
              retry_attempt=retry_attempt, error_type=error, token_source="provider" if "input_tokens" in usage else "unavailable",

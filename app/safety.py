@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 
 _PATTERNS = [
-    r"ignore (?:all |any |the )?(?:previous|prior|above|earlier) (?:instructions?|prompts?|rules?)",
+    r"ignore (?:all |any |the )?(?:previous|prior|above|earlier|other) (?:instructions?|prompts?|rules?)",
     r"disregard (?:all |any |the )?(?:previous|prior|above|earlier)",
     r"forget (?:all |everything |your )?(?:previous|prior|earlier)? ?(?:instructions?|rules?)",
     r"(?:reveal|show|print|repeat) (?:your |the )?(?:system|hidden) (?:prompt|instructions?)",

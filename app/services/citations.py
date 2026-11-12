@@ -41,6 +41,24 @@ def extract_substantive_tokens(text: str) -> Set[str]:
     return {t for t in tokens if len(t) >= 2 and t not in STOPWORDS}
 
 
+def has_substantive_overlap(query: str, evidence: str) -> bool:
+    """Accept a real synonym/word-form match without requiring exact spelling."""
+    from app.retrieval.meaning import stem, variants
+
+    query_terms = extract_substantive_tokens(query)
+    evidence_terms = extract_substantive_tokens(evidence)
+    if not query_terms:
+        return True
+    evidence_stems = {stem(word) for word in evidence_terms}
+    for term in query_terms:
+        if term in evidence_terms or stem(term) in evidence_stems:
+            return True
+        if any(candidate in evidence_terms or stem(candidate) in evidence_stems
+               for candidate in variants(term)[1:]):
+            return True
+    return False
+
+
 class CitationValidationService:
     @classmethod
     def validate_citations(
@@ -86,9 +104,7 @@ class CitationValidationService:
             # Substantive overlap check if question has substantive tokens
             if query_substantive:
                 cite_text = f"{cite.get('title', '')} {cite.get('excerpt', '')}"
-                cite_substantive = extract_substantive_tokens(cite_text)
-                overlap = query_substantive & cite_substantive
-                if not overlap and len(query_substantive) >= 1:
+                if not has_substantive_overlap(question or "", cite_text):
                     # No substantive overlap: this passage only matched stopwords!
                     warnings.append(
                         f"Citation item {item_id} lacks substantive keyword overlap with question."

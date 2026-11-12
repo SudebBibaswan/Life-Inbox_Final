@@ -7,6 +7,7 @@ import json
 import os
 import threading
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -180,12 +181,27 @@ def job_snapshot(db):
         counts = dict(session.execute(select(db.BackgroundJobRecord.status, func.count()).group_by(db.BackgroundJobRecord.status)).all())
         jobs = session.scalars(select(db.BackgroundJobRecord).order_by(db.BackgroundJobRecord.id.desc()).limit(100)).all()
         oldest = session.scalar(select(func.min(db.BackgroundJobRecord.created_at)).where(db.BackgroundJobRecord.status == "pending"))
-        return {"counts": counts, "oldest_pending_created_at": oldest, "scope": "current queue snapshot, independent of historical window",
-                "jobs": [{k: getattr(j, k) for k in ("id", "job_type", "status", "attempts", "max_attempts", "run_at", "created_at", "completed_at", "locked_at")} for j in jobs],
-                "limitations": ["Only ai_analysis is registered in the durable queue by this app.",
-                    "Document capture is generally synchronous; reminders use a separate polling worker.",
-                    "Existing claim uses select then update; multi-worker atomic claiming is not guaranteed.",
-                    "Console is read-only. Existing owner job controls remain in /api/jobs."]}
+        waits = [float(j.queue_wait_ms) for j in jobs if getattr(j, "queue_wait_ms", None) is not None]
+        batches: dict[str, Any] = {"counts": {}, "total_items": 0, "processed_items": 0, "skipped_items": 0, "failed_items": 0}
+        try:
+            batch_rows = session.scalars(select(db.AiBatchJobRecord).order_by(db.AiBatchJobRecord.id.desc()).limit(100)).all()
+            for br in batch_rows:
+                batches["counts"][br.status] = batches["counts"].get(br.status, 0) + 1
+                batches["total_items"] += int(br.total_items or 0)
+                batches["processed_items"] += int(br.processed_items or 0)
+                batches["skipped_items"] += int(br.skipped_items or 0)
+                batches["failed_items"] += int(br.failed_items or 0)
+        except Exception:
+            batches = {"counts": {}, "status": "unavailable"}
+        return {"counts": counts, "oldest_pending_created_at": oldest,
+                "avg_queue_wait_ms": round(sum(waits) / len(waits), 2) if waits else None,
+                "batches": batches,
+                "scope": "current queue snapshot, independent of historical window",
+                "jobs": [{k: getattr(j, k, None) for k in ("id", "job_type", "status", "priority", "batch_id", "attempts", "max_attempts", "queue_wait_ms", "run_at", "created_at", "completed_at", "locked_at")} for j in jobs],
+                "limitations": ["ai_analysis, capture_classification, and ai_batch_item run in the durable priority queue (interactive < batch).",
+                    "Document capture runs immediately with optional async enrichment; reminders use a separate polling worker.",
+                    "Claims use atomic status CAS updates with bounded concurrency.",
+                    "Console is read-only. Owner job and batch controls remain under /api/jobs and /api/ai/batches."]}
 
 
 def architecture():
@@ -195,7 +211,7 @@ def architecture():
         {"id": "services", "name": "Application services", "purpose": "Capture, organize, Ask, integrity and approvals", "code": "app/services/", "ownership": "current owner"},
         {"id": "database", "name": "Relational database", "purpose": "Canonical captures; separate derived tasks, insights, facts", "code": "app/database.py", "ownership": "owner keys / parent ownership"},
         {"id": "ai", "name": "AI adapters", "purpose": "Gemini / OpenAI / Claude, only when configured", "code": "app/llm.py", "ownership": "redacted feature context"},
-        {"id": "jobs", "name": "Durable jobs + worker", "purpose": "ai_analysis; retry and dead-letter", "code": "app/services/jobs.py", "ownership": "job owner"},
+        {"id": "jobs", "name": "Durable jobs + worker", "purpose": "ai_analysis and capture_classification; retry and dead-letter", "code": "app/services/jobs.py", "ownership": "job owner"},
         {"id": "search", "name": "Local retrieval", "purpose": "TF-IDF, synonyms, optional embedding rerank", "code": "app/retrieval/", "ownership": "owner passages"},
         {"id": "files", "name": "Upload storage", "purpose": "Original PDF, image, voice; optional OCR/transcription", "code": "app/capture/", "ownership": "item owner"},
         {"id": "reminders", "name": "Reminder worker", "purpose": "In-app + optional SMTP; separate from job queue", "code": "app/reminders.py", "ownership": "task owner"},
@@ -284,7 +300,21 @@ def validated_example(field, spec):
 
 @router.get("/engineering", response_class=HTMLResponse, include_in_schema=False, dependencies=[Depends(developer)])
 def console():
-    return HTMLResponse((ROOT/"templates"/"engineering.html").read_text(encoding="utf-8"), headers={"Cache-Control": "no-store"})
+    from app.database import get_appearance_settings
+
+    html = (ROOT/"templates"/"engineering.html").read_text(encoding="utf-8")
+    try:
+        appearance = get_appearance_settings()
+    except Exception:
+        appearance = {"theme": "classic", "mode": "dark"}
+    theme = appearance["theme"]
+    mode = appearance["mode"]
+    theme_attr = ' data-theme="light"' if theme == "cutie" or (theme == "classic" and mode == "light") else ""
+    html = html.replace(
+        '<html lang="en">',
+        f'<html lang="en" data-workspace-theme="{theme}" data-color-mode="{mode}"{theme_attr}>',
+    )
+    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
 
 
 @router.get("/api/engineering/catalogue", tags=["Engineering"], dependencies=[Depends(developer)])
@@ -364,16 +394,128 @@ def snapshot(section: Literal["overview", "traffic", "performance", "logs", "tra
         data["transaction_scope"] = "Latest 1000 DBAPI commit/rollback requests; not confirmed commits. Rollback on read connection close is normal."
         data["by_operation"] = group(rows, "sql_operation")
     if section == "ai":
-        data.update(by_model=group(rows, "model"), by_provider=group(rows, "provider"), by_feature=group(rows, "route"))
-        priced = [r for r in rows if "estimated_cost_usd" in r["details"]]
-        data["usage"] = {"input_tokens": sum(r["details"].get("input_tokens", 0) for r in rows),
-                         "output_tokens": sum(r["details"].get("output_tokens", 0) for r in rows),
-                         "cached_tokens": sum(r["details"].get("cached_tokens", 0) for r in rows),
-                         "calls_with_usage": sum("input_tokens" in r["details"] for r in rows),
-                         "estimated_cost_usd": sum(r["details"]["estimated_cost_usd"] for r in priced) if priced else None,
-                         "priced_calls": len(priced), "cost_scope": "Configured rates, provider-reported tokens; partial estimate, not billed usage",
-                         "retries": sum(r["details"].get("retry_attempt", 0)>0 for r in rows),
-                         "limitations": "SDK-internal retries and provider-side billing adjustments are not visible. Claude token usage unavailable."}
+        orch_rows = [r for r in rows if (r.get("component") or "").startswith("ai.") and r.get("component") != "ai.provider"]
+        provider_rows = [r for r in rows if r.get("component") == "ai.provider" or not orch_rows]
+        metric_rows = orch_rows or rows
+        by_feature_groups = group(metric_rows, "ai_feature") if any("ai_feature" in (r.get("details") or {}) for r in metric_rows) else group(metric_rows, "route")
+        data.update(
+            by_model=group(provider_rows, "model"),
+            by_provider=group(provider_rows, "provider"),
+            by_feature=by_feature_groups,
+        )
+        # Aggregate durable AiUsageTelemetryRecord stats (no owner IDs or prompts ever surfaced).
+        db_ai_stats: dict[str, Any] = {
+            "total_records": 0,
+            "cache_hits": 0,
+            "cache_misses": 0,
+            "cache_hit_rate": None,
+            "provider_reported_input_tokens": 0,
+            "provider_reported_output_tokens": 0,
+            "estimated_input_tokens": 0,
+            "estimated_output_tokens": 0,
+            "budget_trimmed_tokens": 0,
+            "fallback_count": 0,
+            "quota_exceeded_count": 0,
+            "avg_queue_wait_ms": None,
+            "top_expensive_features": [],
+            "top_frequent_features": [],
+            "p50_ms": None,
+            "p95_ms": None,
+            "p99_ms": None,
+        }
+        try:
+            with db.SessionLocal() as session:
+                t_rows = session.scalars(
+                    select(db.AiUsageTelemetryRecord)
+                    .where(
+                        db.AiUsageTelemetryRecord.created_at
+                        >= datetime.fromtimestamp(w["start"], tz=timezone.utc).isoformat()
+                    )
+                    .order_by(db.AiUsageTelemetryRecord.id.desc())
+                    .limit(5000)
+                ).all()
+                if t_rows:
+                    db_ai_stats["total_records"] = len(t_rows)
+                    hits = sum(int(getattr(tr, "cache_hit", 0) or 0) for tr in t_rows)
+                    db_ai_stats["cache_hits"] = hits
+                    db_ai_stats["cache_misses"] = len(t_rows) - hits
+                    db_ai_stats["cache_hit_rate"] = round(hits / len(t_rows), 4)
+                    db_ai_stats["budget_trimmed_tokens"] = sum(int(getattr(tr, "budget_trimmed", 0) or 0) for tr in t_rows)
+                    db_ai_stats["fallback_count"] = sum(int(getattr(tr, "fallback_used", 0) or 0) for tr in t_rows)
+                    db_ai_stats["quota_exceeded_count"] = sum(1 for tr in t_rows if tr.status == "quota_exceeded")
+                    waits = [float(tr.queue_wait_ms) for tr in t_rows if getattr(tr, "queue_wait_ms", None) is not None]
+                    db_ai_stats["avg_queue_wait_ms"] = round(sum(waits) / len(waits), 2) if waits else None
+                    lats = [float(tr.latency_ms) for tr in t_rows if tr.latency_ms is not None]
+                    db_ai_stats["p50_ms"] = percentile(lats, 0.50)
+                    db_ai_stats["p95_ms"] = percentile(lats, 0.95)
+                    db_ai_stats["p99_ms"] = percentile(lats, 0.99)
+
+                    feat_agg: dict[str, dict[str, Any]] = {}
+                    for tr in t_rows:
+                        fname = tr.feature or tr.operation or "unknown"
+                        tsrc = getattr(tr, "token_source", None) or "estimated"
+                        if tsrc == "provider_reported":
+                            db_ai_stats["provider_reported_input_tokens"] += int(tr.input_tokens or 0)
+                            db_ai_stats["provider_reported_output_tokens"] += int(tr.output_tokens or 0)
+                        elif tsrc == "estimated":
+                            db_ai_stats["estimated_input_tokens"] += int(tr.input_tokens or 0)
+                            db_ai_stats["estimated_output_tokens"] += int(tr.output_tokens or 0)
+                        bucket = feat_agg.setdefault(
+                            fname,
+                            {
+                                "feature": fname,
+                                "calls": 0,
+                                "llm_calls": 0,
+                                "cache_hits": 0,
+                                "input_tokens": 0,
+                                "output_tokens": 0,
+                                "total_tokens": 0,
+                                "estimated_cost_usd": 0.0,
+                                "fallbacks": 0,
+                            },
+                        )
+                        bucket["calls"] += 1
+                        if getattr(tr, "cache_hit", 0):
+                            bucket["cache_hits"] += 1
+                        elif (tr.provider or "local") not in {"local", "none", "cache"} and tr.status != "quota_exceeded":
+                            bucket["llm_calls"] += 1
+                        bucket["input_tokens"] += int(tr.input_tokens or 0)
+                        bucket["output_tokens"] += int(tr.output_tokens or 0)
+                        bucket["total_tokens"] += int(getattr(tr, "total_tokens", 0) or (int(tr.input_tokens or 0) + int(tr.output_tokens or 0)))
+                        bucket["estimated_cost_usd"] = round(bucket["estimated_cost_usd"] + float(tr.estimated_cost_usd or 0.0), 8)
+                        bucket["fallbacks"] += int(getattr(tr, "fallback_used", 0) or 0)
+
+                    all_feats = list(feat_agg.values())
+                    db_ai_stats["top_expensive_features"] = sorted(
+                        all_feats, key=lambda x: (-x["estimated_cost_usd"], -x["total_tokens"])
+                    )[:8]
+                    db_ai_stats["top_frequent_features"] = sorted(
+                        all_feats, key=lambda x: (-x["calls"], -x["llm_calls"])
+                    )[:8]
+        except Exception:
+            pass
+
+        priced = [r for r in provider_rows if "estimated_cost_usd" in r["details"]]
+        ev_in = sum(r["details"].get("input_tokens", 0) for r in provider_rows)
+        ev_out = sum(r["details"].get("output_tokens", 0) for r in provider_rows)
+        db_in = db_ai_stats["provider_reported_input_tokens"] + db_ai_stats["estimated_input_tokens"]
+        db_out = db_ai_stats["provider_reported_output_tokens"] + db_ai_stats["estimated_output_tokens"]
+        data["usage"] = {
+            "input_tokens": max(ev_in, db_in),
+            "output_tokens": max(ev_out, db_out),
+            "cached_tokens": sum(r["details"].get("cached_tokens", 0) for r in provider_rows),
+            "calls_with_usage": sum("input_tokens" in r["details"] for r in provider_rows),
+            "estimated_cost_usd": (
+                sum(r["details"]["estimated_cost_usd"] for r in priced)
+                if priced
+                else (round(sum(f["estimated_cost_usd"] for f in db_ai_stats["top_expensive_features"]), 8) if db_ai_stats["total_records"] else None)
+            ),
+            "priced_calls": len(priced) if priced else db_ai_stats["cache_misses"],
+            "cost_scope": "Configured rates; separates provider_reported vs estimated tokens clearly",
+            "retries": sum(r["details"].get("retry_attempt", 0) > 0 for r in provider_rows),
+            **db_ai_stats,
+            "limitations": "SDK-internal retries and provider billing adjustments are outside visibility. Estimate when provider omits token fields.",
+        }
     if section == "search":
         measured = [r for r in rows if "result_count" in r["details"]]
         data["empty_result_rate"] = sum(r["details"]["result_count"] == 0 for r in measured)/len(measured) if measured else None

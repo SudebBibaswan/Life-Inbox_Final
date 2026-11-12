@@ -32,6 +32,14 @@ from app.services.injection import PromptInjectionService
 from app.services.date_validation import DateValidationService
 from app.services.intelligent_capture import IntelligentCaptureService
 
+from app.services.ai_cache import AICacheService
+from app.services.ai_decision_gate import AIDecisionGate
+from app.services.ai_orchestrator import AIOrchestrator
+from app.services.ai_quotas import AIQuotaService
+from app.services.batch_jobs import BatchJobService
+from app.services.conversation_memory import ConversationMemoryService
+from app.services.token_budget import estimate_tokens, pack_prompt_context
+
 __all__ = [
     "DateValidationService",
     "IntelligentCaptureService",
@@ -48,6 +56,14 @@ __all__ = [
     "VerificationService",
     "VerificationError",
     "AIService",
+    "AIOrchestrator",
+    "AIDecisionGate",
+    "AICacheService",
+    "AIQuotaService",
+    "ConversationMemoryService",
+    "BatchJobService",
+    "pack_prompt_context",
+    "estimate_tokens",
     "HybridSearchService",
     "set_request_id",
     "get_request_id",

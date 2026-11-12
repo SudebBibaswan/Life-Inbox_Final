@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <!-- Original Life Inbox Cutie Patootie Companion: Teddy Holding a Heart -->
+  <ellipse cx="60" cy="109" rx="29" ry="6" fill="#FFCAD4" fill-opacity="0.45"/>
+  <circle cx="34" cy="29" r="13" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <circle cx="34" cy="30" r="6.8" fill="#FCD5E5"/>
+  <circle cx="86" cy="29" r="13" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <circle cx="86" cy="30" r="6.8" fill="#FCD5E5"/>
+  <ellipse cx="60" cy="82" rx="23" ry="22" fill="#DFA783" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="44" cy="102" rx="10" ry="7.5" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="44" cy="102.5" rx="5.3" ry="3.8" fill="#FCD5E5"/>
+  <ellipse cx="76" cy="102" rx="10" ry="7.5" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="76" cy="102.5" rx="5.3" ry="3.8" fill="#FCD5E5"/>
+  <!-- Head -->
+  <ellipse cx="60" cy="46" rx="27" ry="23" fill="#E4B08D" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="60" cy="53" rx="11.5" ry="9" fill="#FFF5EE"/>
+  <ellipse cx="60" cy="50" rx="4.2" ry="3" fill="#6B4C5B"/>
+  <path d="M60 53V56M56 56C57.2 58 59 58 60 56.4C61 58 62.8 58 64 56" stroke="#6B4C5B" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="48" cy="43.5" r="3" fill="#4A3342"/>
+  <circle cx="49" cy="42.5" r="1" fill="#FFFFFF"/>
+  <circle cx="72" cy="43.5" r="3" fill="#4A3342"/>
+  <circle cx="73" cy="42.5" r="1" fill="#FFFFFF"/>
+  <ellipse cx="41" cy="50.5" rx="4.3" ry="2.5" fill="#FF9EBB" fill-opacity="0.72"/>
+  <ellipse cx="79" cy="50.5" rx="4.3" ry="2.5" fill="#FF9EBB" fill-opacity="0.72"/>
+  <!-- Soft Pink Heart -->
+  <path d="M60 97C60 97 42 86.5 42 75.5C42 70.2 46.2 66.5 51.2 66.5C54.9 66.5 58.2 68.7 60 71.7C61.8 68.7 65.1 66.5 68.8 66.5C73.8 66.5 78 70.2 78 75.5C78 86.5 60 97 60 97Z" fill="#FF9EC2" stroke="#6B4C5B" stroke-width="2.4" stroke-linejoin="round"/>
+  <path d="M48.5 72.5C49.5 70.8 51.5 70.2 53 71" stroke="#FFF5FA" stroke-width="2" stroke-linecap="round"/>
+  <!-- Hugging Paws -->
+  <circle cx="41.5" cy="80" r="6.8" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.4"/>
+  <circle cx="78.5" cy="80" r="6.8" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.4"/>
+</svg>

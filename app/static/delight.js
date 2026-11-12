@@ -161,7 +161,7 @@
     { label: 'Go to Today', icon: I.clock, run: go('today') },
     { label: 'Go to Tasks', icon: I.check, run: go('tasks') },
     { label: 'Analyze my inbox', icon: I.spark, run: go('organize', function () { if (window.analyzeInbox) window.analyzeInbox(); }) },
-    { label: 'Switch theme', icon: I.theme, run: function () { document.getElementById('themeToggle').click(); } }
+    { label: 'Appearance & Themes', icon: I.theme, run: function () { location.hash = '#settings'; setTimeout(function () { document.getElementById('appearanceThemeTitle')?.scrollIntoView({behavior: 'smooth', block: 'center'}); }, 100); } }
   ];
   let items = [];
   let active = 0;

@@ -383,7 +383,8 @@ async function fetchJson(url, options, friendlyError) {
   let response;
   try {
     response = await fetch(url, options);
-  } catch {
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
     throw new Error(friendlyError);
   }
 
@@ -410,7 +411,25 @@ async function fetchJson(url, options, friendlyError) {
   }
 }
 
-function showDuplicateModal(duplicateInfo, onSaveAnyway, onCancel, onAddAsUpdate) {
+function appendQueryFlag(url, flag) {
+  return url + (url.includes('?') ? '&' : '?') + flag;
+}
+
+async function attachNoteRelation(parentId, rawText, { asCorrection = false, updateType = null } = {}) {
+  const param = asCorrection ? `as_correction_to=${encodeURIComponent(parentId)}` : `as_update_to=${encodeURIComponent(parentId)}`;
+  const typeParam = updateType ? `&update_type=${encodeURIComponent(updateType)}` : '';
+  return fetchJson(
+    `/api/items?${param}${typeParam}`,
+    {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({raw_text: rawText})
+    },
+    asCorrection ? 'Unable to record correction.' : 'Unable to append update.'
+  );
+}
+
+function showDuplicateModal(duplicateInfo, onSaveAnyway, onCancel, onAddAsUpdate, onApplyCorrection) {
   const modal = document.getElementById('duplicateModal');
   if (!modal) return;
 
@@ -419,32 +438,49 @@ function showDuplicateModal(duplicateInfo, onSaveAnyway, onCancel, onAddAsUpdate
   const badgeEl = document.getElementById('dupBadge');
   const dateEl = document.getElementById('dupDate');
   const snippetEl = document.getElementById('dupSnippet');
+  const evidenceEl = document.getElementById('dupEvidence');
+  const candidatesEl = document.getElementById('dupCandidates');
   const openBtn = document.getElementById('dupOpenBtn');
+  const correctBtn = document.getElementById('dupCorrectBtn');
   const updateBtn = document.getElementById('dupUpdateBtn');
   const anywayBtn = document.getElementById('dupAnywayBtn');
   const cancelBtn = document.getElementById('dupCancelBtn');
 
-  const isExact = (duplicateInfo.duplicate_type || 'exact') === 'exact';
-  if (titleEl) titleEl.textContent = isExact ? 'Exact duplicate note detected' : 'Similar note detected';
-  if (descEl) descEl.textContent = isExact
-    ? 'This note already exists in your Life Inbox.'
-    : 'A note very similar to this already exists in your Life Inbox.';
+  const rawCat = duplicateInfo.assessment_category || duplicateInfo.decision || '';
+  const dupKind = duplicateInfo.duplicate_type || 'exact';
+  const pct = Math.round((duplicateInfo.similarity || duplicateInfo.confidence || 0.85) * 100);
+  const category = rawCat || (dupKind === 'exact' ? 'EXACT_DUPLICATE' : (dupKind === 'semantic' ? 'SEMANTIC_DUPLICATE' : 'NEAR_DUPLICATE'));
 
+  const metaByCategory = {
+    EXACT_DUPLICATE: ['Exact duplicate detected', 'This identical capture already exists in your Life Inbox.', `Exact match (100%)`, 'exact'],
+    NEAR_DUPLICATE: ['Near-duplicate note detected', 'A very similar note already exists in your Life Inbox.', `Near match (${pct}%)`, 'near'],
+    SEMANTIC_DUPLICATE: ['Same meaning already saved', 'This carries the same meaning as an existing capture.', `Semantic match (${pct}%)`, 'semantic'],
+    EXISTING_INFORMATION_UPDATE: ['New update to an existing note', 'Add this as a timestamped progress update without overwriting your original note.', 'Contextual update', 'update'],
+    EXISTING_NOTE_UPDATE: ['New update to an existing note', 'Add this as a timestamped progress update without overwriting your original note.', 'Contextual update', 'update'],
+    EXISTING_INFORMATION_CORRECTION: ['Correction to existing information', 'Record this correction while keeping the original note in history.', 'Correction', 'correction'],
+    CONFLICTING_INFORMATION: ['Conflicting information detected', 'This differs from details recorded earlier. Choose how to keep both clear.', 'Conflict detected', 'conflict'],
+    AMBIGUOUS_INTENT: ['Multiple matching notes found', 'Choose which existing note should receive this update, or save separately.', 'Choose target note', 'update'],
+    POSSIBLE_TASK_DUPLICATE: ['Similar open task already exists', 'An active or proposed task with the same action is already tracked.', 'Open task', 'task'],
+  };
+  const [heading, desc, badgeLabel, badgeCls] = metaByCategory[category] || metaByCategory.NEAR_DUPLICATE;
+  if (titleEl) titleEl.textContent = heading;
+  if (descEl) descEl.textContent = duplicateInfo.explanation || duplicateInfo.warning || duplicateInfo.message || desc;
   if (badgeEl) {
-    badgeEl.textContent = isExact ? 'Exact match (100%)' : `Similar match (${Math.round((duplicateInfo.similarity || 0.8) * 100)}%)`;
-    badgeEl.className = 'dup-badge ' + (isExact ? 'exact' : 'near');
+    badgeEl.textContent = badgeLabel;
+    badgeEl.className = 'dup-badge ' + badgeCls;
   }
 
-  const match = duplicateInfo.matching_item || {};
-  const rawSnippet = duplicateInfo.matching_item_snippet || match.title || match.raw_text || match.extracted_text || '';
-  if (snippetEl) snippetEl.textContent = rawSnippet || '(Empty note content)';
+  const match = duplicateInfo.matching_item || duplicateInfo.matching_task || {};
+  const matchId = duplicateInfo.matching_item_id || duplicateInfo.suggested_parent_id || match.id;
+  const rawSnippet = duplicateInfo.matching_item_snippet || duplicateInfo.suggested_parent_snippet || match.title || match.raw_text || match.extracted_text || match.text || duplicateInfo.matching_item_title || '';
+  if (snippetEl) snippetEl.textContent = rawSnippet || '(Existing record)';
 
   const createdIso = duplicateInfo.matching_item_created_at || match.created_at;
   if (dateEl) {
     if (createdIso) {
       try {
         const d = new Date(createdIso);
-        dateEl.textContent = 'Saved on ' + d.toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
+        dateEl.textContent = 'Saved ' + d.toLocaleDateString(undefined, {month: 'short', day: 'numeric', year: 'numeric'});
       } catch (_) {
         dateEl.textContent = '';
       }
@@ -453,36 +489,102 @@ function showDuplicateModal(duplicateInfo, onSaveAnyway, onCancel, onAddAsUpdate
     }
   }
 
+  if (evidenceEl) {
+    const chips = [];
+    (duplicateInfo.matching_entities || []).slice(0, 4).forEach(e => chips.push(`Entity: ${e}`));
+    (duplicateInfo.evidence || []).slice(0, 2).forEach(ev => chips.push(ev));
+    const cd = duplicateInfo.conflict_details;
+    if (cd && cd.old_value && cd.new_value) {
+      chips.push(`Earlier: ${cd.old_value} → Now: ${cd.new_value}`);
+    } else if (cd && cd.previous && cd.new) {
+      chips.push(`Earlier: ${(cd.previous || []).join(', ') || 'prior'} → New: ${(cd.new || []).join(', ') || 'updated'}`);
+    }
+    if (chips.length) {
+      evidenceEl.hidden = false;
+      evidenceEl.innerHTML = chips.map(c => `<span class="dup-chip">${esc(c)}</span>`).join('');
+    } else {
+      evidenceEl.hidden = true;
+      evidenceEl.innerHTML = '';
+    }
+  }
+
   function cleanup() {
     modal.hidden = true;
     document.body.classList.remove('gated');
     openBtn.onclick = null;
+    if (correctBtn) correctBtn.onclick = null;
     if (updateBtn) updateBtn.onclick = null;
     anywayBtn.onclick = null;
     cancelBtn.onclick = null;
   }
 
-  openBtn.onclick = () => {
-    cleanup();
-    const itemId = duplicateInfo.matching_item_id || match.id;
-    if (itemId) {
-      location.hash = '#library';
-      setTimeout(() => {
-        if (typeof selectItem === 'function') selectItem(itemId);
-      }, 100);
+  const candList = Array.isArray(duplicateInfo.candidate_items) ? duplicateInfo.candidate_items : [];
+  if (candidatesEl) {
+    if (category === 'AMBIGUOUS_INTENT' && candList.length > 1 && typeof onAddAsUpdate === 'function') {
+      candidatesEl.hidden = false;
+      candidatesEl.innerHTML = candList.slice(0, 4).map(c =>
+        `<button type="button" class="dup-candidate-btn" data-cid="${c.id}">↳ Add update to: <strong>${esc(c.title || c.snippet || ('Item ' + c.id))}</strong></button>`
+      ).join('');
+      candidatesEl.querySelectorAll('.dup-candidate-btn').forEach(btn => {
+        btn.onclick = async () => {
+          const cid = Number(btn.dataset.cid);
+          cleanup();
+          await onAddAsUpdate(cid, duplicateInfo.suggested_update_type || 'update');
+        };
+      });
+    } else {
+      candidatesEl.hidden = true;
+      candidatesEl.innerHTML = '';
     }
-  };
+  }
 
-  if (updateBtn) {
-    updateBtn.onclick = async () => {
+  if (openBtn) {
+    openBtn.hidden = !matchId;
+    openBtn.onclick = () => {
       cleanup();
-      const itemId = duplicateInfo.matching_item_id || match.id;
-      if (typeof onAddAsUpdate === 'function') {
-        await onAddAsUpdate(itemId);
+      if (matchId) {
+        location.hash = category === 'POSSIBLE_TASK_DUPLICATE' ? '#tasks' : '#library';
+        if (category !== 'POSSIBLE_TASK_DUPLICATE') {
+          setTimeout(() => {
+            if (typeof selectItem === 'function') selectItem(matchId);
+          }, 100);
+        }
       }
     };
   }
 
+  const canModifyExisting = Boolean(matchId && category !== 'AMBIGUOUS_INTENT' && category !== 'POSSIBLE_TASK_DUPLICATE');
+  if (correctBtn) {
+    const showCorrect = Boolean(
+      canModifyExisting
+      && typeof onApplyCorrection === 'function'
+      && (category === 'EXISTING_INFORMATION_CORRECTION' || category === 'CONFLICTING_INFORMATION')
+    );
+    correctBtn.hidden = !showCorrect;
+    correctBtn.textContent = category === 'CONFLICTING_INFORMATION' ? 'Resolve conflict on existing note' : 'Apply as correction (keep history)';
+    if (showCorrect) {
+      correctBtn.onclick = async () => {
+        cleanup();
+        await onApplyCorrection(matchId, duplicateInfo.suggested_update_type || (category === 'CONFLICTING_INFORMATION' ? 'conflict_resolution' : 'correction'));
+      };
+    }
+  }
+
+  if (updateBtn) {
+    const showUpdate = Boolean(canModifyExisting && typeof onAddAsUpdate === 'function');
+    updateBtn.hidden = !showUpdate;
+    updateBtn.textContent = category === 'CONFLICTING_INFORMATION' ? 'Record as contextual note update' : 'Add as an update';
+    if (showUpdate) {
+      updateBtn.onclick = async () => {
+        cleanup();
+        await onAddAsUpdate(matchId, duplicateInfo.suggested_update_type || 'update');
+      };
+    }
+  }
+
+  anywayBtn.textContent = category === 'CONFLICTING_INFORMATION' || category === 'EXISTING_INFORMATION_CORRECTION'
+    ? 'Save as separate note anyway'
+    : 'Save as separate note anyway';
   anywayBtn.onclick = async () => {
     cleanup();
     if (typeof onSaveAnyway === 'function') {
@@ -539,13 +641,34 @@ async function addNote() {
     return;
   }
 
+  const finishCaptureNote = async (item, msg, flashLabel = 'Saved ✓') => {
+    if (composeNoteText(titleInput.value, textarea.value) === text) {
+      titleInput.value = '';
+      textarea.value = '';
+    }
+    const suggEl = document.getElementById('captureContextSuggestion');
+    if (suggEl) {
+      suggEl.hidden = true;
+      suggEl.innerHTML = '';
+    }
+    setStatus('noteStatus', msg);
+    flashButton('addNoteButton', flashLabel, 'Save note');
+    await loadNotes(
+      'Your note was saved, but the list could not refresh. Reload to try again.'
+    );
+    await loadLatestAnalysis();
+    afterCapture(item);
+  };
+
   isSavingNote = true;
   setButtonBusy('addNoteButton', true, 'Saving…', 'Save note');
   setStatus('noteStatus', 'Saving your note…');
 
   try {
+    const forceNewFromBanner = textarea.dataset.dismissedUpdateText === text;
+    const postUrl = forceNewFromBanner ? '/api/items?save_anyway=true' : '/api/items?warn_on_duplicate=true';
     const item = await fetchJson(
-      '/api/items',
+      postUrl,
       {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
@@ -553,18 +676,8 @@ async function addNote() {
       },
       'Unable to save note.'
     );
-
-    if (composeNoteText(titleInput.value, textarea.value) === text) {
-      titleInput.value = '';
-      textarea.value = '';
-    }
-    setStatus('noteStatus', 'Note saved.');
-    flashButton('addNoteButton', 'Saved ✓', 'Save note');
-    await loadNotes(
-      'Your note was saved, but the list could not refresh. Reload to try again.'
-    );
-    await loadLatestAnalysis();
-    afterCapture(item);
+    delete textarea.dataset.dismissedUpdateText;
+    await finishCaptureNote(item, 'Note saved.');
   } catch (err) {
     if (err && err.status === 400 && err.data && err.data.status === 'invalid_date') {
       setStatus('noteStatus', err.data.message || 'Impossible date detected.', true);
@@ -576,7 +689,7 @@ async function addNote() {
       return;
     }
     if (err && err.status === 409 && err.data && (err.data.status === 'duplicate_detected' || err.data.duplicate_type)) {
-      setStatus('noteStatus', 'Duplicate note detected. Your text has been preserved.', true);
+      setStatus('noteStatus', 'Review match before saving. Your text is preserved.', true);
       showDuplicateModal(
         err.data,
         async () => {
@@ -591,15 +704,8 @@ async function addNote() {
               },
               'Unable to save note.'
             );
-            if (composeNoteText(titleInput.value, textarea.value) === text) {
-              titleInput.value = '';
-              textarea.value = '';
-            }
-            setStatus('noteStatus', 'Note saved as separate entry.');
-            flashButton('addNoteButton', 'Saved ✓', 'Save note');
-            await loadNotes();
-            await loadLatestAnalysis();
-            afterCapture(item);
+            delete textarea.dataset.dismissedUpdateText;
+            await finishCaptureNote(item, 'Note saved as separate entry.');
           } catch (retryErr) {
             setStatus('noteStatus', retryErr.message || 'We could not save your note.', true);
           } finally {
@@ -609,29 +715,24 @@ async function addNote() {
         () => {
           setStatus('noteStatus', 'Capture cancelled. Your text is still here.');
         },
-        async (targetParentId) => {
+        async (targetParentId, updType) => {
           try {
             setButtonBusy('addNoteButton', true, 'Updating…', 'Save note');
-            const item = await fetchJson(
-              `/api/items?as_update_to=${encodeURIComponent(targetParentId)}`,
-              {
-                method: 'POST',
-                headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({raw_text: text})
-              },
-              'Unable to append update.'
-            );
-            if (composeNoteText(titleInput.value, textarea.value) === text) {
-              titleInput.value = '';
-              textarea.value = '';
-            }
-            setStatus('noteStatus', 'Appended update to existing note.');
-            flashButton('addNoteButton', 'Updated ✓', 'Save note');
-            await loadNotes();
-            await loadLatestAnalysis();
-            afterCapture(item);
+            const item = await attachNoteRelation(targetParentId, text, {asCorrection: false, updateType: updType});
+            await finishCaptureNote(item, 'Appended contextual update to existing note.', 'Updated ✓');
           } catch (updErr) {
             setStatus('noteStatus', updErr.message || 'Could not append update.', true);
+          } finally {
+            setButtonBusy('addNoteButton', false, 'Updating…', 'Save note');
+          }
+        },
+        async (targetParentId, updType) => {
+          try {
+            setButtonBusy('addNoteButton', true, 'Updating…', 'Save note');
+            const item = await attachNoteRelation(targetParentId, text, {asCorrection: true, updateType: updType || 'correction'});
+            await finishCaptureNote(item, 'Recorded correction while preserving original note history.', 'Corrected ✓');
+          } catch (corrErr) {
+            setStatus('noteStatus', corrErr.message || 'Could not record correction.', true);
           } finally {
             setButtonBusy('addNoteButton', false, 'Updating…', 'Save note');
           }
@@ -787,10 +888,13 @@ function resetCaptureTask() {
 // After anything is saved: make the task the person set up, then sort the new capture into its topic.
 async function afterCapture(item, {organize = true} = {}) {
   if (!item || !item.id) return;
+  latestMeaningCaptureId = item.id;
+  watchCaptureClassification(item);
   if (captureTask.on) {
     const body = {priority: captureTask.priority, due_on: captureTask.due, reminder_at: captureTask.remind};
-    try {
-      const task = await fetchJson(`/api/items/${item.id}/task`, {
+    const saveTask = async (saveAnyway = false) => {
+      const taskUrl = `/api/items/${item.id}/task` + (saveAnyway ? '?save_anyway=true' : '?warn_on_duplicate=true');
+      const task = await fetchJson(taskUrl, {
         method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
       }, 'Unable to make the task.');
       resetCaptureTask();
@@ -799,18 +903,60 @@ async function afterCapture(item, {organize = true} = {}) {
       }
       loadTasks({quiet: true});
       loadAttention({quiet: true});
-    } catch {
-      setStatus('noteStatus', 'Saved, but the task could not be made. You can add it from Tasks.', true);
+    };
+    try {
+      await saveTask(false);
+    } catch (taskErr) {
+      if (taskErr && taskErr.status === 409 && taskErr.data && taskErr.data.status === 'task_duplicate_detected') {
+        showDuplicateModal(
+          taskErr.data,
+          async () => {
+            try { await saveTask(true); } catch {
+              setStatus('noteStatus', 'Saved note, but the duplicate task could not be created.', true);
+            }
+          },
+          () => {
+            resetCaptureTask();
+            setStatus('noteStatus', 'Note saved. Skipped creating a duplicate task.');
+          }
+        );
+      } else {
+        setStatus('noteStatus', 'Saved, but the task could not be made. You can add it from Tasks.', true);
+      }
     }
   }
-  if (organize) organizeQuietly();
+  if (organize) organizeQuietly(item.id);
+}
+
+async function submitAssetWithDuplicateCheck(endpoint, makeInit, errMsg, { onSaved, onStatusMsg }) {
+  try {
+    const item = await fetchJson(appendQueryFlag(endpoint, 'warn_on_duplicate=true'), makeInit(), errMsg);
+    await onSaved(item);
+    return item;
+  } catch (err) {
+    if (err && err.status === 409 && err.data && (err.data.status === 'duplicate_detected' || err.data.duplicate_type)) {
+      if (onStatusMsg) onStatusMsg(err.data.message || 'Duplicate capture detected.', true);
+      showDuplicateModal(
+        err.data,
+        async () => {
+          const item = await fetchJson(appendQueryFlag(endpoint, 'save_anyway=true'), makeInit(), errMsg);
+          await onSaved(item);
+        },
+        () => {
+          if (onStatusMsg) onStatusMsg('Upload cancelled. Existing item preserved.');
+        }
+      );
+      return null;
+    }
+    throw err;
+  }
 }
 
 // Organize in the background so a new capture lands in its topic without pressing Analyze.
 // Only new or edited notes are sent to a model, so this stays cheap.
 let quietOrganizeRunning = false;
 let quietOrganizeAgain = false;
-async function organizeQuietly() {
+async function organizeQuietly(savedItemId = null) {
   if (quietOrganizeRunning || isAnalyzingInbox) { quietOrganizeAgain = true; return; }
   quietOrganizeRunning = true;
   try {
@@ -824,9 +970,78 @@ async function organizeQuietly() {
         actionLabel: 'Review', duration: 9000, onAction: () => { location.hash = '#organize'; }
       });
     }
+    if (found && savedItemId) {
+      const groups = await fetchJson('/api/proposals', undefined, 'proposals');
+      const sourceGroup = groups.find(group =>
+        (group.item_ids || []).includes(savedItemId)
+        && group.tasks.some(task => !before.has(task.id))
+      );
+      if (sourceGroup) showSavedNoteTaskDialog(sourceGroup);
+    }
   } catch { /* the capture is saved; Organize can still be run by hand */ }
   quietOrganizeRunning = false;
   if (quietOrganizeAgain) { quietOrganizeAgain = false; organizeQuietly(); }
+}
+
+// A saved note may contain more than one action. These are proposals only:
+// nothing reaches Tasks until the person checks it and confirms.
+function showSavedNoteTaskDialog(group) {
+  document.querySelector('.saved-task-backdrop')?.remove();
+  const tasks = group.tasks || [];
+  if (!tasks.length) return;
+  const backdrop = document.createElement('div');
+  backdrop.className = 'editor-backdrop saved-task-backdrop';
+  backdrop.setAttribute('role', 'dialog');
+  backdrop.setAttribute('aria-modal', 'true');
+  backdrop.setAttribute('aria-label', 'Suggested tasks from saved note');
+  const plural = tasks.length === 1 ? 'task' : 'tasks';
+  backdrop.innerHTML = `
+    <section class="editor-dialog saved-task-dialog">
+      <header class="editor-head"><h2>I found ${tasks.length} potential ${plural} in this note</h2>
+        <button type="button" class="editor-x saved-task-close" aria-label="Decide later">×</button></header>
+      <p class="saved-task-copy">Choose one or more tasks to create. Nothing is added until you confirm.</p>
+      <div class="saved-task-list">${tasks.map((task, index) => `
+        <label class="saved-task-option">
+          <input type="checkbox" data-task-id="${Number(task.id)}" ${index === 0 ? 'checked' : ''}>
+          <span><strong>${esc(task.text)}</strong><small>${esc(proposalMeta(task))}</small></span>
+        </label>`).join('')}</div>
+      <div class="editor-actions saved-task-actions">
+        <button type="button" class="secondary saved-task-later">Decide later</button>
+        <button type="button" class="btn-shiny saved-task-create">Create selected</button>
+      </div>
+    </section>`;
+  const close = () => {
+    backdrop.classList.add('is-out');
+    setTimeout(() => backdrop.remove(), 200);
+  };
+  const create = backdrop.querySelector('.saved-task-create');
+  backdrop.querySelector('.saved-task-close').addEventListener('click', close);
+  backdrop.querySelector('.saved-task-later').addEventListener('click', close);
+  backdrop.addEventListener('click', event => { if (event.target === backdrop) close(); });
+  create.addEventListener('click', async () => {
+    const ids = [...backdrop.querySelectorAll('input:checked')].map(input => Number(input.dataset.taskId));
+    if (!ids.length) { close(); return; }
+    create.disabled = true;
+    try {
+      await fetchJson('/api/proposals/accept', {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({task_ids: ids})
+      }, 'Unable to create selected tasks.');
+      close();
+      await loadProposals();
+      loadTasks({quiet: true});
+      loadAttention({quiet: true});
+      window.lifeInboxToast?.(ids.length === 1 ? 'Task created from your note.' : `${ids.length} tasks created from your note.`, 'success', {
+        actionLabel: 'View', onAction: () => { location.hash = '#tasks'; }
+      });
+    } catch (error) {
+      create.disabled = false;
+      window.lifeInboxToast?.(error.message || 'Could not create selected tasks.', 'error');
+    }
+  });
+  document.body.append(backdrop);
+  requestAnimationFrame(() => backdrop.classList.add('is-in'));
+  backdrop.querySelector('input')?.focus();
 }
 
 async function addPdf() {
@@ -839,27 +1054,30 @@ async function addPdf() {
   }
   setButtonBusy('addPdfButton', true, 'Uploading…', 'Upload PDF');
   setStatus('noteStatus', 'Saving PDF and extracting text…');
-  const formData = new FormData();
-  formData.append('file', file);
+  const makeInit = () => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return {method: 'POST', body: formData};
+  };
   try {
-    const item = await fetchJson(
-      '/api/items/pdf',
-      {method: 'POST', body: formData},
-      'Unable to upload PDF.'
-    );
-    input.value = '';
-    input.dispatchEvent(new Event('change'));
-    setStatus(
-      'noteStatus',
-      item.processing_status === 'ready'
-        ? 'PDF saved and processed.'
-        : `PDF saved but processing failed: ${item.error_message || 'unknown error'}`,
-      item.processing_status !== 'ready'
-    );
-    await loadNotes();
-    await loadLatestAnalysis();
-    await loadDashboard();
-    afterCapture(item);
+    await submitAssetWithDuplicateCheck('/api/items/pdf', makeInit, 'Unable to upload PDF.', {
+      onStatusMsg: (m, isErr) => setStatus('noteStatus', m, isErr),
+      onSaved: async item => {
+        input.value = '';
+        input.dispatchEvent(new Event('change'));
+        setStatus(
+          'noteStatus',
+          item.processing_status === 'ready'
+            ? 'PDF saved and processed.'
+            : `PDF saved but processing failed: ${item.error_message || 'unknown error'}`,
+          item.processing_status !== 'ready'
+        );
+        await loadNotes();
+        await loadLatestAnalysis();
+        await loadDashboard();
+        afterCapture(item);
+      }
+    });
   } catch {
     setStatus('noteStatus', 'We could not upload that PDF.', true);
   } finally {
@@ -877,27 +1095,30 @@ async function addImage() {
   }
   setButtonBusy('addImageButton', true, 'Uploading…', 'Upload image');
   setStatus('noteStatus', 'Saving image and running OCR…');
-  const formData = new FormData();
-  formData.append('file', file);
+  const makeInit = () => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return {method: 'POST', body: formData};
+  };
   try {
-    const item = await fetchJson(
-      '/api/items/image',
-      {method: 'POST', body: formData},
-      'Unable to upload image.'
-    );
-    input.value = '';
-    input.dispatchEvent(new Event('change'));
-    setStatus(
-      'noteStatus',
-      item.processing_status === 'ready'
-        ? 'Image saved and processed.'
-        : `Image saved but processing failed: ${item.error_message || 'unknown error'}`,
-      item.processing_status !== 'ready'
-    );
-    await loadNotes();
-    await loadLatestAnalysis();
-    await loadDashboard();
-    afterCapture(item);
+    await submitAssetWithDuplicateCheck('/api/items/image', makeInit, 'Unable to upload image.', {
+      onStatusMsg: (m, isErr) => setStatus('noteStatus', m, isErr),
+      onSaved: async item => {
+        input.value = '';
+        input.dispatchEvent(new Event('change'));
+        setStatus(
+          'noteStatus',
+          item.processing_status === 'ready'
+            ? 'Image saved and processed.'
+            : `Image saved but processing failed: ${item.error_message || 'unknown error'}`,
+          item.processing_status !== 'ready'
+        );
+        await loadNotes();
+        await loadLatestAnalysis();
+        await loadDashboard();
+        afterCapture(item);
+      }
+    });
   } catch {
     setStatus('noteStatus', 'We could not upload that image.', true);
   } finally {
@@ -941,30 +1162,33 @@ async function tasksFromVoice() {
 async function uploadVoiceFile(file, statusMessage) {
   setButtonBusy('addVoiceButton', true, 'Uploading…', 'Upload audio');
   setStatus('noteStatus', statusMessage);
-  const formData = new FormData();
-  formData.append('file', file, file.name || 'voice-note.webm');
+  const makeInit = () => {
+    const formData = new FormData();
+    formData.append('file', file, file.name || 'voice-note.webm');
+    return {method: 'POST', body: formData};
+  };
   try {
-    const item = await fetchJson(
-      '/api/items/voice',
-      {method: 'POST', body: formData},
-      'Unable to upload voice note.'
-    );
-    setStatus(
-      'noteStatus',
-      item.processing_status === 'ready'
-        ? (item.extracted_text
-          ? 'Voice note saved and transcribed.'
-          : 'Voice note saved. Add or edit the transcript if needed.')
-        : `Voice note saved but processing failed: ${item.error_message || 'unknown error'}`,
-      item.processing_status !== 'ready'
-    );
-    setStatus('voiceStatus', '');
-    await loadNotes();
-    await loadLatestAnalysis();
-    await loadDashboard();
-    const transcribed = item.processing_status === 'ready' && item.extracted_text;
-    await afterCapture(item, {organize: !transcribed});
-    if (transcribed) tasksFromVoice();
+    await submitAssetWithDuplicateCheck('/api/items/voice', makeInit, 'Unable to upload voice note.', {
+      onStatusMsg: (m, isErr) => setStatus('noteStatus', m, isErr),
+      onSaved: async item => {
+        setStatus(
+          'noteStatus',
+          item.processing_status === 'ready'
+            ? (item.extracted_text
+              ? 'Voice note saved and transcribed.'
+              : 'Voice note saved. Add or edit the transcript if needed.')
+            : `Voice note saved but processing failed: ${item.error_message || 'unknown error'}`,
+          item.processing_status !== 'ready'
+        );
+        setStatus('voiceStatus', '');
+        await loadNotes();
+        await loadLatestAnalysis();
+        await loadDashboard();
+        const transcribed = item.processing_status === 'ready' && item.extracted_text;
+        await afterCapture(item, {organize: !transcribed});
+        if (transcribed) tasksFromVoice();
+      }
+    });
   } catch {
     setStatus('noteStatus', 'We could not upload that voice note.', true);
   } finally {
@@ -1109,29 +1333,34 @@ async function addUrl() {
   setButtonBusy('addUrlButton', true, 'Saving…', 'Save link');
   setStatus('noteStatus', 'Saving URL and fetching article text…');
   try {
-    const item = await fetchJson(
+    await submitAssetWithDuplicateCheck(
       '/api/items/url',
-      {
+      () => ({
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({url})
-      },
-      'Unable to save URL.'
+      }),
+      'Unable to save URL.',
+      {
+        onStatusMsg: (msg, isErr) => setStatus('noteStatus', msg, isErr),
+        onSaved: async item => {
+          if (input.value.trim() === url) input.value = '';
+          setStatus(
+            'noteStatus',
+            item.processing_status === 'ready'
+              ? 'URL saved and processed.'
+              : `URL saved but processing failed: ${item.error_message || 'unknown error'}`,
+            item.processing_status !== 'ready'
+          );
+          await loadNotes();
+          await loadLatestAnalysis();
+          await loadDashboard();
+          afterCapture(item);
+        }
+      }
     );
-    if (input.value.trim() === url) input.value = '';
-    setStatus(
-      'noteStatus',
-      item.processing_status === 'ready'
-        ? 'URL saved and processed.'
-        : `URL saved but processing failed: ${item.error_message || 'unknown error'}`,
-      item.processing_status !== 'ready'
-    );
-    await loadNotes();
-    await loadLatestAnalysis();
-    await loadDashboard();
-    afterCapture(item);
-  } catch {
-    setStatus('noteStatus', 'We could not save that URL.', true);
+  } catch (err) {
+    setStatus('noteStatus', (err && err.message) || 'We could not save that URL.', true);
   } finally {
     setButtonBusy('addUrlButton', false, 'Saving…', 'Save link');
   }
@@ -1666,6 +1895,7 @@ function renderNoteTile(note) {
   const tile = document.createElement('article');
   tile.className = `note note-tile${note.pinned ? ' is-pinned' : ''}`;
   tile.dataset.noteId = String(note.id);
+  tile._classificationNote = note;
   tile.dataset.kind = note.item_type || 'text';
   tile.tabIndex = 0;
   tile.setAttribute('role', 'button');
@@ -1679,6 +1909,11 @@ function renderNoteTile(note) {
     ${c.line ? `<div class="tile-line">${esc(c.line)}</div>` : ''}
     ${c.body ? `<p class="tile-body${hasTitle ? '' : ' no-title'}">${esc(c.body.slice(0, 220))}</p>` : ''}
     <div class="tile-foot"><span>${esc(tileDay(note.created_at))}</span>${tag ? `<span class="tile-tag">${esc(tag)}</span>` : note.match_reasons && note.match_reasons.length ? `<span class="tile-tag">Matched by meaning</span>` : ''}</div>`;
+  const meaning = document.createElement('span');
+  meaning.className = 'capture-classification capture-classification-label';
+  meaning.textContent = classificationLabel(note.classification);
+  tile.querySelector('.tile-foot').append(meaning);
+  watchCaptureClassification(note);
   const open = () => openNoteSheet(note, tile);
   tile.addEventListener('click', e => {
     const pic = e.target.closest('.tile-thumb');
@@ -1868,6 +2103,7 @@ function renderNote(note) {
   const root = document.createElement('div');
   root.className = note.pinned ? 'note is-pinned' : 'note';
   root.dataset.noteId = String(note.id);
+  root._classificationNote = note;
   root.dataset.kind = note.item_type || 'text';
 
   const text = document.createElement('div');
@@ -1946,12 +2182,23 @@ function renderNote(note) {
       <div class="updates-list"></div>
     `;
     const listEl = updatesTimeline.querySelector('.updates-list');
+    const UPDATE_TYPE_LABELS = {
+      correction: 'Correction',
+      conflict_resolution: 'Conflict resolution',
+      status_update: 'Status update',
+      milestone: 'Milestone',
+      progress: 'Progress',
+      update: 'Update',
+    };
     note.updates.forEach(u => {
+      const rawType = String(u.update_type || 'update').toLowerCase();
+      const safeClassType = rawType.replace(/[^a-z0-9_-]/g, '') || 'update';
+      const typeLabel = UPDATE_TYPE_LABELS[rawType] || u.update_type || 'update';
       const entry = document.createElement('div');
       entry.className = 'update-entry';
       entry.innerHTML = `
         <div class="update-meta">
-          <span class="update-type">${esc(u.update_type || 'update')}</span>
+          <span class="update-type type-${esc(safeClassType)}">${esc(typeLabel)}</span>
           <span class="update-date">${exactMoment(u.created_at)}</span>
         </div>
         <div class="update-content">${esc(u.content)}</div>
@@ -2235,8 +2482,385 @@ function renderNote(note) {
     why.textContent = `Matched by meaning: ${note.match_reasons.join(', ')}`;
     root.append(why);
   }
-  root.append(foot);
+  root.append(classificationDetails(note), extractionDetails(note), relatedContextDetails(note), foot);
+  watchCaptureClassification(note);
   return root;
+}
+
+
+const CAPTURE_TYPES = ['THOUGHT','IDEA','GOAL','TASK','COMMITMENT','DECISION','OBSERVATION','BLOCKER','INFORMATION','MEETING_NOTE','QUESTION','ASPIRATION','REFERENCE','OTHER'];
+const classificationWatches = new Map();
+let latestMeaningCaptureId = null;
+function classificationLabel(value) {
+  if (!value) return '';
+  if (!value.primary_type) return ['queued','processing'].includes(value.status) ? 'Understanding…' : 'Meaning unclassified';
+  const title = value.primary_type.toLowerCase().replaceAll('_',' ');
+  return title.charAt(0).toUpperCase()+title.slice(1)+(value.is_stale?' · Needs refresh':value.status==='uncertain'?' · Uncertain':'')+(value.reminder_intent?' · Reminder intent':'');
+}
+function classificationDetails(note) {
+  const details = document.createElement('details');
+  details.className = 'capture-classification';
+  const summary = document.createElement('summary');
+  summary.textContent = classificationLabel(note.classification) || 'Understand this capture';
+  details.append(summary);
+  const c = note.classification;
+  details.addEventListener('toggle',()=>{if(!details.open&&details.isConnected&&c!==note.classification)details.replaceWith(classificationDetails(note));});
+  const explanation = document.createElement('p');
+  explanation.textContent = c?.is_stale ? 'The source changed. This previous classification needs review.' : c?.explanation || (c?.status === 'unavailable' ? 'AI is off or not connected. Your original note is saved.' : c?.status === 'failed' ? 'Classification could not complete. Your original note is saved.' : 'Meaning is processed after saving. No tasks or reminders are created by classification.');
+  details.append(explanation);
+  if (c?.intent_summary) { const p=document.createElement('p');p.textContent=c.intent_summary;details.append(p); }
+  if (c?.confidence != null) { const p=document.createElement('p');p.className='note-time';p.textContent=`Model confidence: ${Math.round(c.confidence*100)}% (not measured accuracy)${c.model?' · '+c.model:''}`;details.append(p); }
+  if (c?.secondary_types?.length) { const p=document.createElement('p');p.textContent='Also: '+c.secondary_types.map(t=>t.toLowerCase().replaceAll('_',' ')).join(', ');details.append(p); }
+  for (const evidence of c?.evidence || []) { const p=document.createElement('p');p.textContent=`“${evidence.text}” → ${evidence.supports.toLowerCase()}`;details.append(p); }
+  if (c?.source_version) {
+    const label=document.createElement('label');label.textContent='Correct meaning';
+    const select=document.createElement('select');select.setAttribute('aria-label','Correct capture meaning');
+    for(const type of CAPTURE_TYPES){const option=document.createElement('option');option.value=type;option.textContent=type.toLowerCase().replaceAll('_',' ');option.selected=type===c.primary_type;select.append(option);}
+    label.append(select);details.append(label);
+    details.append(actionButton('Save meaning','secondary',async()=>{
+      try {note.classification=await fetchJson(`/api/items/${note.id}/classification`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({primary_type:select.value,secondary_types:[],source_version:c.source_version})},'Unable to correct meaning.');details.replaceWith(classificationDetails(note));loadNotes();}
+      catch(err){explanation.textContent=err.message||'Could not save. Reload this note before retrying.';}
+    }));
+  }
+  details.append(actionButton(c?.status==='failed'?'Retry understanding':'Understand capture','secondary',async()=>{
+    try {note.classification=await fetchJson(`/api/items/${note.id}/classification`,{method:'POST'},'Unable to queue classification.');details.replaceWith(classificationDetails(note));watchCaptureClassification(note);}
+    catch(err){explanation.textContent=err.message||'Could not queue classification.';}
+  }));
+  return details;
+}
+function watchCaptureClassification(note) {
+  if (!note?.id || (!['queued','processing'].includes(note.classification?.status)&&!['queued','processing'].includes(note.extraction?.status)) || classificationWatches.has(note.id)) return;
+  let attempts=0;
+  const tick=async()=>{
+    try {
+      const value=await fetchJson(`/api/items/${note.id}/classification`,{},'Unable to load meaning.');
+      const extracted=await fetchJson(`/api/items/${note.id}/extraction`,{},'Unable to load extracted information.');
+      note.classification=value;
+      note.extraction=extracted;
+      const done = !['queued','processing'].includes(value?.status)&&!['queued','processing'].includes(extracted?.status);
+      if (done) {
+        try {
+          const refreshedItem = await fetchJson(`/api/items/${note.id}`, {}, 'Unable to load connections.');
+          note.relationships = refreshedItem.relationships || null;
+        } catch {}
+      }
+      for(const root of document.querySelectorAll(`[data-note-id="${Number(note.id)}"]`)) {
+        if(root._classificationNote){root._classificationNote.classification=value;root._classificationNote.extraction=extracted;if(done)root._classificationNote.relationships=note.relationships;}
+        for(const section of root.querySelectorAll('.capture-extraction')) {
+          if(!section.open)section.replaceWith(extractionDetails(note));
+          else section.querySelector('summary').textContent=extractionTitle(extracted);
+        }
+        for(const el of root.querySelectorAll('.capture-classification')) {
+          if(el.tagName==='DETAILS'&&!el.open)el.replaceWith(classificationDetails(note));
+          else if(el.tagName==='DETAILS')el.querySelector('summary').textContent=classificationLabel(value);
+          else el.textContent=classificationLabel(value);
+        }
+        if (done) {
+          for(const relSec of root.querySelectorAll('.capture-relationships')) {
+            if(!relSec.open)relSec.replaceWith(relatedContextDetails(note));
+          }
+        }
+      }
+      if(done){
+        if(note.id===latestMeaningCaptureId&&value?.primary_type&&document.getElementById('noteStatus')?.textContent==='Note saved.')setStatus('noteStatus',`Note saved · ${classificationLabel(value)}`);
+        classificationWatches.delete(note.id);return;
+      }
+    } catch { classificationWatches.delete(note.id);return; }
+    if(++attempts<40)classificationWatches.set(note.id,setTimeout(tick,3000));
+    else classificationWatches.delete(note.id);
+  };
+  classificationWatches.set(note.id,setTimeout(tick,2000));
+}
+
+const RELATION_STATUS_OPTIONS = ['ACTIVE', 'RESOLVED', 'SUPERSEDED', 'UNCERTAIN'];
+
+function relTitleSummary(summary) {
+  const count = summary?.total || 0;
+  if (!count) return 'Related context · None active';
+  const parts = [`Related context · ${count}`];
+  if (summary.projects?.length) parts.push(summary.projects.slice(0, 2).join(', '));
+  if (summary.has_uncertain) parts.push('Uncertain');
+  return parts.join(' · ');
+}
+
+function buildRelationshipRow(rel, note, details, notice) {
+  const li = document.createElement('li');
+  li.className = 'rel-row';
+  const headline = document.createElement('div');
+  headline.className = 'rel-row-head';
+  const text = document.createElement('span');
+  const typeLabel = String(rel.relation_type || '').toLowerCase().replaceAll('_', ' ');
+  text.textContent = `${rel.source_label} → ${rel.target_label}` + (rel.role ? ` (${rel.role})` : '');
+  const meta = document.createElement('span');
+  meta.className = 'rel-badges';
+  const badgeSpecs = [
+    [typeLabel, 'type'],
+    [String(rel.status || 'ACTIVE').toLowerCase(), `status-${String(rel.status || 'ACTIVE').toLowerCase()}`],
+    [rel.user_confirmed ? 'confirmed' : rel.basis === 'inferred' ? 'inferred' : 'from text', rel.user_confirmed ? 'confirmed' : rel.basis === 'inferred' ? 'inferred' : 'explicit'],
+  ];
+  if (rel.context_project_name) badgeSpecs.push([rel.context_project_name, 'project']);
+  if (rel.source_ambiguity === 'unresolved_identity' || rel.target_ambiguity === 'unresolved_identity') {
+    badgeSpecs.push(['identity unresolved', 'warn']);
+  }
+  if (rel.is_stale) badgeSpecs.push(['needs refresh', 'warn']);
+  for (const [label, kind] of badgeSpecs) {
+    const b = document.createElement('span');
+    b.className = `rel-badge rel-badge-${kind}`;
+    b.textContent = label;
+    meta.append(b);
+  }
+  headline.append(text, meta);
+  li.append(headline);
+
+  if (rel.evidence_excerpt) {
+    const ev = document.createElement('p');
+    ev.className = 'rel-evidence';
+    ev.textContent = `“${rel.evidence_excerpt}”`;
+    if (rel.source_item_id && rel.source_item_id !== note.id) {
+      const jump = document.createElement('button');
+      jump.type = 'button';
+      jump.className = 'ghost rel-source-link';
+      jump.textContent = rel.source_item_title ? `Source: ${rel.source_item_title}` : `Source #${rel.source_item_id}`;
+      jump.addEventListener('click', () => {
+        const targetCard = document.querySelector(`[data-note-id="${Number(rel.source_item_id)}"]`);
+        if (targetCard) targetCard.scrollIntoView({behavior: 'smooth', block: 'center'});
+      });
+      ev.append(' ', jump);
+    }
+    li.append(ev);
+  }
+
+  if (rel.history && rel.history.length) {
+    const histBox = document.createElement('details');
+    histBox.className = 'rel-history';
+    const histSum = document.createElement('summary');
+    histSum.textContent = `Timeline (${rel.history.length})`;
+    histBox.append(histSum);
+    const histList = document.createElement('ul');
+    for (const h of rel.history) {
+      const hLi = document.createElement('li');
+      hLi.textContent = `${h.previous_status || 'NEW'} → ${h.new_status}${h.reason ? ` · ${h.reason}` : ''}${h.evidence_excerpt ? ` (“${h.evidence_excerpt}”)` : ''}`;
+      histList.append(hLi);
+    }
+    histBox.append(histList);
+    li.append(histBox);
+  }
+
+  if (!rel.dismissed && rel.status !== 'INVALIDATED') {
+    const controls = document.createElement('div');
+    controls.className = 'rel-actions';
+    if (!rel.user_confirmed || rel.status === 'UNCERTAIN') {
+      controls.append(actionButton('Confirm', 'ghost', async () => {
+        try {
+          await fetchJson(`/api/relationships/${rel.id}`, {
+            method: 'PATCH',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({user_confirmed: true, status: rel.status === 'UNCERTAIN' ? 'ACTIVE' : rel.status}),
+          }, 'Unable to confirm connection.');
+          const refreshed = await fetchJson(`/api/items/${note.id}`, {}, 'Unable to refresh item.');
+          note.relationships = refreshed.relationships || null;
+          details.replaceWith(relatedContextDetails(note, {open: true}));
+        } catch (err) {
+          notice.textContent = err.message || 'Could not confirm connection.';
+        }
+      }));
+    }
+
+    const editBox = document.createElement('div');
+    editBox.className = 'rel-edit-box';
+    editBox.hidden = true;
+    const statusSel = document.createElement('select');
+    statusSel.setAttribute('aria-label', 'Connection status');
+    for (const st of RELATION_STATUS_OPTIONS) {
+      const opt = document.createElement('option');
+      opt.value = st;
+      opt.textContent = st;
+      opt.selected = st === rel.status;
+      statusSel.append(opt);
+    }
+    const roleInput = document.createElement('input');
+    roleInput.type = 'text';
+    roleInput.placeholder = 'Role (optional)';
+    roleInput.value = rel.role || '';
+    const targetInput = document.createElement('input');
+    targetInput.type = 'text';
+    targetInput.placeholder = 'Target';
+    targetInput.value = rel.target_label || '';
+    editBox.append(
+      statusSel,
+      roleInput,
+      targetInput,
+      actionButton('Save', 'secondary', async () => {
+        try {
+          await fetchJson(`/api/relationships/${rel.id}`, {
+            method: 'PATCH',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+              status: statusSel.value,
+              role: roleInput.value.trim() || null,
+              target_label: targetInput.value.trim() || rel.target_label,
+            }),
+          }, 'Unable to update connection.');
+          const refreshed = await fetchJson(`/api/items/${note.id}`, {}, 'Unable to refresh item.');
+          note.relationships = refreshed.relationships || null;
+          details.replaceWith(relatedContextDetails(note, {open: true}));
+        } catch (err) {
+          notice.textContent = err.message || 'Could not update connection.';
+        }
+      }),
+      actionButton('Cancel', 'ghost', () => { editBox.hidden = true; })
+    );
+
+    controls.append(
+      actionButton('Correct', 'ghost', () => { editBox.hidden = !editBox.hidden; }),
+      actionButton('Dismiss', 'ghost', async () => {
+        try {
+          await fetchJson(`/api/relationships/${rel.id}/dismiss`, {method: 'POST'}, 'Unable to dismiss connection.');
+          const refreshed = await fetchJson(`/api/items/${note.id}`, {}, 'Unable to refresh item.');
+          note.relationships = refreshed.relationships || null;
+          details.replaceWith(relatedContextDetails(note, {open: true}));
+        } catch (err) {
+          notice.textContent = err.message || 'Could not dismiss connection.';
+        }
+      })
+    );
+    li.append(controls, editBox);
+  }
+  return li;
+}
+
+function renderRelationshipList(container, items, note, details, notice, limit = 4) {
+  container.replaceChildren();
+  const visible = limit ? items.slice(0, limit) : items;
+  for (const rel of visible) {
+    container.append(buildRelationshipRow(rel, note, details, notice));
+  }
+  if (limit && items.length > limit) {
+    const moreBtn = actionButton(`Show ${items.length - limit} more`, 'ghost', () => {
+      renderRelationshipList(container, items, note, details, notice, 0);
+    });
+    container.append(moreBtn);
+  }
+}
+
+function relatedContextDetails(note, opts = {}) {
+  const details = document.createElement('details');
+  const rels = note.relationships;
+  const items = rels?.items || [];
+  details.className = 'capture-relationships' + (items.length ? '' : ' is-empty');
+  if (opts.open) details.open = true;
+  const summary = document.createElement('summary');
+  summary.textContent = relTitleSummary(rels);
+  details.append(summary);
+
+  const notice = document.createElement('p');
+  notice.className = 'note-time';
+  notice.textContent = items.length
+    ? 'Source-backed connections across your notes and tasks. Confirm, correct, or dismiss any connection.'
+    : 'No active connections detected for this note yet.';
+  details.append(notice);
+
+  if (rels) {
+    const chipGroups = [];
+    if (rels.projects?.length) chipGroups.push(...rels.projects.map(p => [`Project: ${p}`, 'project']));
+    if (rels.people?.length) {
+      for (const person of rels.people) {
+        const suffix = person.ambiguity === 'unresolved_identity' ? ' · identity unresolved' : person.role ? ` · ${person.role}` : '';
+        chipGroups.push([`${person.name}${suffix}`, person.ambiguity === 'unresolved_identity' ? 'warn' : 'person']);
+      }
+    }
+    if (rels.tasks?.length) {
+      for (const t of rels.tasks) chipGroups.push([`Task: ${t.text}`, 'task']);
+    }
+    if (chipGroups.length) {
+      const strip = document.createElement('div');
+      strip.className = 'rel-summary-chips';
+      for (const [label, kind] of chipGroups) {
+        const pill = document.createElement('span');
+        pill.className = `rel-badge rel-badge-${kind}`;
+        pill.textContent = label;
+        strip.append(pill);
+      }
+      details.append(strip);
+    }
+  }
+
+  const list = document.createElement('ul');
+  list.className = 'rel-list';
+  if (items.length) {
+    renderRelationshipList(list, items, note, details, notice, opts.showAll ? 0 : 4);
+  }
+  details.append(list);
+
+  const historyBtn = actionButton('Show history & inactive', 'secondary', async () => {
+    try {
+      const data = await fetchJson(`/api/items/${note.id}/relationships?include_inactive=true`, {}, 'Unable to load relationship history.');
+      const all = data.relationships || [];
+      if (!all.length) {
+        notice.textContent = 'No active or historical connections recorded for this note.';
+        return;
+      }
+      notice.textContent = `Showing ${all.length} total connection record(s), including resolved, superseded, or dismissed history.`;
+      renderRelationshipList(list, all, note, details, notice, 0);
+    } catch (err) {
+      notice.textContent = err.message || 'Could not load relationship history.';
+    }
+  });
+  details.append(historyBtn);
+  return details;
+}
+
+const EXTRACTION_GROUPS = {people:'People',organisations:'Organisations',places:'Places',projects:'Projects',products:'Products',events:'Events',dates:'Dates & times',actions:'Actions',commitments:'Commitments',decisions:'Decisions',reasons:'Reasons',alternatives:'Alternatives',blockers:'Blockers',dependencies:'Dependencies',questions:'Questions',goals:'Goals',pending_responses:'Pending responses',quantities:'Quantities & amounts'};
+function extractionTitle(value){return 'Understood from this note'+(value?.is_stale?' · Needs refresh':['queued','processing'].includes(value?.status)?' · Processing…':'');}
+function extractionDetails(note){
+  const details=document.createElement('details');details.className='capture-extraction';
+  const summary=document.createElement('summary');summary.textContent=extractionTitle(note.extraction);details.append(summary);
+  const value=note.extraction;
+  details.addEventListener('toggle',()=>{if(!details.open&&details.isConnected&&value!==note.extraction)details.replaceWith(extractionDetails(note));});
+  const notice=document.createElement('p');notice.className='note-time';
+  notice.textContent=value?.is_stale?'The source changed; these previous suggestions need review.':value?.status==='unavailable'?'AI is off or unavailable. Your original note is saved.':value?.status==='failed'?'Extraction could not complete. Your original note is saved.':value?.user_corrected?'Source-linked suggestions, with your edits. No tasks or reminders are created here.':'AI suggestions backed by source quotes. No tasks or reminders are created here.';
+  details.append(notice);
+  for(const [kind,title] of Object.entries(EXTRACTION_GROUPS)){
+    const entries=value?.data?.[kind];if(!entries?.length)continue;
+    const heading=document.createElement('strong');heading.textContent=title;details.append(heading);
+    const list=document.createElement('ul');
+    entries.forEach((entry,index)=>{
+      const li=document.createElement('li');const text=document.createElement('span');
+      const label=entry.name||entry.description||entry.original_expression||entry.value;
+      const state=entry.resolution_status==='unresolved_identity'?'identity unresolved':entry.status||entry.role||'';
+      text.textContent=label+(state?' · '+state.replaceAll('_',' '):'')+(entry.basis==='inferred'?' · inferred':'')+(entry.uncertain?' · uncertain':'');li.append(text);
+      const evidence=document.createElement('details');const caption=document.createElement('summary');caption.textContent='Source evidence';evidence.append(caption);
+      const quote=document.createElement('p');quote.textContent=entry.evidence;evidence.append(quote);
+      for(const field of ['responsible_person','recipient','deadline','related_project','workstream','reason','context','resolved_date','resolved_time','resolved_datetime','timezone','validation_note','unit'])if(entry[field]){const p=document.createElement('p');const title=field.startsWith('resolved_')&&entry.status==='requires_confirmation'?field.replace('resolved_','proposed '):field.replaceAll('_',' ');p.textContent=title+': '+entry[field];evidence.append(p);}
+      li.append(evidence);
+      if(!value.is_stale){li.append(actionButton('Edit','ghost',async()=>{
+        const field=entry.name?'name':entry.original_expression?'original_expression':entry.value?'value':'description';
+        const replacement=prompt('Correct '+title.toLowerCase()+' (keep source evidence unchanged):',entry[field]);
+        if(replacement===null||!replacement.trim())return;
+        await saveExtractionEdit(note,kind,index,{...entry,[field]:replacement.trim()},notice,details);
+      }),actionButton('Remove','ghost',async()=>saveExtractionEdit(note,kind,index,null,notice,details)));}
+      list.append(li);
+    });details.append(list);
+  }
+  if(value?.data?.coverage_note){const p=document.createElement('p');p.textContent=value.data.coverage_note;details.append(p);}
+  if(value?.user_corrected)details.append(actionButton('Use AI suggestions','secondary',async()=>{
+    try{note.extraction=await fetchJson(`/api/items/${note.id}/extraction/correction?source_version=${encodeURIComponent(value.source_version)}`,{method:'DELETE'},'Unable to clear your extraction correction.');details.replaceWith(extractionDetails(note));}
+    catch(error){notice.textContent=error.message;}
+  }));
+  details.append(actionButton(value?.status==='failed'?'Retry extraction':'Extract information','secondary',async()=>{
+    try{note.extraction=await fetchJson(`/api/items/${note.id}/extraction`,{method:'POST'},'Unable to queue extraction.');details.replaceWith(extractionDetails(note));watchCaptureClassification(note);}
+    catch(error){notice.textContent=error.message;}
+  }));return details;
+}
+async function saveExtractionEdit(note,kind,index,replacement,notice,details){
+  const fields=['evidence','confidence','basis','name','role','workstream','description','status','responsible_person','recipient','deadline','related_project','reason','context','original_expression','kind','value','unit'];
+  const payload={};
+  for(const group of Object.keys(EXTRACTION_GROUPS)){
+    const rows=note.extraction.data[group];if(!rows?.length)continue;
+    payload[group]=rows.flatMap((entry,i)=>{const next=group===kind&&i===index?replacement:entry;if(!next)return[];return[Object.fromEntries(Object.entries(next).filter(([key])=>fields.includes(key)&&!(group==='dates'&&key==='status')))];});
+  }
+  try{note.extraction=await fetchJson(`/api/items/${note.id}/extraction`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({source_version:note.extraction.source_version,extraction:payload})},'Unable to save extraction correction.');details.replaceWith(extractionDetails(note));}
+  catch(error){notice.textContent=error.message||'Reload the note and check its evidence before retrying.';}
 }
 
 // Editing opens in a centred dialog over a dimmed, softly blurred page, so the rest of the Library
@@ -3003,6 +3627,8 @@ function renderTask(task) {
       })
     );
   }
+  const relChips = renderTaskRelChips(task.relationship_context);
+  if (relChips) body.append(relChips);
   if (actions.children.length) body.append(actions);
 
   root.append(check, body);
@@ -3371,6 +3997,53 @@ function settingsRow(title, hint, control) {
   return `<div class="set-row"><span class="set-text"><b>${title}</b>${hint ? `<small>${hint}</small>` : ''}</span>${control ? `<span class="set-control">${control}</span>` : ''}</div>`;
 }
 
+function currentLifeInboxAppearance() {
+  const root = document.documentElement;
+  return {
+    theme: root.dataset.workspaceTheme || 'classic',
+    mode: root.dataset.colorMode || (root.dataset.theme === 'light' ? 'light' : 'dark'),
+  };
+}
+
+function applyLifeInboxAppearance(settings) {
+  const theme = ['classic', 'cosmic', 'cutie'].includes(settings?.theme) ? settings.theme : 'classic';
+  const mode = theme === 'cosmic' ? 'dark' : theme === 'cutie' ? 'light' : settings?.mode === 'light' ? 'light' : 'dark';
+  const root = document.documentElement;
+  root.dataset.workspaceTheme = theme;
+  root.dataset.colorMode = mode;
+  if (theme === 'cutie' || (theme === 'classic' && mode === 'light')) root.dataset.theme = 'light';
+  else delete root.dataset.theme;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', theme === 'cosmic' ? '#091126' : theme === 'cutie' ? '#fff8fb' : mode === 'light' ? '#f6f5f2' : '#030303');
+  document.dispatchEvent(new CustomEvent('appearance:changed', {detail: {theme, mode}}));
+  return {theme, mode};
+}
+
+async function saveLifeInboxAppearance(theme, mode) {
+  const previous = currentLifeInboxAppearance();
+  const next = applyLifeInboxAppearance({theme, mode});
+  try {
+    return await fetchJson('/api/theme', {
+      method: 'PUT', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(next),
+    }, 'Unable to save your appearance.');
+  } catch (error) {
+    applyLifeInboxAppearance(previous);
+    throw error;
+  }
+}
+window.saveLifeInboxAppearance = saveLifeInboxAppearance;
+window.applyLifeInboxAppearance = applyLifeInboxAppearance;
+let appearanceOwnerId = Number(document.documentElement.dataset.appearanceOwnerId || 0) || null;
+document.addEventListener('auth:user', event => {
+  const userId = Number(event.detail?.id) || null;
+  if (userId === appearanceOwnerId) return;
+  appearanceOwnerId = userId;
+  fetchJson('/api/theme', {}, 'Unable to load appearance preference.')
+    .then(applyLifeInboxAppearance)
+    .catch(() => applyLifeInboxAppearance({theme: 'classic', mode: 'dark'}));
+});
+document.addEventListener('auth:anonymous', () => { appearanceOwnerId = null; });
+
 // Settings is a page of its own (#settings). It loads each time it opens, so it is always current.
 function openSettings() { location.hash = '#settings'; }
 window.addEventListener('hashchange', () => { if (location.hash === '#settings') renderSettings(); });
@@ -3379,15 +4052,16 @@ if (location.hash === '#settings') renderSettings();
 async function renderSettings() {
   const body = document.getElementById('settingsBody');
   try {
-    const [prefs, privacy, notify, writing, me] = await Promise.all([
+    const [prefs, privacy, notify, writing, me, appearance] = await Promise.all([
       fetchJson('/api/preferences', {}, 'Unable to load settings.'),
       fetchJson('/api/privacy', {}, 'Unable to load settings.'),
       fetchJson('/api/notifications', {}, 'Unable to load settings.'),
       fetchJson('/api/writing', {}, 'Unable to load settings.'),
-      fetchJson('/api/auth/me', {}, 'Unable to load settings.')
+      fetchJson('/api/auth/me', {}, 'Unable to load settings.'),
+      fetchJson('/api/theme', {}, 'Unable to load appearance settings.'),
     ]);
     const hidden = h => Object.entries(h || {}).map(([k, n]) => `${n} ${k}${n > 1 ? 's' : ''}`).join(', ');
-    const aiProviderName = ({openai: 'OpenAI', gemini: 'Gemini', claude: 'Claude'})[privacy.ai_provider] || 'AI model';
+    const aiProviderName = ({ollama: 'Phi-3 on this computer', openai: 'OpenAI', gemini: 'Gemini', claude: 'Claude'})[privacy.ai_provider] || 'AI model';
     const aiHint = privacy.ai_configured
       ? `${aiProviderName} is connected${privacy.ai_provider_source === 'session' ? ' for this server session' : ''}. ${privacy.ai_enabled ? 'AI is on.' : 'AI is off; built-in behavior is being used.'}`
       : 'No model is connected, so built-in behavior is used.';
@@ -3446,12 +4120,65 @@ async function renderSettings() {
         ${writing.kept.length ? settingsRow('Words you kept as typed', esc(writing.kept.slice(-8).join(', ')) + (writing.kept.length > 8 ? ` and ${writing.kept.length - 8} more` : ''),
           '<button type="button" class="secondary" id="setKeptClear">Clear</button>') : ''}
       </section>
-      <section class="panel set-card">
-        <h2>Appearance</h2>
-        ${settingsRow('Light theme', 'Dark is the default. This only changes how it looks on this device.', `<input type="checkbox" id="setLight" ${document.documentElement.dataset.theme === 'light' ? 'checked' : ''} aria-label="Light theme">`)}
-      </section>`;
-    // The theme keeps its own switch (and the command menu's "Switch theme"); this row just presses it.
-    body.querySelector('#setLight').addEventListener('change', () => document.getElementById('themeToggle').click());
+      <section class="panel set-card appearance-theme-section" aria-labelledby="appearanceThemeTitle">
+        <div class="appearance-theme-heading"><div><p class="home-kicker">MAKE THIS SPACE YOURS</p><h2 id="appearanceThemeTitle">Appearance &amp; Themes</h2></div><p>Choose a visual style for your workspace. It saves to your account and follows you across sessions.</p></div>
+        <div class="appearance-theme-grid" role="radiogroup" aria-label="Workspace theme">
+          <label class="appearance-theme-option theme-option-cosmic">
+            <input type="radio" name="appearanceTheme" value="cosmic" ${appearance.theme === 'cosmic' ? 'checked' : ''}>
+            <span class="appearance-theme-preview" aria-hidden="true"><span class="preview-top"><i></i><i></i><i></i></span><span class="preview-content"><i class="preview-orbit"></i><b></b><b></b><b></b><span class="preview-swatch-row"><i></i><i></i><i></i></span></span></span>
+            <span class="appearance-theme-copy"><b>Cosmic Stardust</b><small>Midnight blues, twinkling stars, quiet nebulae, and a serene universe of your own.</small></span>
+          </label>
+          <label class="appearance-theme-option theme-option-cutie">
+            <input type="radio" name="appearanceTheme" value="cutie" ${appearance.theme === 'cutie' ? 'checked' : ''}>
+            <span class="appearance-theme-preview" aria-hidden="true"><span class="preview-top"><i></i><i></i><i></i></span><span class="preview-content"><i class="preview-cloud"></i><b></b><b></b><b></b><span class="preview-swatch-row"><i></i><i></i><i></i></span></span></span>
+            <span class="appearance-theme-copy"><b>Cutie Patootie</b><small>Warm pastels, soft shapes and a cheerful planner feel, made for grown-up focus.</small></span>
+          </label>
+          <label class="appearance-theme-option theme-option-classic">
+            <input type="radio" name="appearanceTheme" value="classic" ${appearance.theme === 'classic' ? 'checked' : ''}>
+            <span class="appearance-theme-preview" aria-hidden="true"><span class="preview-top"><i></i><i></i><i></i></span><span class="preview-content"><i class="preview-classic-mark"></i><b></b><b></b><b></b><span class="preview-swatch-row"><i></i><i></i><i></i></span></span></span>
+            <span class="appearance-theme-copy"><b>Classic Life Inbox</b><small>The familiar Life Inbox look, with its existing dark and light options.</small></span>
+          </label>
+        </div>
+        <div class="appearance-classic-mode" ${appearance.theme !== 'classic' ? 'hidden' : ''}>
+          <label><input type="checkbox" id="appearanceClassicLight" ${appearance.mode === 'light' ? 'checked' : ''}> Use the Classic light appearance</label>
+          <span>Only applies while Classic Life Inbox is selected.</span>
+        </div>
+        <p class="appearance-theme-status" id="appearanceThemeStatus" role="status" aria-live="polite"></p>
+      </section>
+      <details class="panel set-card" id="dangerZone">
+        <summary><b>Advanced account actions</b> <small>This is intentionally tucked away.</small></summary>
+        <p class="hint">Permanently erase this account’s Library, Tasks, chats, saved places, and AI-derived index. Your sign-in remains.</p>
+        <button type="button" class="danger" id="clearAccountData">Delete all account data</button>
+        <hr>
+        <p class="hint">Demo profiles replace this account’s current data. They do not call Phi-3 while loading.</p>
+        <button type="button" class="secondary" id="loadCompactDemo">Load compact Ask demo</button>
+        <button type="button" class="secondary" id="loadShowcaseDemo">Load feature showcase</button>
+      </details>`;
+    body.querySelectorAll('input[name="appearanceTheme"]').forEach(control => control.addEventListener('change', async () => {
+      if (!control.checked) return;
+      const previous = appearance.theme;
+      const nextTheme = control.value;
+      const modeRow = body.querySelector('.appearance-classic-mode');
+      modeRow.hidden = nextTheme !== 'classic';
+      setStatus('appearanceThemeStatus', 'Saving your theme…');
+      try {
+        await saveLifeInboxAppearance(nextTheme, nextTheme === 'cutie' ? 'light' : 'dark');
+        setStatus('appearanceThemeStatus', `${control.closest('.appearance-theme-option').querySelector('.appearance-theme-copy b').textContent} selected.`);
+      } catch (error) {
+        body.querySelector(`input[name="appearanceTheme"][value="${previous}"]`).checked = true;
+        modeRow.hidden = previous !== 'classic';
+        setStatus('appearanceThemeStatus', error.message || 'Could not save this theme.', true);
+      }
+    }));
+    body.querySelector('#appearanceClassicLight').addEventListener('change', async event => {
+      try {
+        await saveLifeInboxAppearance('classic', event.target.checked ? 'light' : 'dark');
+        setStatus('appearanceThemeStatus', 'Classic appearance updated.');
+      } catch (error) {
+        event.target.checked = !event.target.checked;
+        setStatus('appearanceThemeStatus', error.message || 'Could not save the Classic appearance.', true);
+      }
+    });
     body.querySelectorAll('[data-edit-pref]').forEach(b => b.addEventListener('click', async () => {
       const value = window.prompt('Update this remembered preference', b.dataset.value);
       if (value === null) return;
@@ -3576,6 +4303,39 @@ async function renderSettings() {
     body.querySelector('#setKeptClear')?.addEventListener('click', async () => {
       if (await save('/api/writing', {clear_kept: true}, 'Autocorrect may fix those words again.')) { window.reloadWritingHelp?.(); renderSettings(); }
     });
+    body.querySelector('#clearAccountData')?.addEventListener('click', async () => {
+      const confirmation = window.prompt('This permanently erases this account’s Life Inbox data. Type DELETE MY DATA to continue.');
+      if (confirmation !== 'DELETE MY DATA') return;
+      const button = body.querySelector('#clearAccountData');
+      button.disabled = true;
+      try {
+        const r = await fetch('/api/account/data?confirm=DELETE%20MY%20DATA', {method: 'DELETE'});
+        if (!r.ok) throw new Error();
+        const result = await r.json();
+        setStatus('settingsStatus', `Deleted ${result.deleted_items} Library item(s) and ${result.deleted_tasks} task(s). Start fresh ✨`);
+        await renderSettings();
+        loadNotes(); loadTasks();
+      } catch {
+        button.disabled = false;
+        setStatus('settingsStatus', 'Couldn’t erase data. Nothing was changed.', true);
+      }
+    });
+    const loadDemoProfile = async (profile, phrase) => {
+      if (window.prompt(`This replaces this account’s current data. Type ${phrase} to continue.`) !== phrase) return;
+      const button = body.querySelector(profile === 'compact' ? '#loadCompactDemo' : '#loadShowcaseDemo');
+      button.disabled = true;
+      try {
+        const r = await fetch(`/api/demo-profiles/${profile}?confirm=${encodeURIComponent(phrase)}`, {method: 'POST'});
+        if (!r.ok) throw new Error();
+        setStatus('settingsStatus', profile === 'compact' ? 'Compact Ask demo loaded ✨' : 'Feature showcase loaded — calendar and task variations are ready.');
+        loadNotes(); loadTasks(); loadAttention({quiet: true});
+      } catch {
+        button.disabled = false;
+        setStatus('settingsStatus', 'Couldn’t load the demo profile. Your current data may be unchanged.', true);
+      }
+    };
+    body.querySelector('#loadCompactDemo')?.addEventListener('click', () => loadDemoProfile('compact', 'LOAD COMPACT DEMO'));
+    body.querySelector('#loadShowcaseDemo')?.addEventListener('click', () => loadDemoProfile('showcase', 'LOAD FEATURE SHOWCASE'));
     ['Suggest', 'Autocorrect'].forEach(name => body.querySelector(`#set${name}`).addEventListener('change', async e => {
       if (await save('/api/writing', {[name.toLowerCase()]: e.target.checked}, 'Saved.', e.target)) window.reloadWritingHelp?.();
     }));
@@ -4114,7 +4874,7 @@ function setHomeDate(date) {
     const [y, m] = date.split('-').map(Number);
     homeMonth = new Date(y, m - 1, 1);
   }
-  loadHomeDashboard();
+  loadHomeDashboard({force: true});
 }
 
 function formatSelectedDateLong(dateStr) {
@@ -4178,22 +4938,24 @@ function homeTaskRows(rootId, tasks, emptyText) {
   }
   root.innerHTML = tasks.slice(0, 6).map(task => {
     const isDone = task.status === 'completed';
-    const when = task.due_on ? new Date(`${String(task.due_on).slice(0, 10)}T12:00:00`).toLocaleDateString([], {month: 'short', day: 'numeric'}) : 'No date';
+    const dueDate = task.due_on ? new Date(`${String(task.due_on).slice(0, 10)}T12:00:00`) : null;
+    const when = dueDate ? dueDate.toLocaleDateString([], {month: 'short', day: 'numeric'}) : 'No due date';
+    const isOverdue = !isDone && dueDate && dueDate < new Date(new Date().setHours(0, 0, 0, 0));
     const source = (task.source_item_ids || [])[0];
     const priority = task.priority ? `<span class="home-task-priority priority-${esc(task.priority.toLowerCase())}">${esc(task.priority)}</span>` : '';
-    const statusBadge = `<span class="home-task-status status-${esc(task.status)}">${isDone ? 'Completed' : 'Open'}</span>`;
-    return `<div class="home-task-row${isDone ? ' is-done' : ''}" data-task-id="${Number(task.id)}" data-task-status="${esc(task.status || (isDone ? 'completed' : 'open'))}">
+    const statusBadge = `<span class="home-task-status status-${esc(task.status)}">${isDone ? 'Completed' : isOverdue ? 'Overdue' : 'Open'}</span>`;
+    return `<div class="home-task-row${isDone ? ' is-done' : ''}${isOverdue ? ' is-overdue' : ''}" data-task-id="${Number(task.id)}" data-task-status="${esc(task.status || (isDone ? 'completed' : 'open'))}">
       <button type="button" class="home-task-mark${isDone ? ' is-checked' : ''}" data-task-toggle="${Number(task.id)}" title="${isDone ? 'Reopen task' : 'Mark task complete'}" aria-label="${isDone ? 'Reopen task' : 'Mark task complete'}"></button>
       <div class="home-task-copy">
-        <div class="home-task-head">
-          <a href="#tasks" data-task-ref="${Number(task.id)}" data-task-status="${esc(task.status || (isDone ? 'completed' : 'open'))}" title="Open this task">${esc(task.text || 'Untitled task')}</a>
+        <a class="home-task-title" href="#tasks" data-task-ref="${Number(task.id)}" data-task-status="${esc(task.status || (isDone ? 'completed' : 'open'))}" title="${esc(task.text || 'Untitled task')}">${esc(task.text || 'Untitled task')}</a>
+        <div class="home-task-meta" aria-label="Task details">
           ${statusBadge}
           ${priority}
+          <span class="home-task-date${isOverdue ? ' is-overdue' : ''}">${esc(when)}</span>
         </div>
-        ${source ? `<a class="home-task-source" href="#library" data-source-item="${Number(source)}">From note #${Number(source)}</a>` : ''}
+        ${source ? `<a class="home-task-source" href="#library" data-source-item="${Number(source)}" title="Open source note">↗ Source note</a>` : ''}
       </div>
-      <span class="home-task-date">${esc(when)}</span>
-      ${!isDone ? `<button type="button" class="focus-this-task" data-focus-task="${Number(task.id)}">Focus</button>` : ''}
+      ${!isDone ? `<button type="button" class="focus-this-task" data-focus-task="${Number(task.id)}" aria-label="Focus on ${esc(task.text || 'this task')}" title="Choose this task for a focus session">Focus</button>` : ''}
     </div>`;
   }).join('');
 }
@@ -4216,71 +4978,221 @@ let focusSession = null;
 let focusTick = null;
 let focusSyncing = false;
 let focusActionBusy = false;
+let focusSyncSeq = 0;
+let focusMutSeq = 0;
+let focusFinishFiredForId = null;
+
+function parseFocusTimestampMs(stamp) {
+  if (!stamp || typeof stamp !== 'string') return NaN;
+  const trimmed = stamp.trim();
+  const normalized = /(?:Z|[+-]\d{2}:\d{2})$/i.test(trimmed) ? trimmed : `${trimmed}Z`;
+  return new Date(normalized).getTime();
+}
+
+function hydrateFocusSession(session) {
+  if (!session || typeof session !== 'object') return null;
+  const next = Object.assign({}, session);
+  const rem = Number(next.remaining_seconds);
+  if (Number.isFinite(rem)) {
+    next._remainingAtSync = Math.max(0, rem);
+    next._syncedAtPerf = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+  }
+  return next;
+}
+
 function focusRemaining(session = focusSession) {
-  if (!session) return focusDuration;
+  if (!session || (session.status !== 'running' && session.status !== 'paused' && session.status !== 'completed')) {
+    return focusDuration;
+  }
+  if (session.status === 'completed') {
+    const planned = Number(session.planned_duration_seconds || 0);
+    const elapsed = Number(session.elapsed_seconds || 0);
+    return Math.max(0, planned - elapsed);
+  }
+  if (session.status === 'running' && Number.isFinite(session._remainingAtSync) && Number.isFinite(session._syncedAtPerf)) {
+    const nowPerf = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    const delta = Math.max(0, Math.floor((nowPerf - session._syncedAtPerf) / 1000));
+    return Math.max(0, session._remainingAtSync - delta);
+  }
+  if (session.status === 'paused' && Number.isFinite(session._remainingAtSync)) {
+    return Math.max(0, session._remainingAtSync);
+  }
   let elapsed = Number(session.elapsed_seconds || 0);
-  if (session.status === 'running' && session.segment_started_at) elapsed += Math.max(0, Math.floor((Date.now() - new Date(session.segment_started_at).getTime()) / 1000));
-  return Math.max(0, Number(session.planned_duration_seconds) - elapsed);
+  if (session.status === 'running' && session.segment_started_at) {
+    const startedMs = parseFocusTimestampMs(session.segment_started_at);
+    if (Number.isFinite(startedMs)) {
+      elapsed += Math.max(0, Math.floor((Date.now() - startedMs) / 1000));
+    }
+  }
+  return Math.max(0, Number(session.planned_duration_seconds || focusDuration) - elapsed);
 }
+
 function paintFocus() {
+  const timerEl = document.getElementById('focusTimer');
+  const durationLabel = document.getElementById('focusDurationLabel');
+  if (!timerEl || !durationLabel) return;
   const seconds = focusRemaining();
-  document.getElementById('focusTimer').textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-  document.getElementById('focusDurationLabel').textContent = `${Math.round(focusDuration / 60)} minutes`;
-  const active = focusSession && ['running', 'paused'].includes(focusSession.status);
-  document.getElementById('focusStart').hidden = Boolean(active);
-  document.getElementById('focusPause').hidden = !active || focusSession.status !== 'running';
-  document.getElementById('focusResume').hidden = !active || focusSession.status !== 'paused';
-  document.getElementById('focusFinish').hidden = !active;
-  document.getElementById('focusCancel').hidden = !active;
-  document.getElementById('focusCompleteTask').hidden = !(focusSession && focusSession.status === 'completed' && focusSession.task_id);
-  document.getElementById('focusMinus').disabled = Boolean(active);
-  document.getElementById('focusPlus').disabled = Boolean(active);
-  document.getElementById('focusDurationControls').hidden = Boolean(active);
-  document.getElementById('focusPresets').hidden = Boolean(active);
-  document.getElementById('focusTaskSelect').disabled = Boolean(active);
-  if (focusSession && focusSession.status === 'completed') document.getElementById('focusStatus').textContent = `Focus session complete! You dedicated ${Math.round(focusSession.elapsed_seconds / 60)} minutes${focusSession.task_title ? ` to ${focusSession.task_title}` : ''}. Take a 5-minute break, or start another session.`;
-  else if (active) document.getElementById('focusStatus').textContent = `${focusSession.status === 'paused' ? 'Paused' : 'Focusing'}${focusSession.task_title ? ` · ${focusSession.task_title}` : ' · General focus'}`;
+  timerEl.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  durationLabel.textContent = `${Math.round(focusDuration / 60)} minutes`;
+  const active = Boolean(focusSession && (focusSession.status === 'running' || focusSession.status === 'paused'));
+  const running = Boolean(focusSession && focusSession.status === 'running');
+  const paused = Boolean(focusSession && focusSession.status === 'paused');
+  const card = document.querySelector('.focus-capsule-card');
+  if (card) {
+    card.classList.toggle('is-running', running);
+    card.classList.toggle('is-paused', paused);
+  }
+  const startBtn = document.getElementById('focusStart');
+  if (startBtn) {
+    startBtn.hidden = active;
+    if (!focusActionBusy) {
+      startBtn.disabled = false;
+      startBtn.textContent = 'Start';
+    }
+  }
+  const pauseBtn = document.getElementById('focusPause');
+  const resumeBtn = document.getElementById('focusResume');
+  const finishBtn = document.getElementById('focusFinish');
+  const cancelBtn = document.getElementById('focusCancel');
+  const completeTaskBtn = document.getElementById('focusCompleteTask');
+  if (pauseBtn) pauseBtn.hidden = !running;
+  if (resumeBtn) resumeBtn.hidden = !paused;
+  if (finishBtn) finishBtn.hidden = !active;
+  if (cancelBtn) cancelBtn.hidden = !active;
+  if (completeTaskBtn) completeTaskBtn.hidden = !(focusSession && focusSession.status === 'completed' && focusSession.task_id);
+  const minusBtn = document.getElementById('focusMinus');
+  const plusBtn = document.getElementById('focusPlus');
+  const durationCtrls = document.getElementById('focusDurationControls');
+  const presetsEl = document.getElementById('focusPresets');
+  const taskSelect = document.getElementById('focusTaskSelect');
+  if (minusBtn) minusBtn.disabled = active;
+  if (plusBtn) plusBtn.disabled = active;
+  if (durationCtrls) durationCtrls.hidden = active;
+  if (presetsEl) presetsEl.hidden = active;
+  if (taskSelect) taskSelect.disabled = active;
+
+  document.querySelectorAll('#focusPresets button[data-focus-minutes]').forEach(btn => {
+    const isMatch = !active && Number(btn.dataset.focusMinutes) * 60 === focusDuration;
+    btn.classList.toggle('is-active', isMatch);
+    btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
+  });
+
+  const statusEl = document.getElementById('focusStatus');
+  if (statusEl) {
+    if (focusSession && focusSession.status === 'completed') {
+      const mins = Math.max(1, Math.round((focusSession.elapsed_seconds || 0) / 60));
+      statusEl.textContent = `Focus session complete! You dedicated ${mins} ${mins === 1 ? 'minute' : 'minutes'}${focusSession.task_title ? ` to ${focusSession.task_title}` : ''}. Take a 5-minute break, or start another session.`;
+    } else if (active) {
+      statusEl.textContent = `${paused ? 'Paused' : 'Focusing'}${focusSession.task_title ? ` · ${focusSession.task_title}` : ' · General focus'}`;
+    } else if (statusEl.textContent && (statusEl.textContent.startsWith('Focusing') || statusEl.textContent.startsWith('Paused'))) {
+      statusEl.textContent = '';
+    }
+  }
 }
-async function syncFocus() {
-  if (focusSyncing) return;
+
+async function syncFocus(targetDate = null, signal = null, opts = {}) {
+  const force = Boolean(opts && opts.force);
+  if (focusSyncing && !force) return;
+  const mySync = ++focusSyncSeq;
+  const startMut = focusMutSeq;
   focusSyncing = true;
   try {
-    const data = await fetchJson('/api/focus', undefined, 'Unable to load Focus Capsule.');
-    focusSession = data.active || (focusSession?.status === 'completed' ? focusSession : data.recent || null);
+    const focusUrl = targetDate ? `/api/focus?date=${encodeURIComponent(targetDate)}` : '/api/focus';
+    const data = await fetchJson(focusUrl, signal ? {signal} : undefined, 'Unable to load Focus Capsule.');
+    if (mySync !== focusSyncSeq || startMut !== focusMutSeq) return;
+    if (data.active) {
+      focusSession = hydrateFocusSession(data.active);
+    } else if (focusSession && focusSession.status === 'completed') {
+      // Keep the just-finished summary banner until the user adjusts duration or starts again.
+    } else {
+      focusSession = null;
+    }
     const tasks = homeTasks.filter(task => task.status === 'open');
     if (focusSession?.task_id && !tasks.some(task => task.id === focusSession.task_id)) {
       tasks.push({id: focusSession.task_id, text: focusSession.task_title || 'Current task', due_on: focusSession.task_due_on});
     }
     const select = document.getElementById('focusTaskSelect');
-    const selected = focusSession?.task_id || select.value;
-    select.innerHTML = '<option value="">General focus</option>' + tasks.map(t => `<option value="${Number(t.id)}">${esc(t.text)}${t.due_on ? ` · due ${esc(t.due_on)}` : ''}</option>`).join('');
-    const hasTasks = tasks.length > 0;
-    document.getElementById('focusTaskChooser').hidden = !hasTasks;
-    document.getElementById('focusGeneral').hidden = hasTasks;
-    if (selected) select.value = String(selected);
+    if (select) {
+      const selected = focusSession?.task_id || select.value;
+      select.innerHTML = '<option value="">General focus</option>' + tasks.map(t => `<option value="${Number(t.id)}">${esc(t.text)}${t.due_on ? ` · due ${esc(t.due_on)}` : ''}</option>`).join('');
+      const hasTasks = tasks.length > 0;
+      const chooser = document.getElementById('focusTaskChooser');
+      const gen = document.getElementById('focusGeneral');
+      if (chooser) chooser.hidden = !hasTasks;
+      if (gen) gen.hidden = hasTasks;
+      if (selected && [...select.options].some(o => o.value === String(selected))) select.value = String(selected);
+    }
     const recent = data.recent ? ` · Last: ${Math.max(1, Math.round((data.recent.elapsed_seconds || 0) / 60))} min${data.recent.task_title ? ` on ${data.recent.task_title}` : ''}` : '';
-    document.getElementById('focusHistory').textContent = `${Math.floor((data.focus_seconds_today || 0) / 60)} minutes recorded today · ${data.completed_sessions_today || 0} completed ${data.completed_sessions_today === 1 ? 'session' : 'sessions'}${recent}`;
+    const historyDay = targetDate ? formatSelectedDateShort(targetDate) : 'today';
+    const historyEl = document.getElementById('focusHistory');
+    if (historyEl) {
+      historyEl.textContent = `${Math.floor((data.focus_seconds_today || 0) / 60)} minutes recorded ${historyDay} · ${data.completed_sessions_today || 0} completed ${data.completed_sessions_today === 1 ? 'session' : 'sessions'}${recent}`;
+    }
     paintFocus();
-  } catch (error) { document.getElementById('focusStatus').textContent = error.message; }
-  finally { focusSyncing = false; }
+  } catch (error) {
+    if (error.name !== 'AbortError' && mySync === focusSyncSeq && startMut === focusMutSeq) {
+      const statusEl = document.getElementById('focusStatus');
+      if (statusEl) statusEl.textContent = error.message;
+    }
+  } finally {
+    if (mySync === focusSyncSeq) focusSyncing = false;
+  }
 }
+
 async function focusAction(action) {
   if (focusActionBusy) return;
   focusActionBusy = true;
+  focusMutSeq += 1;
+  const startBtn = document.getElementById('focusStart');
+  const statusEl = document.getElementById('focusStatus');
+  if (action === 'start' && startBtn) {
+    startBtn.disabled = true;
+    startBtn.textContent = 'Starting…';
+    if (statusEl) statusEl.textContent = 'Starting focus timer…';
+  }
   try {
     if (action === 'start') {
-      const payload = {duration_seconds: focusDuration, task_id: Number(document.getElementById('focusTaskSelect').value) || null};
-      focusSession = await fetchJson('/api/focus/sessions', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)}, 'Unable to start focus session.');
+      const taskSelect = document.getElementById('focusTaskSelect');
+      const taskId = Number(taskSelect?.value) || null;
+      const payload = {duration_seconds: focusDuration, task_id: taskId};
+      focusFinishFiredForId = null;
+      focusSession = hydrateFocusSession(await fetchJson('/api/focus/sessions', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(payload),
+      }, 'Unable to start focus session.'));
     } else {
-      focusSession = await fetchJson(`/api/focus/sessions/${focusSession.id}/${action}`, {method: 'POST'}, 'Unable to update focus session.');
-      if (action === 'cancel') { focusSession = null; document.getElementById('focusStatus').textContent = 'Session reset. You can begin again when ready.'; }
+      if (!focusSession?.id) return;
+      const updated = await fetchJson(`/api/focus/sessions/${focusSession.id}/${action}`, {method: 'POST'}, 'Unable to update focus session.');
+      if (action === 'cancel') {
+        focusSession = null;
+        focusFinishFiredForId = null;
+        if (statusEl) statusEl.textContent = 'Session reset. You can begin again when ready.';
+      } else {
+        focusSession = hydrateFocusSession(updated);
+      }
     }
     paintFocus();
-    await syncFocus();
+    await syncFocus(null, null, {force: true});
     try { localStorage.setItem('lifeInboxFocusSync', String(Date.now())); } catch (_) { /* cross-tab refresh is best effort */ }
-  } catch (error) { document.getElementById('focusStatus').textContent = error.message || 'Could not update the session.'; await syncFocus(); }
-  finally { focusActionBusy = false; }
+  } catch (error) {
+    const activeFromConflict = error?.status === 409 ? error?.data?.detail?.active : null;
+    if (activeFromConflict) {
+      focusSession = hydrateFocusSession(activeFromConflict);
+      focusFinishFiredForId = null;
+      paintFocus();
+      if (statusEl) statusEl.textContent = 'Resumed your active focus session.';
+      await syncFocus(null, null, {force: true});
+    } else {
+      if (statusEl) statusEl.textContent = error.message || 'Could not update the session.';
+      await syncFocus(null, null, {force: true});
+    }
+  } finally {
+    focusActionBusy = false;
+    paintFocus();
+  }
 }
+
 document.getElementById('focusStart')?.addEventListener('click', () => focusAction('start'));
 document.getElementById('focusPause')?.addEventListener('click', () => focusAction('pause'));
 document.getElementById('focusResume')?.addEventListener('click', () => focusAction('resume'));
@@ -4293,27 +5205,62 @@ document.getElementById('focusCompleteTask')?.addEventListener('click', async ()
     document.getElementById('focusCompleteTask').hidden = true;
     document.getElementById('focusStatus').textContent = 'Task marked complete.';
     await loadTasks();
-    await loadHomeDashboard();
+    await loadHomeDashboard({force: true});
   } catch (error) { document.getElementById('focusStatus').textContent = error.message || 'Could not complete the task.'; }
 });
-document.getElementById('focusMinus')?.addEventListener('click', () => { focusDuration = Math.max(60, focusDuration - 5 * 60); paintFocus(); });
-document.getElementById('focusPlus')?.addEventListener('click', () => { focusDuration = Math.min(3600, focusDuration + 5 * 60); paintFocus(); });
-document.querySelectorAll('[data-focus-minutes]').forEach(button => button.addEventListener('click', () => { focusDuration = Number(button.dataset.focusMinutes) * 60; paintFocus(); }));
+document.getElementById('focusMinus')?.addEventListener('click', () => {
+  if (focusSession && focusSession.status === 'completed') {
+    focusSession = null;
+    const statusEl = document.getElementById('focusStatus');
+    if (statusEl) statusEl.textContent = '';
+  }
+  focusDuration = Math.max(60, focusDuration - 5 * 60);
+  paintFocus();
+});
+document.getElementById('focusPlus')?.addEventListener('click', () => {
+  if (focusSession && focusSession.status === 'completed') {
+    focusSession = null;
+    const statusEl = document.getElementById('focusStatus');
+    if (statusEl) statusEl.textContent = '';
+  }
+  focusDuration = Math.min(3600, focusDuration + 5 * 60);
+  paintFocus();
+});
+document.querySelectorAll('[data-focus-minutes]').forEach(button => button.addEventListener('click', () => {
+  if (focusSession && focusSession.status === 'completed') {
+    focusSession = null;
+    const statusEl = document.getElementById('focusStatus');
+    if (statusEl) statusEl.textContent = '';
+  }
+  focusDuration = Number(button.dataset.focusMinutes) * 60;
+  paintFocus();
+}));
 document.getElementById('homeDashboard')?.addEventListener('click', event => {
   const focusButton = event.target.closest('[data-focus-task]');
-  if (focusButton) { document.getElementById('focusTaskSelect').value = focusButton.dataset.focusTask; document.getElementById('focusTaskSelect').scrollIntoView({behavior: 'smooth', block: 'center'}); }
+  if (focusButton) {
+    if (focusSession && focusSession.status === 'completed') focusSession = null;
+    const select = document.getElementById('focusTaskSelect');
+    if (select) {
+      select.value = focusButton.dataset.focusTask;
+      select.scrollIntoView({behavior: 'smooth', block: 'center'});
+    }
+    paintFocus();
+  }
 });
 document.getElementById('parkingViewAll')?.addEventListener('click', () => {
   document.getElementById('parkedFilter').value = 'true';
   updateUrl({parked: 'true'});
   setTimeout(() => { document.getElementById('parkingChip').classList.add('is-active'); document.getElementById('parkingChip').setAttribute('aria-pressed', 'true'); loadNotes(); }, 0);
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden) syncFocus(); });
-window.addEventListener('storage', event => { if (event.key === 'lifeInboxFocusSync') syncFocus(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) syncFocus(null, null, {force: true}); });
+window.addEventListener('storage', event => { if (event.key === 'lifeInboxFocusSync') syncFocus(null, null, {force: true}); });
 focusTick = setInterval(() => {
-  if (!focusSession) return;
+  if (!focusSession || focusSession.status !== 'running') return;
   paintFocus();
-  if (focusRemaining() <= 0 && focusSession.status === 'running') focusAction('finish');
+  if (focusRemaining() <= 0 && !focusActionBusy && focusFinishFiredForId !== focusSession.id) {
+    focusFinishFiredForId = focusSession.id;
+    focusAction('finish');
+  }
 }, 500);
 setInterval(() => { if (!document.hidden) syncFocus(); }, 5000);
 
@@ -4345,114 +5292,142 @@ function renderHomeInsight(data, briefing, heads) {
   }
 }
 
-async function loadHomeDashboard() {
-  if (!document.getElementById('homeDashboard')) return;
-  const status = document.getElementById('homeStatus');
-  const selectedDate = getHomeDate();
-  const dashboardUrl = selectedDate ? `/api/dashboard?date=${encodeURIComponent(selectedDate)}` : '/api/dashboard';
-  const focusUrl = selectedDate ? `/api/focus?date=${encodeURIComponent(selectedDate)}` : '/api/focus';
-  try {
-    const [data, tasks, briefing, attention, heads, parked] = await Promise.all([
-      fetchJson(dashboardUrl, undefined, 'Unable to load your dashboard.'),
-      fetchJson('/api/tasks?status=all', undefined, 'Unable to load your tasks.'),
-      fetchJson('/api/briefing', undefined, 'Unable to load your focus.'),
-      fetchJson('/api/attention', undefined, 'Unable to load upcoming tasks.'),
-      fetchJson('/api/heads-up', undefined, 'Unable to load inbox nudges.').catch(() => null),
-      fetchJson('/api/parking-lot/summary', undefined, 'Unable to load Parking Lot.')
-    ]);
-    homeTasks = tasks;
+let homeLoadPromise = null;
+let homeLoadKey = null;
+let homeLoadController = null;
+let homeLoadSequence = 0;
 
-    const banner = document.getElementById('homeDateFocusBanner');
-    const labelEl = document.getElementById('homeDateFocusLabel');
-    const stat1Label = document.getElementById('homeStat1Label');
-    const stat1Foot = document.getElementById('homeStat1Foot');
-    const stat2Label = document.getElementById('homeStat2Label');
-    const stat2Foot = document.getElementById('homeStat2Foot');
-    const stat3Label = document.getElementById('homeStat3Label');
-    const stat3Foot = document.getElementById('homeStat3Foot');
-    const focusKicker = document.getElementById('homeFocusKicker');
-    const focusTitle = document.getElementById('homeFocusTitle');
-    const upcomingKicker = document.getElementById('homeUpcomingKicker');
-    const upcomingTitle = document.getElementById('homeUpcomingTitle');
-
-    if (selectedDate && data.date_focus) {
-      const df = data.date_focus;
-      if (banner && labelEl) {
-        labelEl.textContent = df.formatted_date || formatSelectedDateLong(selectedDate);
-        banner.hidden = false;
-      }
-      if (stat1Label) stat1Label.textContent = 'Tasks due';
-      document.getElementById('homeItemCount').textContent = Number(df.tasks_due_count || 0).toLocaleString();
-      if (stat1Foot) stat1Foot.innerHTML = `${df.tasks_pending_count || 0} pending · ${df.tasks_completed_due_count || 0} done`;
-
-      if (stat2Label) stat2Label.textContent = 'Pending';
-      document.getElementById('homeOpenCount').textContent = Number(df.tasks_pending_count || 0).toLocaleString();
-      if (stat2Foot) stat2Foot.innerHTML = df.overdue_count ? `<span style="color:#ef4444">${df.overdue_count} overdue from earlier</span>` : 'none overdue';
-
-      if (stat3Label) stat3Label.textContent = 'Completed';
-      document.getElementById('homeDoneCount').textContent = Number(df.tasks_completed_on_date_count || 0).toLocaleString();
-      if (stat3Foot) stat3Foot.innerHTML = 'completed on this day';
-
-      if (focusKicker) focusKicker.textContent = 'DATE FOCUS';
-      if (focusTitle) focusTitle.textContent = `Focus for ${formatSelectedDateShort(selectedDate)}`;
-      homeTaskRows('homeFocus', df.tasks_due || [], 'No tasks scheduled for this day. Enjoy the breathing space.');
-
-      if (df.overdue_tasks && df.overdue_tasks.length > 0) {
-        if (upcomingKicker) upcomingKicker.textContent = 'NEEDS ATTENTION';
-        if (upcomingTitle) upcomingTitle.textContent = 'Overdue from earlier';
-        homeTaskRows('homeUpcoming', df.overdue_tasks, 'No tasks scheduled for this day. Enjoy the breathing space.');
-      } else {
-        if (upcomingKicker) upcomingKicker.textContent = 'SCHEDULED';
-        if (upcomingTitle) upcomingTitle.textContent = 'Other tasks';
-        homeTaskRows('homeUpcoming', [], 'No tasks scheduled for this day. Enjoy the breathing space.');
-      }
-
-      if (df.captured_count > 0) {
-        renderHomeRecent(df.captured_on_date);
-      } else {
-        const root = document.getElementById('homeRecent');
-        if (root) root.innerHTML = '<p class="home-empty">No items captured on this day.</p>';
-      }
-
-      document.getElementById('focusHistory').textContent = `${Math.floor((df.focus_seconds || 0) / 60)} minutes recorded for this day · ${df.completed_focus_sessions || 0} completed session(s)`;
-    } else {
-      if (banner) banner.hidden = true;
-      if (stat1Label) stat1Label.textContent = 'Saved items';
-      document.getElementById('homeItemCount').textContent = Number(data.item_count || 0).toLocaleString();
-      if (stat1Foot) stat1Foot.innerHTML = 'in your Library <i>↗</i>';
-
-      if (stat2Label) stat2Label.textContent = 'Open tasks';
-      document.getElementById('homeOpenCount').textContent = tasks.filter(t => t.status === 'open').length.toLocaleString();
-      if (stat2Foot) stat2Foot.innerHTML = 'ready when you are <i>↗</i>';
-
-      if (stat3Label) stat3Label.textContent = 'Completed';
-      document.getElementById('homeDoneCount').textContent = tasks.filter(t => t.status === 'completed').length.toLocaleString();
-      if (stat3Foot) stat3Foot.innerHTML = 'tasks finished <i>↗</i>';
-
-      if (focusKicker) focusKicker.textContent = 'START HERE';
-      if (focusTitle) focusTitle.textContent = 'Today’s focus';
-      homeTaskRows('homeFocus', briefing.focus || [], 'No tasks need your attention today. Enjoy the space.');
-
-      if (upcomingKicker) upcomingKicker.textContent = 'ON THE HORIZON';
-      if (upcomingTitle) upcomingTitle.textContent = 'Coming up';
-      homeTaskRows('homeUpcoming', attention.upcoming || [], 'Nothing scheduled ahead yet.');
-
-      renderHomeRecent(data.recently_captured || []);
-      await syncFocus();
-    }
-
-    const authName = document.getElementById('authUser')?.textContent;
-    document.getElementById('homeName').textContent = authName && authName !== 'Checking session…' && authName !== 'Not signed in' ? authName.split(' ')[0] : 'at a glance';
-    document.getElementById('homeDate').textContent = new Date().toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric'}).toUpperCase();
-    renderParkingPreview(parked);
-    renderHomeInsight(data, briefing, heads);
-    renderHomeCalendar(tasks);
-    const topics = document.getElementById('homeTopics');
-    topics.innerHTML = (data.topics || []).slice(0, 6).map(topic => `<a class="home-topic" href="#organize"><span class="home-topic-dot" aria-hidden="true"></span>${esc(topic.name)}</a>`).join('') || '<p class="home-empty">Create a topic in Organize to group related notes.</p>';
-    setStatus('homeStatus', '');
-  } catch (error) {
-    setStatus('homeStatus', error.message || 'Could not load your dashboard.', true);
+function applyHomeSummary(data, selectedDate) {
+  const banner = document.getElementById('homeDateFocusBanner');
+  const label = document.getElementById('homeDateFocusLabel');
+  const dateFocus = selectedDate && data.date_focus;
+  if (banner) banner.hidden = !dateFocus;
+  if (dateFocus && label) label.textContent = dateFocus.formatted_date || formatSelectedDateLong(selectedDate);
+  document.getElementById('homeDate').textContent = new Date().toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric'}).toUpperCase();
+  const authName = document.getElementById('authUser')?.textContent;
+  document.getElementById('homeName').textContent = authName && authName !== 'Checking session…' && authName !== 'Not signed in' ? authName.split(' ')[0] : 'at a glance';
+  if (dateFocus) {
+    document.getElementById('homeStat1Label').textContent = 'Tasks due';
+    document.getElementById('homeItemCount').textContent = Number(dateFocus.tasks_due_count || 0).toLocaleString();
+    document.getElementById('homeStat1Foot').textContent = `${dateFocus.tasks_pending_count || 0} pending · ${dateFocus.tasks_completed_due_count || 0} done`;
+    document.getElementById('homeStat2Label').textContent = 'Pending';
+    document.getElementById('homeOpenCount').textContent = Number(dateFocus.tasks_pending_count || 0).toLocaleString();
+    document.getElementById('homeStat2Foot').textContent = dateFocus.overdue_count ? `${dateFocus.overdue_count} overdue from earlier` : 'none overdue';
+    document.getElementById('homeStat3Label').textContent = 'Completed';
+    document.getElementById('homeDoneCount').textContent = Number(dateFocus.tasks_completed_on_date_count || 0).toLocaleString();
+    document.getElementById('homeStat3Foot').textContent = 'completed on this day';
+    document.getElementById('homeFocusKicker').textContent = 'DATE FOCUS';
+    document.getElementById('homeFocusTitle').textContent = `Focus for ${formatSelectedDateShort(selectedDate)}`;
+    document.getElementById('homeUpcomingKicker').textContent = 'NEEDS ATTENTION';
+    document.getElementById('homeUpcomingTitle').textContent = 'Overdue from earlier';
+    renderHomeRecent(dateFocus.captured_count ? dateFocus.captured_on_date : []);
+    if (!dateFocus.captured_count) document.getElementById('homeRecent').innerHTML = '<p class="home-empty">No items captured on this day.</p>';
+  } else {
+    document.getElementById('homeStat1Label').textContent = 'Saved items';
+    document.getElementById('homeItemCount').textContent = Number(data.item_count || 0).toLocaleString();
+    document.getElementById('homeStat1Foot').innerHTML = 'in your Library <i>↗</i>';
+    document.getElementById('homeStat2Label').textContent = 'Open tasks';
+    document.getElementById('homeStat3Label').textContent = 'Completed';
+    document.getElementById('homeFocusKicker').textContent = 'START HERE';
+    document.getElementById('homeFocusTitle').textContent = 'Today’s focus';
+    document.getElementById('homeUpcomingKicker').textContent = 'ON THE HORIZON';
+    document.getElementById('homeUpcomingTitle').textContent = 'Coming up';
+    renderHomeRecent(data.recently_captured || []);
   }
+  const topics = document.getElementById('homeTopics');
+  topics.innerHTML = (data.topics || []).map(topic => `<a class="home-topic" href="#organize"><span class="home-topic-dot" aria-hidden="true"></span>${esc(topic.name)}</a>`).join('') || '<p class="home-empty">Create a topic in Organize to group related notes.</p>';
+}
+
+function applyHomeWorkload(workload, summary, selectedDate) {
+  const tasks = workload.tasks || [];
+  const attention = workload.attention || {};
+  const briefing = workload.briefing || {};
+  homeTasks = tasks;
+  renderHomeCalendar(tasks);
+  if (selectedDate && summary?.date_focus) {
+    const dateFocus = summary.date_focus;
+    const due = tasks.filter(task => task.due_on === selectedDate).sort((a, b) => {
+      const state = Number(a.status !== 'open') - Number(b.status !== 'open');
+      const rank = {High: 0, Medium: 1, Low: 2};
+      return state || (rank[a.priority] ?? 9) - (rank[b.priority] ?? 9) || Number(a.id) - Number(b.id);
+    });
+    const overdue = tasks.filter(task => task.status === 'open' && task.due_on && task.due_on < selectedDate)
+      .sort((a, b) => String(a.due_on).localeCompare(String(b.due_on)) || Number(a.id) - Number(b.id));
+    const pendingDue = due.filter(task => task.status === 'open').length;
+    const completedDue = due.filter(task => task.status === 'completed').length;
+    document.getElementById('homeItemCount').textContent = due.length.toLocaleString();
+    document.getElementById('homeStat1Foot').textContent = `${pendingDue} pending · ${completedDue} done`;
+    document.getElementById('homeStat2Foot').textContent = overdue.length ? `${overdue.length} overdue from earlier` : 'none overdue';
+    document.getElementById('homeUpcomingKicker').textContent = overdue.length ? 'NEEDS ATTENTION' : 'SCHEDULED';
+    document.getElementById('homeUpcomingTitle').textContent = overdue.length ? 'Overdue from earlier' : 'Other tasks';
+    homeTaskRows('homeFocus', due, 'No tasks scheduled for this day. Enjoy the breathing space.');
+    homeTaskRows('homeUpcoming', overdue, 'No tasks scheduled for this day. Enjoy the breathing space.');
+    document.getElementById('homeOpenCount').textContent = pendingDue.toLocaleString();
+    document.getElementById('homeDoneCount').textContent = Number(dateFocus.tasks_completed_on_date_count || 0).toLocaleString();
+  } else {
+    document.getElementById('homeOpenCount').textContent = tasks.filter(task => task.status === 'open').length.toLocaleString();
+    document.getElementById('homeDoneCount').textContent = tasks.filter(task => task.status === 'completed').length.toLocaleString();
+    homeTaskRows('homeFocus', briefing.focus || [], 'No tasks need your attention today. Enjoy the space.');
+    homeTaskRows('homeUpcoming', attention.upcoming || [], 'Nothing scheduled ahead yet.');
+    document.getElementById('homeStat2Foot').innerHTML = 'ready when you are <i>↗</i>';
+    document.getElementById('homeStat3Foot').innerHTML = 'tasks finished <i>↗</i>';
+  }
+  renderHomeInsight(summary || {}, briefing, null);
+  syncFocus(selectedDate, homeLoadController?.signal);
+}
+
+function loadHomeDashboard({force = false} = {}) {
+  if (!document.getElementById('homeDashboard')) return Promise.resolve();
+  const selectedDate = getHomeDate();
+  const key = selectedDate || '';
+  if (!force && homeLoadPromise && homeLoadKey === key && !homeLoadController?.signal.aborted) return homeLoadPromise;
+  homeLoadController?.abort();
+  const controller = new AbortController();
+  homeLoadController = controller;
+  homeLoadKey = key;
+  const sequence = ++homeLoadSequence;
+  const isCurrent = () => sequence === homeLoadSequence && !controller.signal.aborted;
+  const options = {signal: controller.signal};
+  const dateQuery = selectedDate ? `?date=${encodeURIComponent(selectedDate)}` : '';
+
+  homeLoadPromise = (async () => {
+    let summary = null;
+    let workload = null;
+    const loadErrors = [];
+    const summaryRequest = fetchJson(`/api/home/summary${dateQuery}`, options, 'Unable to load Home summary.').then(data => {
+      if (isCurrent()) {
+        summary = data;
+        applyHomeSummary(data, selectedDate);
+        if (workload) applyHomeWorkload(workload, summary, selectedDate);
+      }
+      return data;
+    }).catch(error => { if (isCurrent() && error.name !== 'AbortError') loadErrors.push(error.message || 'Could not load Home summary.'); return null; });
+    const workloadRequest = fetchJson('/api/home/workload', options, 'Unable to load Home tasks.').then(data => {
+      if (isCurrent()) { workload = data; applyHomeWorkload(data, summary, selectedDate); }
+      return data;
+    }).catch(error => { if (isCurrent() && error.name !== 'AbortError') loadErrors.push(error.message || 'Could not load Home tasks.'); return null; });
+
+    await Promise.all([summaryRequest, workloadRequest]);
+    if (!isCurrent()) return;
+    setStatus('homeStatus', loadErrors.join(' '), loadErrors.length > 0);
+
+    // Non-critical widgets start after the primary task and count data is visible.
+    const [heads, parked] = await Promise.all([
+      fetchJson('/api/home/heads-up', options, 'Unable to load inbox nudges.').catch(error => { if (error.name !== 'AbortError') loadErrors.push(error.message); return null; }),
+      fetchJson('/api/parking-lot/summary', options, 'Unable to load Parking Lot.').catch(error => { if (error.name !== 'AbortError') loadErrors.push(error.message); return null; }),
+    ]);
+    if (!isCurrent()) return;
+    if (parked) renderParkingPreview(parked);
+    if (summary && workload) renderHomeInsight(summary, workload.briefing || {}, heads);
+    setStatus('homeStatus', loadErrors.join(' '), loadErrors.length > 0);
+  })().finally(() => {
+    if (sequence === homeLoadSequence) {
+      homeLoadPromise = null;
+      homeLoadKey = null;
+      homeLoadController = null;
+    }
+  });
+  return homeLoadPromise;
 }
 
 document.getElementById('homeDateFocusClear')?.addEventListener('click', () => setHomeDate(null));
@@ -4462,28 +5437,37 @@ document.getElementById('homeCaptureForm')?.addEventListener('submit', async eve
   event.preventDefault();
   const field = document.getElementById('homeCaptureText');
   const button = document.getElementById('homeCaptureButton');
+  const suggEl = document.getElementById('homeContextSuggestion');
   const text = field.value.trim();
   if (!text) { field.focus(); setStatus('homeStatus', 'Write something before saving.', true); return; }
+  const saveAnywayFlag = field.dataset.dismissedUpdateText === text;
+  const endpoint = saveAnywayFlag ? '/api/items?save_anyway=true' : '/api/items?warn_on_duplicate=true';
+  const finishHomeSave = async (item, message) => {
+    field.value = '';
+    delete field.dataset.dismissedUpdateText;
+    if (suggEl) {
+      suggEl.hidden = true;
+      suggEl.innerHTML = '';
+    }
+    setStatus('homeStatus', message);
+    await loadNotes();
+    await afterCapture(item);
+    await loadHomeDashboard({force: true});
+  };
   button.disabled = true;
   try {
-    const item = await fetchJson('/api/items', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({raw_text: text})}, 'Unable to save this note.');
-    field.value = '';
-    setStatus('homeStatus', 'Saved to your Library.');
-    await afterCapture(item);
-    await loadHomeDashboard();
+    const item = await fetchJson(endpoint, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({raw_text: text})}, 'Unable to save this note.');
+    await finishHomeSave(item, 'Saved to your Library.');
   } catch (error) {
     if (error && error.status === 409 && error.data && (error.data.status === 'duplicate_detected' || error.data.duplicate_type)) {
-      setStatus('homeStatus', 'Duplicate note detected. Your text has been preserved.', true);
+      setStatus('homeStatus', 'Review match before saving. Your text is preserved.', true);
       showDuplicateModal(
         error.data,
         async () => {
           try {
             button.disabled = true;
             const item = await fetchJson('/api/items?save_anyway=true', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({raw_text: text})}, 'Unable to save this note.');
-            field.value = '';
-            setStatus('homeStatus', 'Saved as separate note in Library.');
-            await afterCapture(item);
-            await loadHomeDashboard();
+            await finishHomeSave(item, 'Saved as separate note in Library.');
           } catch (e) {
             setStatus('homeStatus', e.message || 'Could not save note.', true);
           } finally {
@@ -4492,6 +5476,28 @@ document.getElementById('homeCaptureForm')?.addEventListener('submit', async eve
         },
         () => {
           setStatus('homeStatus', 'Capture cancelled. Text preserved.');
+        },
+        async (targetParentId, updType) => {
+          try {
+            button.disabled = true;
+            const item = await attachNoteRelation(targetParentId, text, {asCorrection: false, updateType: updType});
+            await finishHomeSave(item, 'Appended contextual update to existing note.');
+          } catch (e) {
+            setStatus('homeStatus', e.message || 'Could not append update.', true);
+          } finally {
+            button.disabled = false;
+          }
+        },
+        async (targetParentId, updType) => {
+          try {
+            button.disabled = true;
+            const item = await attachNoteRelation(targetParentId, text, {asCorrection: true, updateType: updType || 'correction'});
+            await finishHomeSave(item, 'Recorded correction while preserving original note history.');
+          } catch (e) {
+            setStatus('homeStatus', e.message || 'Could not record correction.', true);
+          } finally {
+            button.disabled = false;
+          }
         }
       );
     } else {
@@ -4509,7 +5515,7 @@ document.getElementById('homeDashboard')?.addEventListener('click', async event 
     try {
       const endpoint = isDone ? `/api/tasks/${taskId}/reopen` : `/api/tasks/${taskId}/complete`;
       await fetchJson(endpoint, {method: 'POST'}, 'Could not update task.');
-      await loadHomeDashboard();
+      await loadHomeDashboard({force: true});
     } catch (err) {
       setStatus('homeStatus', err.message || 'Could not update task.', true);
     }
@@ -4567,8 +5573,14 @@ document.getElementById('homeUpcomingLink')?.addEventListener('click', () => {
   loadTasks({quiet: true});
 });
 
-window.addEventListener('popstate', () => { if (location.hash === '#home' || !location.hash) loadHomeDashboard(); });
-window.addEventListener('hashchange', () => { if (location.hash === '#home' || !location.hash) loadHomeDashboard(); });
+window.addEventListener('popstate', () => {
+  if (location.hash === '#home' || !location.hash) loadHomeDashboard();
+  else homeLoadController?.abort();
+});
+window.addEventListener('hashchange', () => {
+  if (location.hash === '#home' || !location.hash) loadHomeDashboard();
+  else homeLoadController?.abort();
+});
 window.addEventListener('hashchange', async () => {
   if (location.hash !== '#tasks') return;
   let id = null;
@@ -4676,6 +5688,28 @@ document.getElementById('askTry')?.addEventListener('click', event => {
 });
 loadAskWelcome();
 
+function renderTaskRelChips(ctx) {
+  if (!ctx) return null;
+  const chips = [];
+  for (const proj of ctx.projects || []) chips.push([proj, 'project']);
+  for (const person of ctx.people || []) chips.push([person, 'person']);
+  for (const dep of ctx.dependencies || []) {
+    const suffix = dep.status === 'RESOLVED' ? ' · resolved' : dep.basis === 'inferred' ? ' · inferred' : '';
+    chips.push([`${dep.label}${suffix}`, dep.status === 'RESOLVED' ? 'resolved' : 'blocked']);
+  }
+  for (const com of ctx.commitments || []) chips.push([com.summary, 'commitment']);
+  if (!chips.length) return null;
+  const wrap = document.createElement('div');
+  wrap.className = 'task-rel-chips';
+  for (const [text, kind] of chips.slice(0, 6)) {
+    const span = document.createElement('span');
+    span.className = `rel-badge rel-badge-${kind}`;
+    span.textContent = text;
+    wrap.append(span);
+  }
+  return wrap;
+}
+
 const KIND_NAMES = {text: 'Note', url: 'Link', pdf: 'PDF', image: 'Image', voice: 'Voice'};
 
 function renderAskResponse(body, data) {
@@ -4695,6 +5729,9 @@ function askResponseHtml(data) {
   // The summary arrives as one string: the best match, then "Also related:" items.
   const [mainText, ...related] = String(data.answer || '').split(' Also related: ');
   const citations = data.citations || [];
+  const relationships = (data.relationships || []).slice(0, 5);
+  const engineNotice = data.engine && data.engine.notice
+    ? `<p class="ask-engine-notice" role="status">${esc(data.engine.notice)}</p>` : '';
 
   return `
     <div class="answer-meta">
@@ -4704,8 +5741,14 @@ function askResponseHtml(data) {
       ${data.scoped_item_id ? '<span class="answer-how">Only this item</span>' : ''}
     </div>
     <p class="answer-text">${esc(mainText)}</p>
+    ${engineNotice}
     ${data.safety_notice ? `<p class="mini-label" role="note">${esc(data.safety_notice)}</p>` : ''}
     ${data.outdated_notice ? `<p class="mini-label" role="note">${esc(data.outdated_notice)}</p>` : ''}
+    ${relationships.length ? `
+      <div class="ask-rels">
+        <span class="mini-label">Connected context</span>
+        <ul>${relationships.map(r => `<li><span>${esc(r.source_label)} → ${esc(r.target_label)}</span> <small>${esc(String(r.relation_type || '').toLowerCase().replaceAll('_', ' '))} · ${esc(String(r.status || '').toLowerCase())}${r.user_confirmed ? ' · confirmed' : r.basis === 'inferred' ? ' · inferred' : ''}</small></li>`).join('')}</ul>
+      </div>` : ''}
     ${related.length ? `
       <div class="answer-related">
         <span class="mini-label">Also related</span>
@@ -4809,7 +5852,9 @@ function chatAnswerHtml(a) {
     : cites[0].excerpt;
   const notices = [a.safety_notice, a.outdated_notice].filter(Boolean)
     .map(n => `<p class="mini-label chat-note" role="note">${esc(n)}</p>`).join('');
-  return `<p class="answer-text">${esc(text)}</p>${notices}
+  const engineNotice = a.engine && a.engine.notice
+    ? `<p class="ask-engine-notice" role="status">${esc(a.engine.notice)}</p>` : '';
+  return `<p class="answer-text">${esc(text)}</p>${engineNotice}${notices}
     ${cites.length ? `<details class="chat-src"><summary>${cites.length} source${cites.length > 1 ? 's' : ''}</summary>
       ${cites.map(c => `<button type="button" class="ghost conn-note chat-src-item" data-item="${Number(c.item_id)}"><span>${esc(c.title)}</span><small>${esc(friendlyDate(c.created_at))}${c.page ? ` · page ${c.page}` : ''}</small></button>`).join('')}
     </details>` : ''}`;
@@ -5281,8 +6326,12 @@ async function showAskEngine() {
   let info;
   try { info = await fetchJson('/api/privacy', undefined, 'privacy'); } catch { return; }
   const on = info.ai_configured && info.ai_enabled;
-  const name = info.ai_provider === 'claude' ? 'Claude' : info.ai_provider === 'openai' ? 'OpenAI' : info.ai_provider === 'gemini' ? 'Gemini' : 'AI';
-  foot.innerHTML = `<span class="ask-engine${on ? ' is-on' : ''}" title="${on ? 'A language model writes answers from your notes.' : 'No model is connected, so answers come from built-in search and rules. Connect one in Settings to use a model.'}"><i></i>${on ? `${esc(name)} answers` : 'Built-in answers'}</span> · Only from what you saved. It asks before changing anything.`;
+  const name = info.ai_provider === 'ollama' ? 'Phi-3 (local)' : info.ai_provider === 'claude' ? 'Claude' : info.ai_provider === 'openai' ? 'OpenAI' : info.ai_provider === 'gemini' ? 'Gemini' : 'AI';
+  const status = on ? `${esc(name)} answers` : info.ai_configured ? `${esc(name)} disabled · built-in answers` : 'Built-in answers';
+  const title = on ? 'A language model writes answers from your notes.' : info.ai_configured
+    ? `${name} is configured but AI answering is disabled; questions use built-in search and rules.`
+    : 'Every question uses built-in search and rules until a local or cloud AI provider is available.';
+  foot.innerHTML = `<span class="ask-engine${on ? ' is-on' : ''}" title="${esc(title)}"><i></i>${status}</span> · Only from what you saved. It asks before changing anything.`;
 }
 showAskEngine();
 
@@ -5293,7 +6342,7 @@ async function sendToAssistant(message) {
   const keptQuestion = keepMessage('user', message);
   try {
     const response = await fetch('/api/assistant', {
-      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({message, history})
+      method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({message, history, chat_id: currentChatId || null})
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.detail || 'Unable to answer that.');
@@ -5329,7 +6378,7 @@ async function askInbox(event) {
       {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(askScope ? {question, item_id: askScope.id} : {question})
+        body: JSON.stringify(askScope ? {question, item_id: askScope.id, chat_id: currentChatId || null} : {question, chat_id: currentChatId || null})
       },
       'Unable to answer from your inbox.'
     );
@@ -5408,6 +6457,8 @@ function renderFocusCard(item) {
     reason.textContent = why;
     body.append(reason);
   }
+  const relChips = renderTaskRelChips(item.relationship_context);
+  if (relChips) body.append(relChips);
 
   const time = document.createElement('span');
   time.className = 'fc-time';
@@ -6666,28 +7717,61 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape' && analysisLayer && !document.querySelector('.note-sheet, .pick-layer')) closeInboxAnalysis();
 });
 
-// Intelligent Capture real-time suggestion and date validation listener
-function wireIntelligentCapture() {
-  const noteArea = document.getElementById('noteText');
-  const suggEl = document.getElementById('captureContextSuggestion');
-  if (!noteArea || !suggEl) return;
+function wireContextualCaptureInput({
+  inputEl,
+  suggEl,
+  titleEl = null,
+  statusTargetId = 'noteStatus',
+  buttonId = 'addNoteButton',
+  defaultBtnLabel = 'Save note',
+  onDone = null,
+}) {
+  if (!inputEl || !suggEl || inputEl.dataset.contextWired) return;
+  inputEl.dataset.contextWired = '1';
   let analyzeTimer = null;
-  noteArea.addEventListener('input', () => {
+  let latestSeq = 0;
+
+  const getComposed = () => (titleEl ? composeNoteText(titleEl.value, inputEl.value) : (inputEl.value || '').trim());
+  const hideBanner = () => {
+    suggEl.hidden = true;
+    suggEl.innerHTML = '';
+  };
+
+  const applyRelation = async (parentId, textVal, {asCorrection = false, updateType = null, label = 'Updated ✓', msg = 'Updated note.'}) => {
+    const item = await attachNoteRelation(parentId, textVal, {asCorrection, updateType});
+    inputEl.value = '';
+    if (titleEl) titleEl.value = '';
+    delete inputEl.dataset.dismissedUpdateText;
+    hideBanner();
+    setStatus(statusTargetId, msg);
+    if (buttonId) flashButton(buttonId, label, defaultBtnLabel);
+    await loadNotes();
+    await loadLatestAnalysis();
+    if (typeof onDone === 'function') await onDone(item);
+    afterCapture(item);
+  };
+
+  const triggerAnalyze = () => {
     clearTimeout(analyzeTimer);
-    const val = (noteArea.value || '').trim();
+    const val = getComposed();
+    if (inputEl.dataset.dismissedUpdateText && inputEl.dataset.dismissedUpdateText !== val) {
+      delete inputEl.dataset.dismissedUpdateText;
+    }
     if (val.length < 5) {
-      suggEl.hidden = true;
-      suggEl.innerHTML = '';
+      hideBanner();
       return;
     }
     analyzeTimer = setTimeout(async () => {
+      const seq = ++latestSeq;
       try {
         const res = await fetchJson('/api/capture/analyze', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({text: val})
+          body: JSON.stringify({text: val, use_llm: false, is_typing: true})
         });
-        if (!res) return;
+        if (!res || seq !== latestSeq || getComposed() !== val) return;
+        const cat = res.assessment_category || res.decision || 'NEW_INFORMATION';
+
         if (res.is_invalid_date) {
           suggEl.hidden = false;
           suggEl.innerHTML = `
@@ -6695,67 +7779,262 @@ function wireIntelligentCapture() {
               <span>⚠️ ${esc(res.date_error_message || res.warning)}</span>
             </div>
           `;
-        } else if (res.decision === 'EXISTING_NOTE_UPDATE' && res.suggested_parent_id) {
+          return;
+        }
+
+        const dismissBtnHtml = '<button type="button" class="btn ghost sm js-ctx-dismiss">Save as new</button>';
+        const titleHtml = `<strong>${esc(res.suggested_parent_title || 'Existing note')}</strong>`;
+        const extraHtml = res.explanation ? `<span class="muted"> — ${esc(res.explanation)}</span>` : '';
+
+        if ((cat === 'EXISTING_INFORMATION_UPDATE' || cat === 'EXISTING_NOTE_UPDATE' || res.decision === 'EXISTING_NOTE_UPDATE') && res.suggested_parent_id) {
           suggEl.hidden = false;
           suggEl.innerHTML = `
             <div class="context-banner update-suggestion">
               <div class="context-msg">
                 <span class="context-badge">Update Suggestion</span>
-                <span>Does this belong to existing note: <strong>${esc(res.suggested_parent_title)}</strong>?</span>
+                <span>Does this update: ${titleHtml}?${extraHtml}</span>
               </div>
               <div class="context-actions">
-                <button type="button" class="btn primary sm" id="btnAttachUpdate">Add as update</button>
-                <button type="button" class="btn ghost sm" id="btnDismissContext">Save as new</button>
+                <button type="button" class="btn primary sm js-ctx-attach">Add as update</button>
+                ${dismissBtnHtml}
               </div>
             </div>
           `;
-          const btnAttach = document.getElementById('btnAttachUpdate');
-          const btnDismiss = document.getElementById('btnDismissContext');
-          if (btnAttach) {
-            btnAttach.onclick = async () => {
-              btnAttach.disabled = true;
-              btnAttach.textContent = 'Appending…';
-              try {
-                const item = await fetchJson(`/api/items?as_update_to=${res.suggested_parent_id}`, {
-                  method: 'POST',
-                  headers: {'Content-Type': 'application/json'},
-                  body: JSON.stringify({raw_text: val})
-                });
-                noteArea.value = '';
-                const titleInp = document.getElementById('noteTitle');
-                if (titleInp) titleInp.value = '';
-                suggEl.hidden = true;
-                suggEl.innerHTML = '';
-                setStatus('noteStatus', `Appended update to "${res.suggested_parent_title}".`);
-                flashButton('addNoteButton', 'Updated ✓', 'Save note');
-                await loadNotes();
-                await loadLatestAnalysis();
-                afterCapture(item);
-              } catch (err) {
-                setStatus('noteStatus', 'Failed to append update.', true);
-              }
-            };
-          }
-          if (btnDismiss) {
-            btnDismiss.onclick = () => {
-              suggEl.hidden = true;
-              suggEl.innerHTML = '';
-            };
-          }
+        } else if (cat === 'EXISTING_INFORMATION_CORRECTION' && res.suggested_parent_id) {
+          suggEl.hidden = false;
+          suggEl.innerHTML = `
+            <div class="context-banner correction-suggestion">
+              <div class="context-msg">
+                <span class="context-badge">Correction</span>
+                <span>Record correction on ${titleHtml}?${extraHtml}</span>
+              </div>
+              <div class="context-actions">
+                <button type="button" class="btn primary sm js-ctx-correct">Record correction</button>
+                ${dismissBtnHtml}
+              </div>
+            </div>
+          `;
+        } else if (cat === 'CONFLICTING_INFORMATION' && res.suggested_parent_id) {
+          suggEl.hidden = false;
+          suggEl.innerHTML = `
+            <div class="context-banner conflict-suggestion">
+              <div class="context-msg">
+                <span class="context-badge">Conflict Detected</span>
+                <span>Differs from ${titleHtml}${extraHtml}</span>
+              </div>
+              <div class="context-actions">
+                <button type="button" class="btn primary sm js-ctx-correct">Record correction</button>
+                <button type="button" class="btn secondary sm js-ctx-attach">Add as update</button>
+                ${dismissBtnHtml}
+              </div>
+            </div>
+          `;
+        } else if ((cat === 'AMBIGUOUS_INTENT' || res.decision === 'AMBIGUOUS_INTENT') && Array.isArray(res.candidate_items) && res.candidate_items.length > 1) {
+          const candBtns = res.candidate_items.slice(0, 3).map(c =>
+            `<button type="button" class="btn secondary sm js-ctx-cand" data-cid="${c.id}">↳ ${esc(c.title || c.snippet || ('Item ' + c.id))}</button>`
+          ).join('');
+          suggEl.hidden = false;
+          suggEl.innerHTML = `
+            <div class="context-banner update-suggestion">
+              <div class="context-msg">
+                <span class="context-badge">Multiple Matches</span>
+                <span>Choose which note receives this update:</span>
+              </div>
+              <div class="context-actions">
+                ${candBtns}
+                ${dismissBtnHtml}
+              </div>
+            </div>
+          `;
+        } else if (['EXACT_DUPLICATE', 'NEAR_DUPLICATE', 'SEMANTIC_DUPLICATE'].includes(cat) && res.suggested_parent_id) {
+          const dupTitle = cat === 'EXACT_DUPLICATE' ? 'Exact Duplicate' : (cat === 'SEMANTIC_DUPLICATE' ? 'Same Meaning' : 'Near Duplicate');
+          suggEl.hidden = false;
+          suggEl.innerHTML = `
+            <div class="context-banner duplicate-warning">
+              <div class="context-msg">
+                <span class="context-badge">${dupTitle}</span>
+                <span>Matches ${titleHtml}${extraHtml}</span>
+              </div>
+              <div class="context-actions">
+                <button type="button" class="btn secondary sm js-ctx-open" data-cid="${res.suggested_parent_id}">Open existing</button>
+                <button type="button" class="btn ghost sm js-ctx-hide">Dismiss</button>
+              </div>
+            </div>
+          `;
+        } else if (cat === 'POSSIBLE_TASK_DUPLICATE') {
+          suggEl.hidden = false;
+          suggEl.innerHTML = `
+            <div class="context-banner duplicate-warning">
+              <div class="context-msg">
+                <span class="context-badge">Similar Open Task</span>
+                <span>${esc(res.explanation || 'A matching open task already exists in Tasks.')}</span>
+              </div>
+              <div class="context-actions">
+                <button type="button" class="btn secondary sm js-ctx-tasks">View tasks</button>
+                <button type="button" class="btn ghost sm js-ctx-hide">Dismiss</button>
+              </div>
+            </div>
+          `;
         } else {
-          suggEl.hidden = true;
-          suggEl.innerHTML = '';
+          hideBanner();
+          return;
+        }
+
+        const btnAttach = suggEl.querySelector('.js-ctx-attach');
+        if (btnAttach && res.suggested_parent_id) {
+          btnAttach.onclick = async () => {
+            btnAttach.disabled = true;
+            btnAttach.textContent = 'Appending…';
+            try {
+              await applyRelation(res.suggested_parent_id, val, {
+                asCorrection: false,
+                updateType: res.suggested_update_type || (cat === 'CONFLICTING_INFORMATION' ? 'status_update' : null),
+                label: 'Updated ✓',
+                msg: `Appended update to "${res.suggested_parent_title || 'existing note'}".`,
+              });
+            } catch (_) {
+              btnAttach.disabled = false;
+              btnAttach.textContent = 'Add as update';
+              setStatus(statusTargetId, 'Failed to append update.', true);
+            }
+          };
+        }
+
+        const btnCorrect = suggEl.querySelector('.js-ctx-correct');
+        if (btnCorrect && res.suggested_parent_id) {
+          btnCorrect.onclick = async () => {
+            btnCorrect.disabled = true;
+            btnCorrect.textContent = 'Saving…';
+            try {
+              await applyRelation(res.suggested_parent_id, val, {
+                asCorrection: true,
+                updateType: cat === 'CONFLICTING_INFORMATION' ? 'conflict_resolution' : 'correction',
+                label: 'Corrected ✓',
+                msg: `Recorded correction on "${res.suggested_parent_title || 'existing note'}". Original note preserved.`,
+              });
+            } catch (_) {
+              btnCorrect.disabled = false;
+              btnCorrect.textContent = 'Record correction';
+              setStatus(statusTargetId, 'Failed to record correction.', true);
+            }
+          };
+        }
+
+        suggEl.querySelectorAll('.js-ctx-cand').forEach(btn => {
+          btn.onclick = async () => {
+            const cid = Number(btn.dataset.cid);
+            btn.disabled = true;
+            try {
+              await applyRelation(cid, val, {
+                asCorrection: false,
+                updateType: res.suggested_update_type || 'update',
+                label: 'Updated ✓',
+                msg: 'Appended contextual update to selected note.',
+              });
+            } catch (_) {
+              btn.disabled = false;
+              setStatus(statusTargetId, 'Failed to append update.', true);
+            }
+          };
+        });
+
+        const btnOpen = suggEl.querySelector('.js-ctx-open');
+        if (btnOpen) {
+          btnOpen.onclick = () => {
+            const cid = Number(btnOpen.dataset.cid);
+            hideBanner();
+            location.hash = '#library';
+            setTimeout(() => { if (typeof selectItem === 'function') selectItem(cid); }, 100);
+          };
+        }
+
+        const btnTasks = suggEl.querySelector('.js-ctx-tasks');
+        if (btnTasks) {
+          btnTasks.onclick = () => {
+            hideBanner();
+            location.hash = '#tasks';
+          };
+        }
+
+        const btnDismiss = suggEl.querySelector('.js-ctx-dismiss');
+        if (btnDismiss) {
+          btnDismiss.onclick = () => {
+            inputEl.dataset.dismissedUpdateText = val;
+            hideBanner();
+          };
+        }
+
+        const btnHide = suggEl.querySelector('.js-ctx-hide');
+        if (btnHide) {
+          btnHide.onclick = () => hideBanner();
         }
       } catch (_) {
         // Non-blocking background check
       }
     }, 350);
+  };
+
+  inputEl.addEventListener('input', triggerAnalyze);
+  if (titleEl) titleEl.addEventListener('input', triggerAnalyze);
+}
+
+// Intelligent Capture real-time suggestion and date validation listener
+function wireIntelligentCapture() {
+  wireContextualCaptureInput({
+    inputEl: document.getElementById('noteText'),
+    titleEl: document.getElementById('noteTitle'),
+    suggEl: document.getElementById('captureContextSuggestion'),
+    statusTargetId: 'noteStatus',
+    buttonId: 'addNoteButton',
+    defaultBtnLabel: 'Save note',
+  });
+  wireContextualCaptureInput({
+    inputEl: document.getElementById('homeCaptureText'),
+    suggEl: document.getElementById('homeContextSuggestion'),
+    statusTargetId: 'homeStatus',
+    buttonId: 'homeCaptureButton',
+    defaultBtnLabel: 'Save',
+    onDone: async () => {
+      if (typeof loadHomeDashboard === 'function') await loadHomeDashboard({force: true});
+    },
   });
 }
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', wireIntelligentCapture);
-} else {
-  wireIntelligentCapture();
+
+function wireSavedPlaces() {
+  const form = document.getElementById('savedPlaceForm');
+  const list = document.getElementById('savedPlacesList');
+  if (!form || !list || form.dataset.wired) return;
+  form.dataset.wired = 'true';
+  const render = async () => {
+    try {
+      const response = await fetch('/api/saved-places');
+      const places = response.ok ? (await response.json()).saved_places : [];
+      list.replaceChildren();
+      if (!places.length) { list.textContent = 'No saved places yet.'; return; }
+      places.slice(0, 3).forEach(place => {
+        const row = document.createElement('div'); row.className = 'saved-place-row';
+        const text = document.createElement('div');
+        const title = document.createElement('strong'); title.textContent = place.project;
+        const next = document.createElement('span'); next.textContent = place.next_action || place.current_objective || 'No next action saved.';
+        const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'ghost'; remove.textContent = 'Remove';
+        remove.onclick = async () => { await fetch(`/api/saved-places/${encodeURIComponent(place.id)}`, {method: 'DELETE'}); render(); };
+        text.append(title, next); row.append(text, remove); list.append(row);
+      });
+    } catch (_) { list.textContent = 'Could not load saved places.'; }
+  };
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    const project = document.getElementById('savedPlaceProject').value.trim();
+    const next_action = document.getElementById('savedPlaceNext').value.trim() || null;
+    const response = await fetch('/api/saved-places', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({project, next_action})});
+    if (response.ok) { form.reset(); render(); }
+  });
+  render();
 }
-window.addEventListener('hashchange', () => setTimeout(wireIntelligentCapture, 100));
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', () => { wireIntelligentCapture(); wireSavedPlaces(); });
+} else {
+  wireIntelligentCapture(); wireSavedPlaces();
+}
+window.addEventListener('hashchange', () => setTimeout(() => { wireIntelligentCapture(); wireSavedPlaces(); }, 100));
 

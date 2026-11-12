@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <!-- Original Life Inbox Cutie Patootie Companion: Teddy Holding a Star -->
+  <ellipse cx="60" cy="109" rx="29" ry="6" fill="#FDE68A" fill-opacity="0.35"/>
+  <circle cx="34" cy="29" r="13" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <circle cx="34" cy="30" r="6.8" fill="#FCD5E5"/>
+  <circle cx="86" cy="29" r="13" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <circle cx="86" cy="30" r="6.8" fill="#FCD5E5"/>
+  <ellipse cx="60" cy="82" rx="23" ry="22" fill="#DFA783" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="60" cy="84" rx="13.5" ry="14" fill="#FFF3EB"/>
+  <ellipse cx="44" cy="102" rx="10" ry="7.5" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="44" cy="102.5" rx="5.3" ry="3.8" fill="#FCD5E5"/>
+  <ellipse cx="76" cy="102" rx="10" ry="7.5" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="76" cy="102.5" rx="5.3" ry="3.8" fill="#FCD5E5"/>
+  <!-- Head -->
+  <ellipse cx="60" cy="46" rx="27" ry="23" fill="#E4B08D" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="60" cy="53" rx="11.5" ry="9" fill="#FFF5EE"/>
+  <ellipse cx="60" cy="50" rx="4.2" ry="3" fill="#6B4C5B"/>
+  <path d="M60 53V56M56 56C57.2 58 59 58 60 56.4C61 58 62.8 58 64 56" stroke="#6B4C5B" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="48" cy="43.5" r="3" fill="#4A3342"/>
+  <circle cx="49" cy="42.5" r="1" fill="#FFFFFF"/>
+  <circle cx="72" cy="43.5" r="3" fill="#4A3342"/>
+  <circle cx="73" cy="42.5" r="1" fill="#FFFFFF"/>
+  <ellipse cx="41" cy="50.5" rx="4.3" ry="2.5" fill="#FF9EBB" fill-opacity="0.68"/>
+  <ellipse cx="79" cy="50.5" rx="4.3" ry="2.5" fill="#FF9EBB" fill-opacity="0.68"/>
+  <!-- Glowing Star -->
+  <path d="M60 66L65.4 76.8L77.3 78.6L68.7 87L70.7 98.8L60 93.2L49.3 98.8L51.3 87L42.7 78.6L54.6 76.8L60 66Z" fill="#FFE066" stroke="#6B4C5B" stroke-width="2.4" stroke-linejoin="round"/>
+  <!-- Holding Paws -->
+  <circle cx="43" cy="80" r="7" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.4"/>
+  <circle cx="77" cy="80" r="7" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.4"/>
+  <!-- Sparkles -->
+  <path d="M21 56L22.5 59.5L26 61L22.5 62.5L21 66L19.5 62.5L16 61L19.5 59.5L21 56Z" fill="#B8EDE0"/>
+  <path d="M99 50L100.5 53.5L104 55L100.5 56.5L99 60L97.5 56.5L94 55L97.5 53.5L99 50Z" fill="#FFD166"/>
+</svg>

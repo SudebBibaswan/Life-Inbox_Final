@@ -24,6 +24,36 @@ CLAUDE_SYSTEM = "You are a precise assistant inside a personal notes app. Follow
 _CLAUDE_ENV_DROP = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
 _GEMINI_KEYS_BY_OWNER: dict[int, str] = {}
 _GEMINI_MODELS_BY_OWNER: dict[int, str] = {}
+_OLLAMA_PROBE: tuple[float, bool] = (0.0, False)
+
+
+def ollama_host() -> str:
+    return os.getenv("OLLAMA_HOST", "http://127.0.0.1:11434").rstrip("/")
+
+
+def ollama_model() -> str:
+    """Use the locally installed Phi-3 model unless an operator deliberately changes it."""
+    return os.getenv("OLLAMA_MODEL", "phi3").strip() or "phi3"
+
+
+def ollama_available() -> bool:
+    """Cheap, cached local probe so Ollama is preferred without slowing ordinary requests."""
+    global _OLLAMA_PROBE
+    if os.getenv("LIFE_INBOX_DISABLE_OLLAMA", "").strip().lower() in {"1", "true", "yes"}:
+        return False
+    now = time.monotonic()
+    checked_at, available_now = _OLLAMA_PROBE
+    if now - checked_at < 5:
+        return available_now
+    try:
+        import requests
+        payload = requests.get(f"{ollama_host()}/api/tags", timeout=0.35).json()
+        names = {str(row.get("name") or "").split(":", 1)[0] for row in payload.get("models", [])}
+        available_now = ollama_model().split(":", 1)[0] in names
+    except Exception:
+        available_now = False
+    _OLLAMA_PROBE = (now, available_now)
+    return available_now
 
 
 class GeminiNoTextError(Exception):
@@ -84,10 +114,15 @@ def has_session_gemini_key(owner_id: Optional[int] = None) -> bool:
 
 
 def provider() -> Optional[str]:
-    # A key explicitly connected in Settings takes priority for that owner.
+    selected = os.getenv("LIFE_INBOX_LLM", "").strip().lower()
+    # Ollama is the local default. An explicit selection can still force a
+    # cloud provider, but a saved Gemini key is otherwise the fallback.
+    if selected == "ollama" and ollama_available():
+        return "ollama"
+    if selected in {"", "ollama"} and ollama_available():
+        return "ollama"
     if has_session_gemini_key():
         return "gemini"
-    selected = os.getenv("LIFE_INBOX_LLM", "").strip().lower()
     if selected == "gemini" and os.getenv("GEMINI_API_KEY", "").strip():
         return "gemini"
     if selected == "openai" and os.getenv("OPENAI_API_KEY", "").strip():
@@ -116,6 +151,8 @@ def model_name(which: Optional[str] = None) -> str:
         return os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
     if which == "claude":
         return os.getenv("LIFE_INBOX_CLAUDE_MODEL", "haiku").strip() or "haiku"
+    if which == "ollama":
+        return ollama_model()
     return os.getenv("OPENAI_MODEL", "gpt-5-mini").strip() or "gpt-5-mini"
 
 
@@ -294,7 +331,46 @@ def complete(prompt: str, *, model: Optional[str] = None, timeout: float = 90) -
     if which == "claude":
         with provider_call("claude", model_name("claude")):
             return _claude(prompt, timeout=timeout)
+    if which == "ollama":
+        try:
+            return _ollama_generate(prompt, model=model, timeout=timeout)
+        except RuntimeError:
+            # Keep Gemini as a usable backup when it is configured. The local
+            # model remains first choice and no API key is required for it.
+            if gemini_key():
+                return _gemini_generate(gemini_key(), prompt)
+            raise
     raise RuntimeError("No language model is set up")
+
+
+def _ollama_generate(prompt: str, *, model: Optional[str] = None, timeout: float = 90) -> str:
+    """Call Ollama's local, non-streaming generate endpoint without external credentials."""
+    import requests
+
+    chosen = model or model_name("ollama")
+    try:
+        with provider_call("ollama", chosen, "completion") as usage:
+            try:
+                max_tokens = max(64, min(1024, int(os.getenv("LIFE_INBOX_OLLAMA_MAX_TOKENS", "320"))))
+            except ValueError:
+                max_tokens = 320
+            response = requests.post(
+                f"{ollama_host()}/api/generate",
+                json={"model": chosen, "prompt": prompt, "stream": False,
+                      "options": {"temperature": 0.2, "num_predict": max_tokens}},
+                timeout=(2, timeout),
+            )
+            payload = response.json() if response.content else {}
+            if isinstance(payload, dict):
+                usage["input_tokens"] = int(payload.get("prompt_eval_count") or 0)
+                usage["output_tokens"] = int(payload.get("eval_count") or 0)
+                usage["total_tokens"] = usage["input_tokens"] + usage["output_tokens"]
+            response.raise_for_status()
+    except requests.RequestException as exc:
+        raise RuntimeError("Ollama is not available. Start Ollama and ensure the selected model is installed.") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("response"), str) or not payload["response"].strip():
+        raise RuntimeError("Ollama returned no usable text.")
+    return payload["response"].strip()
 
 
 def embed(texts: list[str], *, model: Optional[str] = None) -> list[list[float]]:
