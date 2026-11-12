@@ -155,7 +155,7 @@
   const base = [
     { label: 'New note', hint: 'N', icon: I.plus, run: go('capture', function () { document.getElementById('noteTitle').focus(); }) },
     { label: 'Ask your inbox', hint: '/', icon: I.chat, run: go('ask', function () { document.getElementById('askQuestion').focus(); }) },
-    { label: 'Go to Capture', icon: I.plus, run: go('capture') },
+    { label: 'Go to Home', icon: I.plus, run: go('capture') },
     { label: 'Go to Library', icon: I.list, run: go('library') },
     { label: 'Go to Organize', icon: I.spark, run: go('organize') },
     { label: 'Go to Today', icon: I.clock, run: go('today') },

@@ -12,7 +12,7 @@
 
   // The page is drawn at 90% on large screens (CSS zoom); measured pixels have to be mapped back
   function zf() { const z = parseFloat(getComputedStyle(document.documentElement).zoom); return z > 0 ? z : 1; }
-  const VIEWS = ['capture', 'library', 'ask', 'organize', 'today', 'tasks', 'overview', 'settings'];
+  const VIEWS = ['capture', 'library', 'ask', 'organize', 'today', 'tasks', 'overview', 'settings', 'calendar'];
   const views = document.querySelectorAll('.view');
   const links = document.querySelectorAll('#nav a');
 
@@ -51,7 +51,7 @@
     return VIEWS.includes(name) ? name : 'capture';
   }
 
-  const TITLES = { overview: 'Overview', capture: 'Capture', library: 'Library', ask: 'Ask', organize: 'Organize', today: 'Today', tasks: 'Tasks', settings: 'Settings' };
+  const TITLES = { overview: 'Overview', capture: 'Home', library: 'Library', ask: 'Ask', organize: 'Organize', today: 'Today', tasks: 'Tasks', settings: 'Settings', calendar: 'Calendar' };
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let firstView = true;
 
@@ -75,6 +75,8 @@
       if (active) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     });
+    const calLink = document.getElementById('calendarIconLink');
+    if (calLink) { calLink.classList.toggle('is-active', name === 'calendar'); if (name === 'calendar') calLink.setAttribute('aria-current', 'page'); else calLink.removeAttribute('aria-current'); }
     moveNavIndicator();
     window.scrollTo({ top: 0, behavior: 'instant' });
     document.title = (TITLES[name] || 'Life Inbox') + ' \u00b7 Life Inbox';
@@ -296,7 +298,7 @@
   (function () {
     const h1 = document.getElementById('t-capture');
     const root = document.documentElement;
-    if (!h1) return;
+    if (!h1 || h1.hasAttribute('data-swap')) return;
     if (!root.classList.contains('hero-intro')) return;
     h1.setAttribute('aria-label', h1.textContent.trim());
     const originalHtml = h1.innerHTML;  // put back when typing is done, so "mind?" is one word again and its colour flows
@@ -354,11 +356,27 @@
   // Account popover
   const accountToggle = document.getElementById('accountToggle');
   const accountPop = document.getElementById('accountPop');
+  // The profile is a real popup: a centred dialog over a dimmed, blurred page. It lives on <body> (the top bar has a
+  // transform, which would make a "fixed" popup position itself against the bar instead of the screen).
+  const accountBackdrop = document.createElement('div');
+  accountBackdrop.className = 'account-backdrop';
+  accountBackdrop.hidden = true;
+  document.body.append(accountBackdrop, accountPop);
+  accountPop.setAttribute('role', 'dialog');
+  accountPop.setAttribute('aria-modal', 'true');
+  accountPop.setAttribute('aria-label', 'Your profile');
+  accountPop.tabIndex = -1;
   function setPop(open) {
     accountPop.hidden = !open;
+    accountBackdrop.hidden = !open;
     accountToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (open) document.dispatchEvent(new CustomEvent('popup:open', {detail: 'account'}));  // one menu at a time
+    if (open) {
+      document.dispatchEvent(new CustomEvent('popup:open', {detail: 'account'}));  // one menu at a time
+      accountPop.scrollTop = 0;
+      accountPop.focus({preventScroll: true});
+    }
   }
+  document.getElementById('accountClose').addEventListener('click', function () { setPop(false); accountToggle.focus(); });
   document.addEventListener('popup:open', function (e) { if (e.detail !== 'account' && !accountPop.hidden) setPop(false); });
   accountToggle.addEventListener('click', function (e) { e.stopPropagation(); setPop(accountPop.hidden); });
   document.addEventListener('click', function (e) {

@@ -1836,3 +1836,141 @@ html[data-workspace-theme="cosmic"] .cosmic-stars-near { opacity: 0.9; animation
 }
 /* while the page is moving, the stars hold still so every frame goes to scrolling */
 html.is-scrolling[data-workspace-theme="cosmic"] :is(.cosmic-stars-far, .cosmic-stars-mid, .cosmic-stars-near) { animation-play-state: paused; }
+
+/* ======================================================================
+   Home, matched to the Classic design: a light from above, a glass composer sitting in a glow.
+   Cosmic gets a drifting nebula; Cutie gets a pink-peach glow with twinkling sparkles.
+   ====================================================================== */
+html[data-workspace-theme="cosmic"] #view-capture::before, html[data-workspace-theme="cutie"] #view-capture::before,
+html[data-workspace-theme="cosmic"] #view-capture::after, html[data-workspace-theme="cutie"] #view-capture::after {
+  content: ""; display: block; position: absolute; z-index: -1; pointer-events: none; border-radius: 0; filter: none; margin: 0; right: auto;
+  left: 50%; top: -150px; width: min(1560px, 100vw); height: 760px; translate: -50% 0;
+}
+/* ---- Cosmic: nebula ---- */
+html[data-workspace-theme="cosmic"] #view-capture::before {
+  background:
+    radial-gradient(ellipse 50% 44% at 50% 0%, rgba(108, 130, 255, 0.36), rgba(70, 118, 240, 0.12) 56%, transparent 80%),
+    radial-gradient(ellipse 30% 26% at 22% 54%, rgba(40, 200, 255, 0.14), transparent 70%),
+    radial-gradient(ellipse 30% 26% at 80% 44%, rgba(176, 100, 255, 0.16), transparent 70%);
+  animation: nebulaDrift 28s ease-in-out infinite alternate;
+}
+html[data-workspace-theme="cosmic"] #view-capture::after { display: none; }
+@keyframes nebulaDrift { from { transform: translate3d(-28px, 0, 0) scale(1); } to { transform: translate3d(28px, 10px, 0) scale(1.05); } }
+html[data-workspace-theme="cosmic"] #view-capture { position: relative; isolation: isolate; }
+html[data-workspace-theme="cosmic"] #view-capture .composer {
+  background: linear-gradient(180deg, rgba(140, 160, 255, 0.09), rgba(120, 140, 255, 0.025) 62%); border-color: rgba(170, 182, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 0 0 1px rgba(255, 255, 255, 0.03), 0 54px 110px -54px rgba(86, 112, 255, 0.72), 0 24px 44px -28px rgba(0, 0, 0, 0.7);
+}
+html[data-workspace-theme="cosmic"] #view-capture .composer:focus-within {
+  border-color: rgba(120, 220, 255, 0.5);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 1px rgba(120, 210, 255, 0.2), 0 54px 110px -48px rgba(70, 170, 255, 0.78), 0 24px 44px -28px rgba(0, 0, 0, 0.7);
+}
+/* ---- Cutie: pink-peach glow + sparkles ---- */
+html[data-workspace-theme="cutie"] #view-capture { position: relative; isolation: isolate; }
+html[data-workspace-theme="cutie"] #view-capture::before {
+  background:
+    radial-gradient(ellipse 50% 44% at 50% 0%, rgba(255, 150, 200, 0.42), rgba(255, 190, 150, 0.16) 56%, transparent 80%),
+    radial-gradient(ellipse 28% 24% at 20% 56%, rgba(150, 205, 255, 0.24), transparent 70%),
+    radial-gradient(ellipse 28% 24% at 82% 46%, rgba(255, 215, 150, 0.26), transparent 70%);
+}
+html[data-workspace-theme="cutie"] #view-capture::after {
+  background-image:
+    radial-gradient(circle at 14% 22%, #ff9fcb 0 2.4px, transparent 3.4px), radial-gradient(circle at 30% 12%, #ffd98a 0 2px, transparent 3px),
+    radial-gradient(circle at 70% 16%, #9fd0ff 0 2.4px, transparent 3.4px), radial-gradient(circle at 86% 28%, #ff9fcb 0 2px, transparent 3px),
+    radial-gradient(circle at 8% 40%, #c9b3ff 0 1.8px, transparent 2.8px), radial-gradient(circle at 93% 12%, #ffd98a 0 2.2px, transparent 3.2px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 45%, transparent 62%); mask-image: linear-gradient(to bottom, #000 0, #000 45%, transparent 62%);
+  animation: sparkle 3.6s ease-in-out infinite alternate;
+}
+@keyframes sparkle { from { opacity: 0.25; } to { opacity: 0.95; } }
+html[data-workspace-theme="cutie"] #view-capture .composer {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 249, 252, 0.9)); border-color: rgba(255, 138, 190, 0.4);
+  box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(255, 138, 190, 0.1), 0 52px 96px -50px rgba(255, 110, 175, 0.55), 0 20px 36px -26px rgba(180, 70, 130, 0.25);
+}
+html[data-workspace-theme="cutie"] #view-capture .composer:focus-within {
+  border-color: rgba(255, 110, 175, 0.7); box-shadow: inset 0 1px 0 #fff, 0 0 0 3px rgba(255, 110, 175, 0.16), 0 52px 96px -46px rgba(255, 100, 170, 0.68), 0 20px 36px -26px rgba(180, 70, 130, 0.25);
+}
+@media (prefers-reduced-motion: reduce) { html[data-workspace-theme="cosmic"] #view-capture::before, html[data-workspace-theme="cutie"] #view-capture::after { animation: none; } }
+
+/* ======================================================================
+   Whole-site richness for Cosmic and Cutie (these sit on top of the earlier calm passes)
+   ====================================================================== */
+/* ---- Cosmic: deep space with colour in it, glass panels, a rim of light on the nav ---- */
+html[data-workspace-theme="cosmic"] body {
+  background-color: #060b1d;
+  background-image:
+    radial-gradient(ellipse 100% 70% at 50% -14%, rgba(98, 112, 255, 0.3), transparent 62%),
+    radial-gradient(ellipse 70% 56% at 0% 40%, rgba(34, 190, 255, 0.12), transparent 64%),
+    radial-gradient(ellipse 70% 56% at 104% 62%, rgba(170, 96, 255, 0.17), transparent 64%),
+    radial-gradient(ellipse 84% 60% at 50% 114%, rgba(70, 50, 170, 0.28), transparent 60%),
+    linear-gradient(180deg, #050a1a 0%, #070d24 58%, #0a1130 100%);
+  background-attachment: fixed;
+}
+html[data-workspace-theme="cosmic"] :is(.home-card, .home-stat, .panel, .set-card, .cluster, .ins-card, .insight, .source, .home-insight-card, .home-quick-card, .parking-card, .note, .task, .topic) {
+  background-color: #0e1426;
+  background-image: linear-gradient(180deg, rgba(150, 166, 255, 0.075), rgba(120, 140, 255, 0.015) 70%);
+  border-color: rgba(170, 182, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 18px 40px -26px rgba(60, 90, 255, 0.45), 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+html[data-workspace-theme="cosmic"] .nav { background: linear-gradient(180deg, rgba(150, 166, 255, 0.1), rgba(120, 140, 255, 0.03)); box-shadow: inset 0 0 0 1px rgba(170, 182, 255, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 16px 40px -18px rgba(70, 110, 255, 0.55); }
+html[data-workspace-theme="cosmic"] .nav-indicator { background: linear-gradient(180deg, rgba(130, 150, 255, 0.32), rgba(100, 120, 255, 0.14)); box-shadow: inset 0 0 0 1px rgba(150, 200, 255, 0.34), 0 8px 22px -10px rgba(90, 140, 255, 0.7); }
+/* ---- Cutie: a blush-and-sky mesh, white glass panels with a pink glow ---- */
+html[data-workspace-theme="cutie"] body {
+  background-color: #fff3f8;
+  background-image:
+    radial-gradient(ellipse 90% 56% at 50% -10%, rgba(255, 160, 205, 0.4), transparent 62%),
+    radial-gradient(ellipse 60% 50% at 0% 36%, rgba(190, 205, 255, 0.4), transparent 62%),
+    radial-gradient(ellipse 60% 50% at 104% 58%, rgba(255, 215, 170, 0.38), transparent 62%),
+    radial-gradient(ellipse 70% 50% at 50% 112%, rgba(255, 180, 215, 0.3), transparent 60%),
+    linear-gradient(180deg, #fff3f8 0%, #fff8f4 55%, #f6f1ff 100%);
+  background-attachment: fixed;
+}
+html[data-workspace-theme="cutie"] :is(.home-card, .home-stat, .panel, .set-card, .cluster, .ins-card, .insight, .source, .home-insight-card, .home-quick-card, .parking-card, .note, .task, .topic) {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(255, 248, 252, 0.9));
+  border-color: rgba(255, 138, 190, 0.28);
+  box-shadow: inset 0 1px 0 #fff, 0 20px 38px -24px rgba(255, 110, 175, 0.5), 0 2px 6px rgba(190, 80, 140, 0.08);
+}
+html[data-workspace-theme="cutie"] .nav { background: rgba(255, 255, 255, 0.82); box-shadow: inset 0 0 0 1px rgba(255, 138, 190, 0.3), 0 16px 36px -16px rgba(255, 110, 175, 0.55); }
+html[data-workspace-theme="cutie"] .nav-indicator { background: linear-gradient(180deg, #ffffff, #ffe9f3); box-shadow: 0 6px 16px -8px rgba(255, 100, 170, 0.6), inset 0 0 0 1px rgba(255, 120, 180, 0.34); }
+
+/* ======================================================================
+   Cutie, lighter: the page itself is near-white. Pink lives in the details (edges, small glows, type, mascots),
+   not across the whole background.
+   ====================================================================== */
+html[data-workspace-theme="cutie"] body {
+  background-color: #fffcfd;
+  background-image:
+    radial-gradient(ellipse 70% 40% at 50% -12%, rgba(255, 190, 222, 0.2), transparent 64%),
+    linear-gradient(180deg, #fffcfd 0%, #fffdfc 55%, #fcfbff 100%);
+  background-attachment: fixed;
+}
+html[data-workspace-theme="cutie"] #view-capture::before {
+  background: radial-gradient(ellipse 46% 36% at 50% 0%, rgba(255, 170, 210, 0.2), rgba(255, 200, 170, 0.07) 58%, transparent 80%);
+}
+html[data-workspace-theme="cutie"] #view-capture::after { opacity: 0.8; }
+html[data-workspace-theme="cutie"] #view-capture .composer {
+  border-color: rgba(255, 138, 190, 0.26);
+  box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(190, 80, 140, 0.06), 0 30px 64px -38px rgba(255, 110, 175, 0.34), 0 14px 28px -22px rgba(180, 70, 130, 0.16);
+}
+html[data-workspace-theme="cutie"] :is(.home-card, .home-stat, .panel, .set-card, .cluster, .ins-card, .insight, .source, .home-insight-card, .home-quick-card, .parking-card, .note, .task, .topic) {
+  border-color: rgba(255, 138, 190, 0.2);
+  box-shadow: inset 0 1px 0 #fff, 0 12px 28px -20px rgba(255, 110, 175, 0.32), 0 1px 3px rgba(190, 80, 140, 0.06);
+}
+html[data-workspace-theme="cutie"] .nav { box-shadow: inset 0 0 0 1px rgba(255, 138, 190, 0.22), 0 12px 28px -16px rgba(255, 110, 175, 0.34); }
+html[data-workspace-theme="cutie"] .orbs { opacity: 0.12; }
+
+/* ======================================================================
+   Overview buttons in Cosmic and Cutie: the same soft tinted glass as the other themes, in their own accent.
+   (These themes had their own solid fills, so this repeats their selectors, later, with !important.)
+   ====================================================================== */
+html[data-workspace-theme="cosmic"] :is(.home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta, #homeCaptureButton, .home-quick-card button[type="submit"], #focusStart, .focus-capsule-card .home-capture-cta, .focus-this-task),
+html[data-workspace-theme="cutie"] :is(.home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta, #homeCaptureButton, .home-quick-card button[type="submit"], #focusStart, .focus-capsule-card .home-capture-cta, .focus-this-task) {
+  background: color-mix(in srgb, var(--accent-strong) 16%, transparent) !important; background-image: none !important;
+  color: var(--accent) !important; border: 0 !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-strong) 40%, transparent) !important;
+}
+html[data-workspace-theme="cosmic"] :is(.home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta, #homeCaptureButton, .home-quick-card button[type="submit"], #focusStart, .focus-capsule-card .home-capture-cta, .focus-this-task):hover:not(:disabled),
+html[data-workspace-theme="cutie"] :is(.home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta, #homeCaptureButton, .home-quick-card button[type="submit"], #focusStart, .focus-capsule-card .home-capture-cta, .focus-this-task):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-strong) 28%, transparent) !important; background-image: none !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-strong) 64%, transparent), 0 10px 22px -14px var(--accent-strong) !important;
+}
+html[data-workspace-theme="cutie"] :is(.home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta, #homeCaptureButton, .home-quick-card button[type="submit"], #focusStart, .focus-capsule-card .home-capture-cta, .focus-this-task) { color: color-mix(in srgb, var(--accent-strong) 85%, #000) !important; }

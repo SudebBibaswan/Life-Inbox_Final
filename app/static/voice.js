@@ -4,7 +4,8 @@
 //   session.cancel() -> stop and throw the recording away (resolves with null)
 //   session.result   -> the same promise, for whoever waits on it
 // The server turns speech into text when it can (Whisper on this computer: every browser, voice stays here).
-// Otherwise the browser's own speech recognition is used. Listening never stops on a pause; you decide.
+// Otherwise the browser's own speech recognition is used. By default listening never stops on a pause (you decide);
+// pass silenceMs to have it finish by itself after that long a pause.
 (function () {
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const canRecord = Boolean(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
@@ -32,7 +33,7 @@
     if (ctx) { analyser = ctx.createAnalyser(); analyser.fftSize = 1024; ctx.createMediaStreamSource(stream).connect(analyser); }
     const buffer = new Uint8Array(analyser ? analyser.fftSize : 0);
     const started = performance.now();
-    let smooth = 0, heard = false, raf = 0, cancelled = false, finished = false;
+    let smooth = 0, heard = false, raf = 0, cancelled = false, finished = false, lastVoice = 0;
     let resolve;
     const result = new Promise(r => { resolve = r; });
     const release = () => { cancelAnimationFrame(raf); stream.getTracks().forEach(t => t.stop()); try { ctx && ctx.close(); } catch { /* closed */ } };
@@ -62,7 +63,10 @@
         const rms = Math.sqrt(sum / buffer.length);
         smooth = smooth * 0.7 + Math.min(1, rms * 7) * 0.3;  // eased, so the bars glide instead of flicker
         if (rms > 0.03) heard = true;
+        if (rms > 0.022) lastVoice = now;                        // the last moment there was real sound
         opts.onLevel && opts.onLevel(smooth, heard);
+        // a short pause after you have spoken means you are done (opts.silenceMs), so nobody has to press Done
+        if (opts.silenceMs && heard && lastVoice && now - lastVoice > opts.silenceMs && now - started > 900) return stop(false);
       }
       opts.onTime && opts.onTime(now - started, heard);
       if (now - started > MAX_MS) return stop(false);
@@ -83,7 +87,7 @@
     const r = new Recognition();
     r.lang = 'en-IN';  // Indian English, which also catches Hinglish
     r.interimResults = true;
-    r.continuous = true;  // pauses do not end it; done() does
+    r.continuous = !opts.silenceMs;  // by default pauses do not end it and done() does; with silenceMs a pause ends it
     let finalText = '', cancelled = false, finished = false, resolve;
     const result = new Promise(res => { resolve = res; });
     const started = performance.now();

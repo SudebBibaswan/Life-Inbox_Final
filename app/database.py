@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import uuid
 from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -621,6 +622,12 @@ class TaskRecord(Base):
     owner_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     created_at = Column(Text, nullable=False)
     updated_at = Column(Text, nullable=False)
+    # Calendar scheduling (migration 0039): a task may span days and may have a time of day.
+    due_end_on = Column(Text, nullable=True)
+    start_time = Column(Text, nullable=True)
+    end_time = Column(Text, nullable=True)
+    category = Column(Text, nullable=True)
+    description = Column(Text, nullable=True)
 
 
 class FocusSessionRecord(Base):
@@ -1776,6 +1783,8 @@ def list_home_tasks() -> list[dict]:
                 "snoozed_until": task.snoozed_until, "status": task.status,
                 "source_item_ids": source_map[task.id], "created_at": task.created_at,
                 "updated_at": task.updated_at,
+                "due_end_on": task.due_end_on, "start_time": task.start_time, "end_time": task.end_time,
+                "category": task.category, "reminder_at": task.reminder_at,
             })
         return result
 
@@ -3358,6 +3367,11 @@ def _task_to_dict(session, task: TaskRecord) -> dict:
         "timing_timezone": task.timing_timezone,
         "snoozed_until": task.snoozed_until,
         "reminder_at": task.reminder_at,
+        "due_end_on": task.due_end_on,
+        "start_time": task.start_time,
+        "end_time": task.end_time,
+        "category": task.category,
+        "description": task.description,
         "status": task.status,
         "source_item_ids": list(source_item_ids),
         "sources": _source_labels(session, task.owner_user_id, list(source_item_ids)),
@@ -3859,6 +3873,13 @@ def get_attention_board(task_records: Optional[list[dict]] = None) -> dict:
         board[bucket].append(entry)
         if entry["needs_confirmation"]:
             board["needs_confirmation"].append(entry)
+    # Order that reads like a day: what is next comes first. Timed tasks by clock time, then by priority.
+    rank = {"High": 0, "Medium": 1, "Low": 2}
+    clock = lambda e: e.get("start_time") or "99:99"
+    when = lambda e: e.get("normalized_due_on") or "9999-99-99"
+    board["today"].sort(key=lambda e: (clock(e), rank.get(e.get("priority"), 9), e["id"]))
+    board["upcoming"].sort(key=lambda e: (when(e), clock(e), rank.get(e.get("priority"), 9), e["id"]))
+    board["overdue"].sort(key=lambda e: (when(e), rank.get(e.get("priority"), 9), e["id"]))
     return board
 
 
@@ -3889,6 +3910,25 @@ def get_daily_briefing(board: Optional[dict] = None) -> dict:
                 "reason": ", ".join(reason) or "on your attention list",
             }
         )
+    # The heaviest day in the next two weeks (a multi-day task counts on every day it covers).
+    busiest = None
+    try:
+        start = date.fromisoformat(board["reference_date"])
+        horizon = start + timedelta(days=14)
+        load: dict[date, int] = {}
+        for entry in board["today"] + board["upcoming"]:
+            first = date.fromisoformat(entry.get("normalized_due_on") or entry["due_on"])
+            last = date.fromisoformat(entry["due_end_on"]) if entry.get("due_end_on") else first
+            day = max(first, start)
+            while day <= min(last, horizon):
+                load[day] = load.get(day, 0) + 1
+                day += timedelta(days=1)
+        if load:
+            top_day, top_count = max(load.items(), key=lambda kv: (kv[1], -kv[0].toordinal()))
+            if top_count >= 3:
+                busiest = {"date": top_day.isoformat(), "count": top_count, "label": f"{top_day:%a} {top_day.day} {top_day:%b}"}
+    except (KeyError, TypeError, ValueError):
+        busiest = None
     return {
         "reference_date": board["reference_date"],
         "counts": {
@@ -3901,9 +3941,11 @@ def get_daily_briefing(board: Optional[dict] = None) -> dict:
         },
         "focus": focus[:10],
         "priority_suggestions": suggestions,
+        "busiest_day": busiest,
         "summary": (
             f"{len(board['overdue'])} overdue, {len(board['today'])} due today, "
             f"{len(board['upcoming'])} upcoming."
+            + (f" Busiest day ahead: {busiest['label']} with {busiest['count']} tasks." if busiest else "")
         ),
     }
 
@@ -5050,3 +5092,124 @@ from app.services.ai_cache import install_cache_invalidation_hooks as _install_c
 import sys as _classification_sys
 _install_classification_hooks(SessionLocal, _classification_sys.modules[__name__])
 _install_cache_hooks()
+
+
+# ---------------------------------------------------------------------------
+# Calendar: manual create / edit / range reads. These work on the same TaskRecord rows the
+# Tasks page lists, always scoped to the current owner.
+# ---------------------------------------------------------------------------
+
+CALENDAR_STATUSES = (TASK_OPEN, TASK_COMPLETED)
+CALENDAR_MAX_DAYS = 400
+_SCHEDULE_FIELDS = ("due_on", "due_end_on", "start_time", "end_time")
+
+
+def _check_schedule(due_on, due_end_on, start_time, end_time) -> None:
+    """The one rulebook for a task's schedule. Raises ValueError with a message a person can read."""
+    if not due_on and (due_end_on or start_time or end_time):
+        raise ValueError("Pick a day before setting an end day or a time.")
+    if end_time and not start_time:
+        raise ValueError("Add a start time before an end time.")
+    if due_end_on and due_on and due_end_on < due_on:
+        raise ValueError("The end day cannot be before the start day.")
+    if start_time and end_time and (due_end_on in (None, due_on)) and end_time <= start_time:
+        raise ValueError("The end time must be after the start time.")
+
+
+def create_scheduled_task(*, text, priority, due_on, due_end_on, start_time, end_time, category, description, reminder_at) -> dict:
+    _check_schedule(due_on, due_end_on, start_time, end_time)
+    owner_id = require_owner_id()
+    now = datetime.now(timezone.utc).isoformat()
+    with SessionLocal() as session:
+        task = TaskRecord(
+            text=text,
+            priority=priority,
+            timing_text=due_on,
+            ai_timing_text=None,
+            timing_confirmed=1 if due_on else 0,
+            due_on=due_on,
+            due_confidence="high" if due_on else None,
+            timing_anchor=_today_iso(),
+            timing_timezone=_timing_timezone_name(),
+            reminder_at=reminder_at,
+            due_end_on=due_end_on if due_end_on != due_on else None,
+            start_time=start_time,
+            end_time=end_time,
+            category=category,
+            description=description,
+            status=TASK_OPEN,
+            dedup_key=f"manual:{owner_id}:{uuid.uuid4().hex}",
+            owner_user_id=owner_id,
+            created_at=now,
+            updated_at=now,
+        )
+        session.add(task)
+        session.commit()
+        return _task_to_dict(session, task)
+
+
+def update_scheduled_task(task_id: int, changes: dict) -> Optional[dict]:
+    """Apply only the fields the caller sent. Returns None when the task is not this owner's."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        task = _owned_task(session, task_id, owner_id)
+        if task is None or task.status not in TASK_STATUSES:
+            return None
+        merged = {name: getattr(task, name) for name in _SCHEDULE_FIELDS}
+        merged.update({name: changes[name] for name in _SCHEDULE_FIELDS if name in changes})
+        if "due_on" in changes and not changes["due_on"]:
+            merged.update(due_on=None, due_end_on=None, start_time=None, end_time=None)
+        elif "due_on" in changes and changes["due_on"] != task.due_on and "due_end_on" not in changes and task.due_end_on and task.due_on:
+            # Moving a multi-day task keeps its length.
+            span = (date.fromisoformat(task.due_end_on) - date.fromisoformat(task.due_on)).days
+            merged["due_end_on"] = (date.fromisoformat(changes["due_on"]) + timedelta(days=span)).isoformat()
+        if merged["due_end_on"] == merged["due_on"]:
+            merged["due_end_on"] = None
+        _check_schedule(**merged)
+        for name in _SCHEDULE_FIELDS:
+            setattr(task, name, merged[name])
+        if "due_on" in changes:
+            if merged["due_on"]:
+                task.timing_text = merged["due_on"]
+                task.due_confidence = "high"
+                task.timing_confirmed = 1
+                task.timing_anchor = _today_iso()
+                task.timing_timezone = _timing_timezone_name()
+            else:
+                task.timing_text = None
+                task.due_confidence = None
+                task.timing_confirmed = 0
+            task.snoozed_until = None
+        for name in ("text", "priority", "category", "description", "reminder_at"):
+            if name in changes:
+                setattr(task, name, changes[name])
+        task.updated_at = datetime.now(timezone.utc).isoformat()
+        session.commit()
+        return _task_to_dict(session, task)
+
+
+def list_calendar_tasks(start: str, end: str) -> dict:
+    """Open and completed tasks that touch [start, end], plus every category this owner uses."""
+    owner_id = require_owner_id()
+    with SessionLocal() as session:
+        last_day = func.coalesce(TaskRecord.due_end_on, TaskRecord.due_on)
+        rows = session.scalars(
+            select(TaskRecord)
+            .where(
+                TaskRecord.owner_user_id == owner_id,
+                TaskRecord.status.in_(CALENDAR_STATUSES),
+                TaskRecord.due_on.is_not(None),
+                TaskRecord.due_on <= end,
+                last_day >= start,
+            )
+            .order_by(TaskRecord.due_on.asc(), TaskRecord.start_time.asc(), TaskRecord.id.asc())
+        ).all()
+        categories = session.scalars(
+            select(TaskRecord.category)
+            .where(TaskRecord.owner_user_id == owner_id, TaskRecord.category.is_not(None), TaskRecord.category != "")
+            .distinct()
+        ).all()
+        return {
+            "tasks": [_task_to_dict(session, task) for task in rows],
+            "categories": sorted(set(categories), key=str.lower),
+        }

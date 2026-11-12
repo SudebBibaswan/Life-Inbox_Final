@@ -93,6 +93,11 @@ from app.database import (
     list_notes_from_db,
     list_relations_from_db,
     list_tasks_from_db,
+    list_calendar_tasks,
+    create_scheduled_task,
+    update_scheduled_task,
+    delete_task_from_db,
+    CALENDAR_MAX_DAYS,
     list_topics_from_db,
     mark_item_processing,
     save_calendar_receipt,
@@ -171,6 +176,8 @@ from app.schemas import (
     Task,
     TaskListStatus,
     TaskReminderRequest,
+    TaskCreateRequest,
+    TaskUpdateRequest,
     CaptureTaskRequest,
     ProposalDecision,
     AlertsRead,
@@ -2052,6 +2059,43 @@ def get_tasks(
             status_code=500,
             detail="Unable to load tasks. Please try again.",
         ) from exc
+
+
+@app.get("/api/tasks/calendar")
+def get_calendar_tasks(start: str = Query(...), end: str = Query(...)):
+    """The owner's dated tasks that touch [start, end]: the same rows as /api/tasks, for the Calendar."""
+    try:
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Use dates such as 2030-01-31.")
+    if last < first:
+        raise HTTPException(status_code=422, detail="The end of the range is before its start.")
+    if (last - first).days > CALENDAR_MAX_DAYS:
+        raise HTTPException(status_code=422, detail=f"Ask for at most {CALENDAR_MAX_DAYS} days at a time.")
+    return list_calendar_tasks(first.isoformat(), last.isoformat())
+
+
+@app.post("/api/tasks", response_model=Task, status_code=status.HTTP_201_CREATED)
+def create_task(payload: TaskCreateRequest):
+    return create_scheduled_task(**payload.model_dump())
+
+
+@app.patch("/api/tasks/{task_id}", response_model=Task)
+def update_task(task_id: int, payload: TaskUpdateRequest):
+    try:
+        task = update_scheduled_task(task_id, payload.changes())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    return task
+
+
+@app.delete("/api/tasks/{task_id}")
+def delete_one_task(task_id: int):
+    if not delete_task_from_db(task_id):
+        raise HTTPException(status_code=404, detail="Task not found.")
+    return {"deleted": task_id}
 
 
 @app.delete("/api/tasks")

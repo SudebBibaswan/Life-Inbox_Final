@@ -131,6 +131,11 @@ def test_upgrade_creates_inbox_items_in_empty_database(tmp_path, monkeypatch):
             "owner_user_id",
             "created_at",
             "updated_at",
+            "due_end_on",
+            "start_time",
+            "end_time",
+            "category",
+            "description",
         }
         tables = set(inspector.get_table_names())
         assert "calendar_action_receipts" in tables

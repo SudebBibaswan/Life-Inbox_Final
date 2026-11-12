@@ -4939,6 +4939,35 @@ function formatSelectedDateShort(dateStr) {
   return dt.toLocaleDateString([], {month: 'long', day: 'numeric'});
 }
 
+// A task covers every day from its start to its end (a multi-day task is one task on several days).
+function homeTaskDays(task) {
+  if (!task.due_on) return [];
+  const first = new Date(`${String(task.due_on).slice(0, 10)}T12:00:00`);
+  const lastRaw = task.due_end_on ? new Date(`${String(task.due_end_on).slice(0, 10)}T12:00:00`) : first;
+  const last = lastRaw < first ? first : lastRaw;
+  const days = [];
+  for (let d = new Date(first), n = 0; d <= last && n < 62; d.setDate(d.getDate() + 1), n++) days.push(homeDayKey(d));
+  return days;
+}
+function homeTaskCoversDay(task, key) { return homeTaskDays(task).includes(key); }
+function homeTimeLabel(hhmm) {
+  if (!hhmm) return '';
+  const [h, m] = String(hhmm).split(':').map(Number);
+  return new Date(2000, 0, 1, h, m).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+}
+function homeWhenLabel(task) {
+  if (!task.due_on) return 'No due date';
+  const short = {month: 'short', day: 'numeric'};
+  const a = new Date(`${String(task.due_on).slice(0, 10)}T12:00:00`);
+  let text = a.toLocaleDateString([], short);
+  if (task.due_end_on && task.due_end_on !== task.due_on) {
+    const b = new Date(`${String(task.due_end_on).slice(0, 10)}T12:00:00`);
+    text = a.getMonth() === b.getMonth() ? `${a.getDate()}–${b.getDate()} ${a.toLocaleDateString([], {month: 'short'})}` : `${text} – ${b.toLocaleDateString([], short)}`;
+  }
+  if (task.start_time) text += ` · ${homeTimeLabel(task.start_time)}`;
+  return text;
+}
+
 function renderHomeCalendar(tasks) {
   const grid = document.getElementById('homeCalendarGrid');
   if (!grid) return;
@@ -4947,8 +4976,7 @@ function renderHomeCalendar(tasks) {
   const selectedDate = getHomeDate();
   const monthTasks = new Map();
   tasks.filter(task => task.status === 'open' && task.due_on).forEach(task => {
-    const key = String(task.due_on).slice(0, 10);
-    monthTasks.set(key, [...(monthTasks.get(key) || []), task]);
+    homeTaskDays(task).forEach(key => monthTasks.set(key, [...(monthTasks.get(key) || []), task]));
   });
   const firstOffset = (new Date(year, month, 1).getDay() + 6) % 7;
   const days = new Date(year, month + 1, 0).getDate();
@@ -4976,7 +5004,7 @@ function renderHomeCalendar(tasks) {
 let daySheetReturnFocus = null;
 let daySheetCloseTimer = null;
 function homeOpenTasksOn(key) {
-  return homeTasks.filter(t => t.status === 'open' && t.due_on && String(t.due_on).slice(0, 10) === key);
+  return homeTasks.filter(t => t.status === 'open' && t.due_on && homeTaskCoversDay(t, key));
 }
 function shiftDayKey(key, delta) {
   const d = new Date(`${key}T12:00:00`);
@@ -5062,7 +5090,7 @@ function homeTaskRows(rootId, tasks, emptyText) {
   root.innerHTML = tasks.slice(0, 6).map(task => {
     const isDone = task.status === 'completed';
     const dueDate = task.due_on ? new Date(`${String(task.due_on).slice(0, 10)}T12:00:00`) : null;
-    const when = dueDate ? dueDate.toLocaleDateString([], {month: 'short', day: 'numeric'}) : 'No due date';
+    const when = homeWhenLabel(task);
     const isOverdue = !isDone && dueDate && dueDate < new Date(new Date().setHours(0, 0, 0, 0));
     const source = (task.source_item_ids || [])[0];
     const priority = task.priority ? `<span class="home-task-priority priority-${esc(task.priority.toLowerCase())}">${esc(task.priority)}</span>` : '';
@@ -5223,7 +5251,7 @@ async function syncFocus(targetDate = null, signal = null, opts = {}) {
     }
     const select = document.getElementById('focusTaskSelect');
     const selected = focusSession?.task_id || select.value;
-    select.innerHTML = '<option value="">General focus</option>' + tasks.map(t => `<option value="${Number(t.id)}" data-text="${esc(t.text)}" data-due="${esc(t.due_on || '')}">${esc(t.text)}${t.due_on ? ` · due ${esc(t.due_on)}` : ''}</option>`).join('');
+    select.innerHTML = '<option value="">General focus</option>' + tasks.map(t => `<option value="${Number(t.id)}" data-text="${esc(t.text)}" data-due="${esc(t.due_on || '')}">${esc(t.text)}${t.due_on ? ` · ${esc(homeWhenLabel(t))}` : ''}</option>`).join('');
     const hasTasks = tasks.length > 0;
     document.getElementById('focusTaskChooser').hidden = !hasTasks;
     document.getElementById('focusGeneral').hidden = hasTasks;
@@ -5602,7 +5630,7 @@ document.getElementById('homeDashboard')?.addEventListener('click', async event 
     if (window.paintTaskTabs) window.paintTaskTabs();
   }
 });
-window.addEventListener('hashchange', () => { if (location.hash === '#overview') loadHomeDashboard(); });
+window.addEventListener('hashchange', () => { if (location.hash === '#overview') loadHomeDashboard({force: true}); });
 window.addEventListener('hashchange', () => {
   if (location.hash === '#home' || !location.hash) loadHomeDashboard();
   else homeLoadController?.abort();
@@ -6113,9 +6141,29 @@ function showChatsPanel(open) {
   document.getElementById('askChatsToggle')?.setAttribute('aria-expanded', String(open));
 }
 
+// Wide screens: the chats sidebar can be folded away and brought back; the choice is remembered.
+function setAskSidebar(open, remember) {
+  const view = document.getElementById('view-ask');
+  if (!view) return;
+  view.classList.toggle('ask-side-closed', !open);
+  const openBtn = document.getElementById('askSideOpen');
+  openBtn.setAttribute('aria-hidden', String(open));
+  openBtn.tabIndex = open ? -1 : 0;
+  document.getElementById('askSideOpen').setAttribute('aria-expanded', String(open));
+  document.getElementById('askSideClose').setAttribute('aria-expanded', String(open));
+  if (remember) { try { localStorage.setItem('lifeInboxAskSide', open ? 'open' : 'closed'); } catch { /* a nicety */ } }
+  if (!open && document.activeElement === document.getElementById('askSideClose')) document.getElementById('askSideOpen').focus();
+  if (open && document.activeElement === document.getElementById('askSideOpen')) document.getElementById('askSideClose').focus();
+}
+
 (function wireChatSidebar() {
   const list = document.getElementById('chatList');
   if (!list) return;
+  let savedSide = 'open';
+  try { savedSide = localStorage.getItem('lifeInboxAskSide') || 'open'; } catch { /* default */ }
+  setAskSidebar(savedSide !== 'closed', false);
+  document.getElementById('askSideClose').addEventListener('click', () => setAskSidebar(false, true));
+  document.getElementById('askSideOpen').addEventListener('click', () => setAskSidebar(true, true));
   document.getElementById('askSideNew').addEventListener('click', startNewChat);
   document.getElementById('askChatsToggle')?.addEventListener('click', () => {
     showChatsPanel(!document.getElementById('view-ask').classList.contains('show-chats'));
@@ -8067,3 +8115,40 @@ if (document.readyState === 'loading') {
 }
 window.addEventListener('hashchange', () => setTimeout(() => { wireIntelligentCapture(); wireSavedPlaces(); }, 100));
 
+
+
+// ---- One set of tasks, many screens (Overview, Tasks, Organize, Calendar, other tabs) ----
+// Any change to a task, a proposal, a focus session or an analysis announces itself. Other screens and other
+// tabs hear it and re-read; a screen that is not on show re-reads when it is opened.
+(function wireTaskSync() {
+  const KEY = 'lifeInboxTasksSync';
+  let timer = 0;
+  function announce() {
+    document.dispatchEvent(new CustomEvent('tasks:changed', {detail: {source: 'app'}}));
+    try { localStorage.setItem(KEY, String(Date.now())); } catch { /* other tabs refresh when they next look */ }
+  }
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    const request = nativeFetch(input, init);
+    try {
+      const url = String((input && input.url) || input);
+      const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      if (method !== 'GET' && /\/api\/(tasks|proposals|analyze|focus)(\/|\?|$)/.test(url)) request.then(r => { if (r.ok) announce(); }, () => {});
+    } catch { /* never get in the way of a request */ }
+    return request;
+  };
+  function refreshVisible() {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (document.hidden) return;
+      const view = location.hash;
+      if (view === '#overview') loadHomeDashboard({force: true});
+      else if (view === '#tasks') loadTasks({quiet: true});
+      else refreshTaskCounts();
+    }, 350);
+  }
+  // another tab, or the Calendar, changed something
+  window.addEventListener('storage', e => { if (e.key === KEY) refreshVisible(); });
+  document.addEventListener('tasks:changed', e => { if (e.detail && e.detail.source && e.detail.source !== 'app') refreshVisible(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshVisible(); });
+})();
