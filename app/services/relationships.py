@@ -2168,6 +2168,177 @@ def list_relationships_from_db(
         return out
 
 
+def get_project_state(
+    project: str,
+    *,
+    owner_user_id: Optional[int] = None,
+    limit: int = 200,
+) -> dict:
+    """Build a compact, evidence-backed view of one project's current state.
+
+    This is intentionally derived at read time from the relationship graph.  It
+    creates no new facts, does not mutate a source note, and automatically
+    honours stale/dismissed relationship filtering performed by
+    ``list_relationships_from_db``.  Every displayed claim retains the source
+    note id and the original evidence excerpt needed to verify it.
+    """
+    clean_project = _clean_phrase(project)[:120]
+    if not clean_project:
+        return {
+            "project": "",
+            "found": False,
+            "people": [],
+            "decisions": [],
+            "commitments": [],
+            "blockers": [],
+            "open_work": [],
+            "recent_evidence": [],
+            "sources": [],
+        }
+
+    rows = list_relationships_from_db(
+        owner_user_id=owner_user_id,
+        project=clean_project,
+        include_history=False,
+        limit=min(max(limit, 1), 200),
+    )
+    # A capture can express its project link and its commitment/assignment as
+    # separate directional relationships.  Once a source note is verified as
+    # belonging to this project, include its other active relationships too;
+    # this retains the exact same source evidence without guessing a project
+    # association from a name alone.
+    from app import database as db
+
+    resolved_owner = owner_user_id if owner_user_id is not None else db.require_owner_id()
+    raw_sources: dict[int, dict] = {}
+    with db.SessionLocal() as session:
+        # The graph is enriched asynchronously, so a brand-new capture can
+        # mention a project before a PROJECT node exists.  Treat its original
+        # text as source evidence, then include any active relationships from
+        # that same note.  This makes the card immediately useful without
+        # promoting a raw text match into a persisted relationship.
+        matching_items = session.scalars(
+            select(db.InboxItemRecord)
+            .where(
+                db.InboxItemRecord.owner_user_id == resolved_owner,
+                db.InboxItemRecord.raw_text.is_not(None),
+                db.InboxItemRecord.raw_text.ilike(f"%{clean_project}%"),
+            )
+            .order_by(db.InboxItemRecord.updated_at.desc(), db.InboxItemRecord.id.desc())
+            .limit(200)
+        ).all()
+        raw_sources = {
+            item.id: {
+                "item_id": item.id,
+                "title": db._source_label(item),
+                "evidence_excerpt": (item.raw_text or "").strip()[:500],
+            }
+            for item in matching_items
+        }
+
+    project_source_ids = {row["source_item_id"] for row in rows if row.get("source_item_id") is not None}
+    project_source_ids.update(raw_sources)
+    if project_source_ids:
+        with db.SessionLocal() as session:
+            related_rows = session.scalars(
+                select(db.RelationshipRecord)
+                .where(
+                    *_active_rel_filter(db, resolved_owner),
+                    db.RelationshipRecord.source_item_id.in_(project_source_ids),
+                )
+                .order_by(db.RelationshipRecord.updated_at.desc(), db.RelationshipRecord.id.desc())
+                .limit(200)
+            ).all()
+            known_ids = {row["id"] for row in rows}
+            rows.extend(
+                _serialize_relationship(session, row, include_history=False)
+                for row in related_rows
+                if row.id not in known_ids
+            )
+
+    def evidence(rel: dict) -> dict:
+        return {
+            "relationship_id": rel["id"],
+            "relation_type": rel["relation_type"],
+            "status": rel["status"],
+            "summary": rel["source_label"],
+            "detail": rel.get("target_label"),
+            "role": rel.get("role"),
+            "evidence_excerpt": rel.get("evidence_excerpt"),
+            "source_item_id": rel.get("source_item_id"),
+            "source_item_title": rel.get("source_item_title"),
+            "updated_at": rel.get("updated_at"),
+        }
+
+    people: list[dict] = []
+    decisions: list[dict] = []
+    commitments: list[dict] = []
+    blockers: list[dict] = []
+    open_work: list[dict] = []
+    seen_people: set[str] = set()
+    seen_entries: set[tuple[int, str]] = set()
+
+    blocker_types = {"TASK_DEPENDS_ON", "TASK_BLOCKED_BY_PERSON", "USER_WAITING_FOR_PERSON"}
+    commitment_types = {"USER_PROMISED_TO_PERSON", "PERSON_PROMISED_TO_USER"}
+    open_work_types = {
+        "USER_NEED_TO_FOLLOW_UP_WITH_PERSON",
+        "PERSON_RESPONSIBLE_FOR_ACTION",
+        "USER_ASSIGNED_ACTION_TO_PERSON",
+        "TASK_BELONGS_TO_PROJECT",
+        "TASK_DERIVED_FROM_NOTE",
+    }
+
+    for rel in rows:
+        for entity_type, label in (
+            (rel.get("source_entity_type"), rel.get("source_label")),
+            (rel.get("target_entity_type"), rel.get("target_label")),
+        ):
+            normalized = normalize_label(label or "")
+            if entity_type == "person" and normalized and normalized not in seen_people:
+                seen_people.add(normalized)
+                people.append({"name": label, "role": rel.get("role"), "source_item_id": rel.get("source_item_id")})
+
+        key = (int(rel["id"]), rel["relation_type"])
+        if key in seen_entries:
+            continue
+        seen_entries.add(key)
+        item = evidence(rel)
+        relation_type = rel["relation_type"]
+        if relation_type == "DECISION_BELONGS_TO_PROJECT":
+            decisions.append(item)
+        elif relation_type in commitment_types:
+            commitments.append(item)
+        elif relation_type in blocker_types and rel["status"] in {"ACTIVE", "UNCERTAIN"}:
+            blockers.append(item)
+        elif relation_type in open_work_types and rel["status"] in {"ACTIVE", "UNCERTAIN"}:
+            open_work.append(item)
+
+    recent_evidence = [evidence(rel) for rel in rows[:8]]
+    source_by_id: dict[int, dict] = {}
+    for rel in rows:
+        source_id = rel.get("source_item_id")
+        if source_id is not None and source_id not in source_by_id:
+            source_by_id[source_id] = {
+                "item_id": source_id,
+                "title": rel.get("source_item_title"),
+                "evidence_excerpt": rel.get("evidence_excerpt"),
+            }
+    for source_id, source in raw_sources.items():
+        source_by_id.setdefault(source_id, source)
+
+    return {
+        "project": clean_project,
+        "found": bool(rows or raw_sources),
+        "people": people[:12],
+        "decisions": decisions[:8],
+        "commitments": commitments[:8],
+        "blockers": blockers[:8],
+        "open_work": open_work[:8],
+        "recent_evidence": recent_evidence,
+        "sources": list(source_by_id.values())[:12],
+    }
+
+
 def get_item_relationships_from_db(item_id: int, *, include_inactive: bool = False) -> Optional[list[dict]]:
     from app import database as db
 

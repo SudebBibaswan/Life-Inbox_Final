@@ -98,7 +98,7 @@ def _ask_segments(passages: list[TextPassage]) -> list[TextPassage]:
 def _embedding_scores(query: str, candidates: list[TextPassage]) -> Optional[list[float]]:
     """Rerank a small local candidate set only after an explicit opt-in."""
     enabled = os.getenv("LIFE_INBOX_ENABLE_EMBEDDINGS", "").strip().lower() in {"1", "true", "yes"}
-    if not enabled or not os.getenv("OPENAI_API_KEY", "").strip():
+    if not enabled:
         return None
     if not candidates:
         return None
@@ -118,6 +118,9 @@ def _embedding_scores(query: str, candidates: list[TextPassage]) -> Optional[lis
         )
         safe_texts = json.loads(safe_payload)
         from app import llm
+
+        if not llm.ollama_embeddings_available() and not os.getenv("OPENAI_API_KEY", "").strip():
+            return None
 
         vectors = llm.embed(safe_texts)
         if len(vectors) != len(texts):
@@ -171,7 +174,11 @@ def search_passages(
     matched_rel_items: set[int] = set()
     if query_plan:
         from app.retrieval.understanding import person_names
-        resolved_people = person_names(query_plan, passages)
+        # Project/team queries use the title as a retrieval anchor, not as a
+        # person constraint. Treating it as a person removes the assignment
+        # sentences that do not repeat the project name.
+        if query_plan.get("intent") not in {"project_people", "project_responsibilities"}:
+            resolved_people = person_names(query_plan, passages)
         passages = _ask_segments(passages)
         try:
             from app.database import get_current_owner_id

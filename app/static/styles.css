@@ -300,6 +300,8 @@ select { padding-right: 28px; }
 
 .status { min-height: 20px; margin: 10px 0 0; font-size: 13px; }
 .status.error { color: var(--danger); }
+.intelligence-progress { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:10px 0 0; padding:8px 10px; border:1px solid var(--border); border-radius:10px; color:var(--muted); font-size:12px; background:var(--surface-2); }
+.intelligence-progress button { flex:none; padding:5px 10px; font-size:12px; }
 .hint { color: var(--muted); font-size: 13px; }
 .grow { flex: 1; min-width: 200px; }
 .grow input { width: 100%; }

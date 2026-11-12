@@ -56,8 +56,12 @@ class InboxItemUpdate(InboxItemText):
     pass
 
 
+# Semantic meanings are distinct from processing state. A capture may carry one
+# primary meaning and several supported secondary meanings.
 CaptureType = Literal["THOUGHT", "IDEA", "GOAL", "TASK", "COMMITMENT", "DECISION",
-    "OBSERVATION", "BLOCKER", "INFORMATION", "MEETING_NOTE", "QUESTION", "ASPIRATION", "REFERENCE", "OTHER"]
+    "OBSERVATION", "BLOCKER", "INFORMATION", "MEETING_NOTE", "QUESTION", "ASPIRATION", "REFERENCE",
+    "PROJECT_UPDATE", "COMPLETED_ACTION", "FOLLOW_UP", "DEPENDENCY", "PREFERENCE", "EVENT", "REMINDER",
+    "GENERAL_NOTE", "OTHER"]
 
 
 class ClassificationEvidence(BaseModel):

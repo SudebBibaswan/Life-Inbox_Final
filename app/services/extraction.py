@@ -364,6 +364,58 @@ def list_entity_index(kind: str, *, limit: int = 100) -> list[dict]:
     ]
 
 
+def list_people_for_project(project_name: str, *, limit: int = 100) -> list[dict]:
+    """Return explicit people and a project co-mentioned in the same current source.
+
+    This is a scoped view of the entity index, not identity resolution: sharing a
+    source with a project means "mentioned in this project context", not that the
+    person is globally the same individual as another matching name.
+    """
+    from app import database as db
+
+    owner = db.require_owner_id()
+    project_items = (
+        select(db.ExtractedMentionRecord.item_id)
+        .join(db.InboxItemRecord, db.InboxItemRecord.id == db.ExtractedMentionRecord.item_id)
+        .join(db.CaptureClassificationRecord, db.CaptureClassificationRecord.item_id == db.InboxItemRecord.id)
+        .where(
+            db.ExtractedMentionRecord.owner_user_id == owner,
+            db.ExtractedMentionRecord.kind == "projects",
+            db.ExtractedMentionRecord.normalized_name == normalize_name(project_name),
+            db.InboxItemRecord.owner_user_id == owner,
+            db.CaptureClassificationRecord.owner_user_id == owner,
+            db.ExtractedMentionRecord.source_version == db.CaptureClassificationRecord.source_version,
+        )
+    )
+    with db.SessionLocal() as session:
+        rows = session.execute(
+            select(
+                db.ExtractedMentionRecord.name,
+                db.ExtractedMentionRecord.normalized_name,
+                func.count(func.distinct(db.ExtractedMentionRecord.item_id)).label("source_count"),
+                func.max(db.InboxItemRecord.updated_at).label("last_mentioned_at"),
+            )
+            .join(db.InboxItemRecord, db.InboxItemRecord.id == db.ExtractedMentionRecord.item_id)
+            .join(db.CaptureClassificationRecord, db.CaptureClassificationRecord.item_id == db.InboxItemRecord.id)
+            .where(
+                db.ExtractedMentionRecord.owner_user_id == owner,
+                db.ExtractedMentionRecord.kind == "people",
+                db.ExtractedMentionRecord.item_id.in_(project_items),
+                db.InboxItemRecord.owner_user_id == owner,
+                db.CaptureClassificationRecord.owner_user_id == owner,
+                db.ExtractedMentionRecord.source_version == db.CaptureClassificationRecord.source_version,
+            )
+            .group_by(db.ExtractedMentionRecord.normalized_name)
+            .order_by(func.count(func.distinct(db.ExtractedMentionRecord.item_id)).desc(), db.ExtractedMentionRecord.name.asc())
+            .limit(limit)
+        ).all()
+    return [
+        {"name": row.name, "normalized_name": row.normalized_name, "source_count": int(row.source_count or 0),
+         "last_mentioned_at": row.last_mentioned_at}
+        for row in rows
+    ]
+
+
 def context_summary(metadata):
     """Bound prompt context; extraction is never independent citation evidence."""
     if not metadata or metadata.get("is_stale"):

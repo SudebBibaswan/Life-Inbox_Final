@@ -26,10 +26,14 @@ DECISION: choice already made. OBSERVATION: event noticed or reported.
 BLOCKER: obstacle preventing progress. INFORMATION: fact or explanation.
 MEETING_NOTE: meeting/discussion notes. QUESTION: unresolved question for investigation.
 ASPIRATION: longer-term ambition. REFERENCE: material explicitly saved for later reference.
-OTHER: insufficient meaning/context or none of the above.
+PROJECT_UPDATE: project status or change. COMPLETED_ACTION: explicitly finished action.
+FOLLOW_UP: pending response or chase. DEPENDENCY: progress relies on someone or something.
+PREFERENCE: a stated preference. EVENT: scheduled occurrence. REMINDER: explicit reminder request.
+GENERAL_NOTE: meaningful saved information without a supported specialised category.
+OTHER: no meaningful content at all.
 Distinguish an action from a completed event, a speculative idea from an agreed decision,
 and an ambition from a concrete task. Bare names/fragments are ambiguous; use low confidence
-and OTHER rather than guess. Multiple types only when supported by explicit text.
+and GENERAL_NOTE rather than invent a specialised meaning. Multiple types only when supported by explicit text.
 "I want to learn swimming" may be GOAL or ASPIRATION, not automatically a task.
 Reminder intent is metadata only. Do not infer a deadline, person, action or promise absent evidence.
 Return ONLY JSON matching this schema: $schema

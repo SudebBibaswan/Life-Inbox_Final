@@ -216,7 +216,14 @@ def detect_intent(message: str, history: Optional[list[dict]] = None) -> Optiona
         return "overall_status"
     if _PLAN_DAY.search(m):
         return "plan_day"
-    if _STOPPING.search(m) and re.match(r"^\s*(what|who|why|which|how)", m, re.I):
+    stopping = _STOPPING.search(m)
+    if stopping and re.match(r"^\s*(what|who|why|which|how)", m, re.I):
+        # A named/specific subject needs evidence from the matching Library
+        # notes. The dashboard blocker view is only appropriate for a broad
+        # "what is holding me up?" question.
+        subject = (stopping.group("topic") or "").strip().casefold()
+        if subject and subject not in {"it", "me", "us", "everything", "all of it"}:
+            return "memory_question"
         return "blockers"
     if _PRODUCT_GUIDE.search(m):
         return "product_guide"
@@ -228,7 +235,9 @@ def detect_intent(message: str, history: Optional[list[dict]] = None) -> Optiona
         return "create_task"
     if _PREFERENCE.search(m):
         return "preference"
-    if _COMPLETE.search(m) or (_CHANGE.search(m) and re.search(r"\b(to|until|by|for)\b", m, re.I)):
+    # "What has already been completed?" is a Library question.  Only an
+    # imperative completion request may enter the task-changing flow.
+    if (_COMPLETE.search(m) and not _QUESTION.search(m)) or (_CHANGE.search(m) and re.search(r"\b(to|until|by|for)\b", m, re.I)):
         return "change_plan"
     if _ASPIRATION.search(m):
         return "aspiration"

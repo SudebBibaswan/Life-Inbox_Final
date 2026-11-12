@@ -21,7 +21,10 @@ def client(tmp_path, monkeypatch):
         "app.database",
         "app.auth",
         "app.config",
+        "app.assistant",
         "app.retrieval.ask",
+        "app.retrieval.understanding",
+        "app.retrieval.search",
     ):
         sys.modules.pop(module_name, None)
     main = importlib.import_module("app.main")
@@ -36,7 +39,10 @@ def client(tmp_path, monkeypatch):
         "app.database",
         "app.auth",
         "app.config",
+        "app.assistant",
         "app.retrieval.ask",
+        "app.retrieval.understanding",
+        "app.retrieval.search",
     ):
         sys.modules.pop(module_name, None)
 
@@ -103,6 +109,21 @@ def test_opt_in_embedding_search_can_retrieve_a_paraphrase(client, monkeypatch):
     assert hits and hits[0]["item_id"] == home["id"]
 
 
+def test_local_embedding_search_is_allowed_without_an_openai_key(client, monkeypatch):
+    home = client.post("/api/items", json={"raw_text": "Our quiet home is near the river."}).json()
+    client.post("/api/items", json={"raw_text": "The office is beside the station."})
+    monkeypatch.setenv("LIFE_INBOX_ENABLE_EMBEDDINGS", "1")
+
+    from app import llm
+
+    monkeypatch.setattr(llm, "ollama_embeddings_available", lambda: True)
+    monkeypatch.setattr(llm, "embed", lambda texts: [[1.0, 0.0]] + [[1.0, 0.0] if "home" in text.lower() else [0.0, 1.0] for text in texts[1:]])
+    response = client.get("/api/search", params={"q": "residential"})
+
+    assert response.status_code == 200
+    assert response.json()[0]["item_id"] == home["id"]
+
+
 def test_ask_returns_citations_for_known_question(client):
     created = _seed_atomic_habits(client)
 
@@ -117,6 +138,300 @@ def test_ask_returns_citations_for_known_question(client):
     assert any(cite["item_id"] == created["id"] for cite in data["citations"])
     assert "Atomic Habits" in data["answer"]
     assert data["mode"] == "extractive_fallback"
+
+
+def test_ask_answers_project_people_and_responsibilities_without_phi3(client):
+    client.post("/api/items", json={"raw_text": "I discussed ChaiOS with three people today. Meera will handle branding, Kabir will build the ordering website, and Rohan will research chai vendors."})
+    client.post("/api/items", json={"raw_text": "I promised Meera three logo concepts by Friday. She needs them before she can finalise the packaging design for ChaiOS."})
+
+    people = client.post("/api/assistant", json={"message": "Who are all the people involved in ChaiOS?"}).json()
+    assert people["intent"]["kind"] == "memory_question"
+    assert all(name in people["reply"] for name in ("Meera", "Kabir", "Rohan"))
+
+    responsibilities = client.post("/api/ask", json={"question": "What is each person's responsibility?"}).json()
+    assert all(name in responsibilities["answer"] for name in ("Meera", "Kabir", "Rohan"))
+
+
+def test_ask_does_not_turn_a_product_description_into_person_responsibilities(client):
+    client.post(
+        "/api/items",
+        json={
+            "raw_text": (
+                "I want to build a startup called ChaiOS. It will deliver personalised chai to people "
+                "based on their mood. Angry people get extra-strong ginger chai, sleepy people get "
+                "elaichi chai, and heartbroken people get cutting chai. My goal is to launch a working "
+                "prototype within 30 days."
+            )
+        },
+    )
+
+    response = client.post("/api/ask", json={"question": "What is each person's responsibility?"})
+
+    assert response.status_code == 200
+    data = response.json()
+    assert "explicit responsibility" in data["answer"]
+    assert "personalised chai" not in data["answer"]
+
+
+def test_ask_uses_a_note_update_as_the_latest_responsibility_evidence(client):
+    note = client.post(
+        "/api/items",
+        json={"raw_text": "I want to build a startup called ChaiOS. My goal is to launch a prototype within 30 days."},
+    ).json()
+    update = client.post(
+        f"/api/items/{note['id']}/updates",
+        json={
+            "content": "I discussed ChaiOS with three people. Meera will handle branding, Kabir will build the website, and Rohan will research chai vendors.",
+            "update_type": "status_update",
+        },
+    )
+    assert update.status_code == 200, update.text
+
+    data = client.post("/api/ask", json={"question": "What is each person's responsibility?"}).json()
+
+    assert all(name in data["answer"] for name in ("Meera", "Kabir", "Rohan"))
+    assert "I don’t see an explicit responsibility" not in data["answer"]
+
+
+def test_ask_answers_finalisation_from_the_latest_note_update(client):
+    note = client.post(
+        "/api/items",
+        json={"raw_text": "I want to build a startup called ChaiOS."},
+    ).json()
+    update = client.post(
+        f"/api/items/{note['id']}/updates",
+        json={
+            "content": "Meera thinks we should call the product MoodBrew, but I prefer ChaiOS. We haven't finalised the name.",
+            "update_type": "status_update",
+        },
+    )
+    assert update.status_code == 200, update.text
+    unrelated = client.post(
+        "/api/items",
+        json={"raw_text": "After discussing the business model with Meera and Kabir, I decided to start with a subscription plan instead of pay-per-chai."},
+    )
+    assert unrelated.status_code == 200, unrelated.text
+
+    data = client.post("/api/ask", json={"question": "Did we finalise the brand name?"}).json()
+
+    assert data["answer"].startswith("No.")
+    assert "MoodBrew" in data["answer"]
+    assert "haven't finalised the name" in data["answer"]
+
+
+def test_ask_personal_opinion_stays_on_the_asked_library_topic(client):
+    client.post(
+        "/api/items",
+        json={
+            "raw_text": "I tested the ginger chai recipe with 12 colleagues today. Nine liked it, two found it too strong, and one person said it tasted like a science experiment. I sent the feedback to Meera."
+        },
+    )
+    client.post(
+        "/api/items",
+        json={"raw_text": "Meera thinks we should call the product MoodBrew, but I prefer ChaiOS."},
+    )
+
+    data = client.post("/api/ask", json={"question": "What do I personally think about the chai recipe?"}).json()
+
+    assert "personal opinion" in data["answer"]
+    assert "ginger chai recipe" in data["answer"]
+    assert "MoodBrew" not in data["answer"]
+
+
+def test_ask_blocker_question_uses_the_matching_blocker_not_an_unrelated_promise(client):
+    client.post(
+        "/api/items",
+        json={
+            "raw_text": "The ChaiOS prototype is blocked because Kabir's payment gateway integration is failing. The menu and ordering screens are ready, but customers cannot complete payments. Kabir is investigating the issue."
+        },
+    )
+    client.post(
+        "/api/items",
+        json={"raw_text": "I promised Meera that I would send her three logo concepts by Friday evening."},
+    )
+
+    data = client.post("/api/ask", json={"question": "What is blocking the prototype?"}).json()
+
+    assert "payment gateway integration" in data["answer"]
+    assert "Meera" not in data["answer"]
+
+
+def test_completed_work_question_routes_to_library_not_task_change_flow(client):
+    client.post(
+        "/api/items",
+        json={
+            "raw_text": "The ChaiOS prototype is blocked because Kabir's payment gateway integration is failing. The menu and ordering screens are ready, but customers cannot complete payments."
+        },
+    )
+
+    response = client.post("/api/assistant", json={"message": "What has already been completed?"})
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["intent"]["kind"] == "memory_question"
+    assert "menu and ordering screens are ready" in data["reply"]
+    assert "Which task do you mean?" not in data["reply"]
+
+
+def test_deterministic_ask_cache_reuses_only_the_same_library_state(client):
+    client.post(
+        "/api/items",
+        json={"raw_text": "The ChaiOS prototype is blocked because the payment gateway integration is failing."},
+    )
+
+    first = client.post("/api/ask", json={"question": "What is blocking the prototype?"}).json()
+    second = client.post("/api/ask", json={"question": "What is blocking the prototype?"}).json()
+
+    assert first["cache_hit"] is False
+    assert second["cache_hit"] is True
+    assert second["answer"] == first["answer"]
+
+    # A Library mutation changes the source fingerprint and invalidates reuse.
+    client.post("/api/items", json={"raw_text": "A separate planning note was added."})
+    third = client.post("/api/ask", json={"question": "What is blocking the prototype?"}).json()
+    assert third["cache_hit"] is False
+
+
+def test_ask_answers_a_plan_question_about_a_named_person(client):
+    client.post(
+        "/api/items",
+        json={"raw_text": "Kabir and I planned the ordering website for the Lumen launch."},
+    )
+
+    response = client.post("/api/assistant", json={"message": "What did I plan with Kabir?"})
+
+    assert response.status_code == 200
+    assert "Kabir" in response.json()["reply"]
+    assert "ordering website" in response.json()["reply"]
+
+
+def test_ask_treats_a_named_project_definition_as_a_library_question(client):
+    client.post(
+        "/api/items",
+        json={"raw_text": "ChaiOS is a personalised chai delivery startup based on customers' moods."},
+    )
+    client.post(
+        "/api/items",
+        json={"raw_text": "The ChaiOS prototype is blocked because the payment gateway is failing."},
+    )
+
+    response = client.post("/api/assistant", json={"message": "What is ChaiOS?"})
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["intent"]["kind"] == "memory_question"
+    assert "personalised chai delivery" in data["reply"]
+    assert "payment gateway" not in data["reply"]
+
+    followup = client.post(
+        "/api/assistant",
+        json={
+            "message": "yes but what is this",
+            "history": [{"role": "user", "text": "What is ChaiOS?"}, {"role": "assistant", "text": data["reply"]}],
+        },
+    ).json()
+    assert followup["intent"]["kind"] == "memory_question"
+    assert "personalised chai delivery" in followup["reply"]
+
+
+def test_ask_routes_first_person_business_decisions_to_saved_evidence(client):
+    client.post(
+        "/api/items",
+        json={"raw_text": "I decided to use a subscription model because predictable recurring revenue matters."},
+    )
+
+    response = client.post("/api/assistant", json={"message": "What business model did I choose and why?"})
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["intent"]["kind"] == "memory_question"
+    assert "subscription" in data["reply"].lower()
+    assert "recurring revenue" in data["reply"].lower()
+    assert "freelance" not in data["reply"].lower()
+
+
+def test_ask_routes_first_person_project_history_to_evidence_not_conversation(client):
+    client.post(
+        "/api/items",
+        json={"raw_text": "We have not finalised the ChaiOS brand name; Meera suggested Mellow Brew."},
+    )
+
+    response = client.post("/api/assistant", json={"message": "Did we finalise the brand name?"})
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["intent"]["kind"] == "memory_question"
+    assert "not finalised" in data["reply"].lower()
+
+
+def test_ask_routes_implicit_project_status_to_evidence_not_general_chat(client):
+    client.post(
+        "/api/items",
+        json={"raw_text": "The brand name is not finalised; Meera suggested Mellow Brew."},
+    )
+
+    response = client.post("/api/assistant", json={"message": "Has the brand name been finalised?"})
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["intent"]["kind"] == "memory_question"
+    assert "not finalised" in data["reply"].lower()
+
+
+def test_specific_blocker_question_uses_matching_library_evidence(client):
+    client.post(
+        "/api/items",
+        json={"raw_text": "The EntropyAI prototype is blocked because the testing dataset is incomplete."},
+    )
+    client.post(
+        "/api/items",
+        json={"raw_text": "The ChaiOS prototype launch is postponed because the payment gateway issue is unresolved."},
+    )
+
+    response = client.post(
+        "/api/assistant",
+        json={
+            "message": "What is blocking the prototype?",
+            "history": [{"role": "user", "text": "What is ChaiOS?"}, {"role": "assistant", "text": "ChaiOS is a project."}],
+        },
+    )
+
+    assert response.status_code == 200
+    data = response.json()
+    assert data["intent"]["kind"] == "memory_question"
+    assert "payment gateway" in data["reply"].lower()
+    assert "entropyai" not in data["reply"].lower()
+
+
+def test_contextual_project_subject_inherits_the_last_named_project(client):
+    from app.retrieval.understanding import interpret
+
+    plan = interpret(
+        "Has the prototype been delayed?",
+        history=[{"role": "user", "text": "What is ChaiOS?"}],
+    )
+
+    assert "ChaiOS" in plan["search_query"]
+    assert plan["is_follow_up"] is False
+
+
+def test_ask_extracts_feedback_and_open_work_from_source_sentences(client):
+    client.post(
+        "/api/items",
+        json={"raw_text": "I tested ginger chai with 12 colleagues: 9 liked it, 2 found it too strong, and 1 called it a science experiment."},
+    )
+    client.post(
+        "/api/items",
+        json={"raw_text": "The payment gateway is unresolved. I need to send Meera three logo concepts by Friday."},
+    )
+
+    feedback = client.post("/api/assistant", json={"message": "What feedback did the ginger chai receive?"}).json()
+    assert "9 liked" in feedback["reply"]
+    assert "too strong" in feedback["reply"]
+
+    attention = client.post("/api/assistant", json={"message": "What needs attention next?"}).json()
+    assert "payment gateway" in attention["reply"].lower()
+    assert "logo concepts" in attention["reply"].lower()
 
 
 def test_ask_finds_a_person_mentioned_inside_a_natural_question(client):

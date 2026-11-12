@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import time
 import uuid
 from datetime import datetime, timezone
@@ -17,6 +18,63 @@ from app.engineering.telemetry import observed
 VERSION = 1
 JOB_TYPE = "capture_classification"
 MAX_INPUT = 12000
+
+
+def provisional_classification(text: str) -> dict:
+    """Grounded local meaning while richer model enrichment is pending or unavailable.
+
+    This function never creates actions, people, dates, or relationships. It only
+    classifies literal wording so an AI outage is not displayed as “unclassified”.
+    """
+    source_text = (text or "").strip()
+    lowered = source_text.casefold()
+
+    def hit(pattern: str) -> str:
+        match = re.search(pattern, source_text, re.I)
+        return (match.group(0) if match else source_text[:240] or "Saved capture")[:300]
+
+    primary, secondary, pattern = "GENERAL_NOTE", [], r".+"
+    if re.search(r"\b(?:completed|finished|sent|submitted|delivered|wrapped up)\b", lowered):
+        primary, secondary, pattern = "COMPLETED_ACTION", ["TASK"], r"\b(?:completed|finished|sent|submitted|delivered|wrapped up)\b[^.!?]*"
+    elif re.search(r"\b(?:blocked|blocking|cannot happen until|can['’]?t happen until|stuck)\b", lowered):
+        primary, secondary, pattern = "BLOCKER", ["DEPENDENCY", "PROJECT_UPDATE"], r"[^.!?]*(?:blocked|blocking|cannot happen until|can['’]?t happen until|stuck)[^.!?]*"
+    elif re.search(r"\b(?:decided|we have decided|chose|selected|going with|go with)\b", lowered):
+        primary, secondary, pattern = "DECISION", ["PROJECT_UPDATE"], r"[^.!?]*(?:decided|chose|selected|going with|go with)[^.!?]*"
+    elif re.search(r"\b(?:i promised|i['’]ll|i will)\b", lowered) and re.search(r"\b(?:send|share|call|prepare|finish|deliver|schedule)\b", lowered):
+        primary, secondary, pattern = "COMMITMENT", ["TASK", "FOLLOW_UP"], r"[^.!?]*(?:I promised|I['’]ll|I will)[^.!?]*"
+    elif re.search(r"\b(?:waiting for|awaiting|pending from|depends on|dependent on)\b", lowered):
+        primary, secondary, pattern = "DEPENDENCY", ["FOLLOW_UP"], r"[^.!?]*(?:waiting for|awaiting|pending from|depends on|dependent on)[^.!?]*"
+    elif re.search(r"\b(?:remind me|reminder)\b", lowered):
+        primary, secondary, pattern = "REMINDER", ["TASK"], r"[^.!?]*(?:remind me|reminder)[^.!?]*"
+    elif re.search(r"\b(?:need to|have to|must|todo|to-do|call|email|send|schedule)\b", lowered):
+        primary, secondary, pattern = "TASK", [], r"[^.!?]*(?:need to|have to|must|todo|to-do|call|email|send|schedule)[^.!?]*"
+    elif re.search(r"\b(?:prefer|preference|preferred|rather)\b", lowered):
+        primary, secondary, pattern = "PREFERENCE", [], r"[^.!?]*(?:prefer|preference|preferred|rather)[^.!?]*"
+    elif re.search(r"\b(?:reference|link|documentation|article|read later)\b", lowered):
+        primary, secondary, pattern = "REFERENCE", ["INFORMATION"], r"[^.!?]*(?:reference|link|documentation|article|read later)[^.!?]*"
+    elif re.search(r"\b(?:meeting|discussed|standup|minutes)\b", lowered):
+        primary, secondary, pattern = "MEETING_NOTE", [], r"[^.!?]*(?:meeting|discussed|standup|minutes)[^.!?]*"
+    elif "?" in source_text or re.search(r"\b(?:what|when|where|why|how|whether)\b", lowered):
+        primary, secondary, pattern = "QUESTION", [], r"[^.!?]*\?"
+    elif re.search(r"\b(?:want to|goal|aim to|plan to learn)\b", lowered):
+        primary, secondary, pattern = "GOAL", ["ASPIRATION"], r"[^.!?]*(?:want to|goal|aim to|plan to learn)[^.!?]*"
+    elif re.search(r"\b(?:idea|could build|what if|maybe we)\b", lowered):
+        primary, secondary, pattern = "IDEA", [], r"[^.!?]*(?:idea|could build|what if|maybe we)[^.!?]*"
+    elif re.search(r"\b(?:update|progress|working on|current status)\b", lowered):
+        primary, secondary, pattern = "PROJECT_UPDATE", [], r"[^.!?]*(?:update|progress|working on|current status)[^.!?]*"
+    elif re.search(r"\b(?:meeting|appointment|event|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b", lowered):
+        primary, secondary, pattern = "EVENT", [], r"[^.!?]*(?:meeting|appointment|event|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday)[^.!?]*"
+
+    return {
+        "primary_type": primary, "secondary_types": secondary,
+        "intent_summary": "Provisional meaning based on the saved wording.", "confidence": 0.55,
+        "requires_action": primary in {"TASK", "COMMITMENT", "REMINDER"},
+        "requires_follow_up": "FOLLOW_UP" in secondary,
+        "has_deadline": bool(re.search(r"\b(?:by|before|on)\s+(?:tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d)", lowered)),
+        "reminder_intent": primary == "REMINDER",
+        "explanation": "A local provisional label is shown while richer understanding is unavailable or still processing.",
+        "evidence": [{"text": hit(pattern), "supports": primary}],
+    }
 
 
 def _db():
@@ -50,10 +108,18 @@ def _updates(session, item_id):
 def classification_view(session, item, updates=None, record=None):
     db = _db()
     record = record if record is not None else session.get(db.CaptureClassificationRecord, item.id)
-    if record is None or record.owner_user_id != item.owner_user_id:
-        return None
     _, current = source(item, updates if updates is not None else _updates(session, item.id))
+    if record is None or record.owner_user_id != item.owner_user_id:
+        return {**provisional_classification(source(item, updates if updates is not None else _updates(session, item.id))[0]),
+                "status": "unavailable", "source_version": current, "classification_version": VERSION,
+                "provider": "local-rules", "model": "provisional", "classified_at": None,
+                "corrected_at": None, "is_stale": False, "user_corrected": False,
+                "error_code": "not_backfilled"}
     payload = json.loads(record.result_json) if record.result_json else {}
+    # Earlier pipeline versions persisted a row before a model result existed.
+    # Treat that as missing derived data, never as an unclassified source note.
+    if not payload.get("primary_type"):
+        payload = provisional_classification(source(item, updates if updates is not None else _updates(session, item.id))[0])
     override = json.loads(record.override_json) if record.override_json else {}
     stale = record.source_version != current or bool(payload and record.result_source_version != current) or bool(override and record.override_source_version != current)
     result = {**payload, **override, "status": record.status, "source_version": current,
@@ -95,9 +161,14 @@ def schedule(item_id, owner_id, *, retry=False, extract=False, enqueue=True, for
                 lease_expired = row.status == "processing" and (row.processing_started_at or 0) < time.time()-300
                 extraction_needed = extract and not (row.extraction_version == 1 and row.extraction_status in {"ready", "uncertain"}
                     and (row.extraction_source_version == version or row.extraction_override_source_version == version))
+                try:
+                    classification_payload = json.loads(row.result_json) if row.result_json else {}
+                except json.JSONDecodeError:
+                    classification_payload = {}
+                classification_missing = not bool(classification_payload.get("primary_type"))
                 if row.status in {"queued"} or row.status == "processing" and not (retry and lease_expired):
                     return
-                if row.status in {"ready", "uncertain", "unresolved"} and not extraction_needed:
+                if row.status in {"ready", "uncertain", "unresolved"} and not extraction_needed and not classification_missing:
                     return
                 if not retry:
                     return
@@ -114,6 +185,12 @@ def schedule(item_id, owner_id, *, retry=False, extract=False, enqueue=True, for
             row.extraction_status = "queued" if available else "unavailable"
             row.extraction_error_code = None if available else "ai_unavailable"
             row.extraction_version = 1
+            if source_changed or not row.result_json:
+                provisional = provisional_classification(text)
+                row.result_json = json.dumps(provisional, ensure_ascii=False)
+                row.result_source_version = version
+                row.provider, row.model = "local-rules", "provisional"
+                row.classified_at = datetime.now(timezone.utc).isoformat()
             from app.attention.dates import configured_timezone
             if source_changed or not row.extraction_anchor_at:
                 row.extraction_anchor_at = item.updated_at or item.created_at
@@ -171,9 +248,21 @@ def entity_index_diagnostics(owner_id: int) -> dict:
             db.ExtractedMentionRecord.kind == "people",
         )) or 0
         tasks = session.scalar(select(func.count()).select_from(db.TaskRecord).where(db.TaskRecord.owner_user_id == owner_id)) or 0
+        distribution = {}
+        classification_missing = 0
+        for item in items:
+            row = rows.get(item.id)
+            payload = json.loads(row.result_json) if row and row.result_json else {}
+            primary = payload.get("primary_type")
+            if primary:
+                distribution[primary] = distribution.get(primary, 0) + 1
+            else:
+                classification_missing += 1
     return {"library_records": len(items), "tasks": int(tasks), "entity_mentions": int(mentions),
             "unique_people": int(people), "processed": ready, "unprocessed": missing,
-            "failed": failed, "stale": stale, "complete": not (missing or failed or stale)}
+            "failed": failed, "stale": stale, "classification_missing": classification_missing,
+            "classification_distribution": distribution,
+            "complete": not (missing or failed or stale or classification_missing)}
 
 
 def schedule_entity_backfill(owner_id: int, *, limit: int = 200) -> dict:
@@ -193,7 +282,9 @@ def schedule_entity_backfill(owner_id: int, *, limit: int = 200) -> dict:
             _, version = source(item, _updates(session, item.id))
             current = row and row.source_version == version and row.extraction_source_version == version
             extracted = row and row.extraction_status in {"ready", "uncertain"}
-            if not (current and extracted):
+            payload = json.loads(row.result_json) if row and row.result_json else {}
+            classified = bool(payload.get("primary_type"))
+            if not (current and extracted and classified):
                 item_ids.append(item.id)
             if len(item_ids) >= limit:
                 break
@@ -227,9 +318,9 @@ def validate_output(raw, redacted_source):
     medium = min(high, _threshold("LIFE_INBOX_CLASSIFICATION_MIN_CONFIDENCE", .60))
     status = "ready" if result.confidence >= high else "uncertain"
     if result.confidence < medium or result.primary_type == "OTHER":
-        payload.update(primary_type="OTHER", secondary_types=[], requires_action=False,
+        payload.update(primary_type="GENERAL_NOTE", secondary_types=[], requires_action=False,
                        requires_follow_up=False, has_deadline=False, reminder_intent=False, evidence=[],
-                       intent_summary="Meaning is unresolved.", explanation="Not enough context to classify confidently.")
+                       intent_summary="General saved note.", explanation="The note is retained as a general note because no specialised meaning is supported confidently.")
         status = "unresolved"
     return payload, status
 
@@ -275,7 +366,12 @@ def _process_owned(job, owner_id):
         if current != expected:
             return  # an older queued job must never classify a newer edit
         row = session.get(db.CaptureClassificationRecord, item_id)
-        cached = json.loads(row.result_json) if row and row.result_json and row.result_source_version == expected else None
+        # The local provisional label is a safe display fallback, not a completed
+        # model classification.  Do not let it suppress the first Phi-3 pass.
+        cached = json.loads(row.result_json) if (
+            row and row.result_json and row.result_source_version == expected
+            and row.model != "provisional"
+        ) else None
         context = json.loads(row.override_json) if row and row.override_json and row.override_source_version == expected else cached
         anchor = (row.extraction_anchor_at or row.source_modified_at if row else None) or item.updated_at or item.created_at
         zone_name = row.extraction_timezone if row else None
@@ -416,6 +512,11 @@ def _process_owned(job, owner_id):
         extraction_status = "failed"
         extraction_error = "provider_transient" if transient else "invalid_output" if isinstance(exc, ValueError) else "provider_error"
         error_code = extraction_error if not cached else None
+        if not cached:
+            # Keep the user-facing meaning even when the provider response was
+            # malformed or timed out. The failure is represented by status, not
+            # by erasing the meaningful provisional classification.
+            result = provisional_classification(text)
         # Preserve a useful, explicitly-supported People index when a local model
         # is overloaded or malformed.  This never creates relationships or tasks.
         fallback = extraction.heuristic_people(safe_text)

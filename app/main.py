@@ -1618,6 +1618,20 @@ def entity_index_backfill(limit: int = Query(200, ge=1, le=1000)):
     return schedule_entity_backfill(require_owner_id(), limit=limit)
 
 
+@app.get("/api/intelligence/status")
+def intelligence_status():
+    """Owner-scoped progress for classification and structured-note backfill."""
+    from app.services.classification import entity_index_diagnostics
+    return entity_index_diagnostics(require_owner_id())
+
+
+@app.post("/api/intelligence/backfill")
+def intelligence_backfill(limit: int = Query(200, ge=1, le=1000)):
+    """Queue missing, failed, and stale note intelligence without changing source notes."""
+    from app.services.classification import schedule_entity_backfill
+    return schedule_entity_backfill(require_owner_id(), limit=limit)
+
+
 @app.get("/api/items/{item_id}/classification", response_model=Optional[CaptureClassification])
 def item_classification(item_id: int):
     """Read current owner-scoped classification. A null response means not processed yet."""
@@ -2964,6 +2978,14 @@ def relationships_catch_me_up():
     from app.services.relationships import get_catch_me_up_summary
 
     return get_catch_me_up_summary()
+
+
+@app.get("/api/projects/{project_name}/state")
+def project_state(project_name: str):
+    """Return a source-linked, read-only state card for one project."""
+    from app.services.relationships import get_project_state
+
+    return get_project_state(project_name)
 
 
 @app.get("/api/saved-places")

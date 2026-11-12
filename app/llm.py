@@ -25,6 +25,7 @@ _CLAUDE_ENV_DROP = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
 _GEMINI_KEYS_BY_OWNER: dict[int, str] = {}
 _GEMINI_MODELS_BY_OWNER: dict[int, str] = {}
 _OLLAMA_PROBE: tuple[float, bool] = (0.0, False)
+_OLLAMA_EMBED_PROBE: tuple[float, bool] = (0.0, False)
 
 
 def ollama_host() -> str:
@@ -34,6 +35,10 @@ def ollama_host() -> str:
 def ollama_model() -> str:
     """Use the locally installed Phi-3 model unless an operator deliberately changes it."""
     return os.getenv("OLLAMA_MODEL", "phi3").strip() or "phi3"
+
+
+def ollama_embedding_model() -> str:
+    return os.getenv("LIFE_INBOX_EMBEDDING_MODEL", "nomic-embed-text").strip() or "nomic-embed-text"
 
 
 def ollama_available() -> bool:
@@ -53,6 +58,24 @@ def ollama_available() -> bool:
     except Exception:
         available_now = False
     _OLLAMA_PROBE = (now, available_now)
+    return available_now
+
+
+def ollama_embeddings_available() -> bool:
+    """Check for the local embedding model independently from Phi-3."""
+    global _OLLAMA_EMBED_PROBE
+    now = time.monotonic()
+    checked_at, available_now = _OLLAMA_EMBED_PROBE
+    if now - checked_at < 5:
+        return available_now
+    try:
+        import requests
+        payload = requests.get(f"{ollama_host()}/api/tags", timeout=0.35).json()
+        names = {str(row.get("name") or "").split(":", 1)[0] for row in payload.get("models", [])}
+        available_now = ollama_embedding_model().split(":", 1)[0] in names
+    except Exception:
+        available_now = False
+    _OLLAMA_EMBED_PROBE = (now, available_now)
     return available_now
 
 
@@ -374,11 +397,30 @@ def _ollama_generate(prompt: str, *, model: Optional[str] = None, timeout: float
 
 
 def embed(texts: list[str], *, model: Optional[str] = None) -> list[list[float]]:
-    """Create OpenAI embeddings for an explicitly enabled retrieval request."""
-    if not os.getenv("OPENAI_API_KEY", "").strip():
-        raise RuntimeError("OpenAI embeddings require OPENAI_API_KEY.")
+    """Create local Ollama embeddings when available, otherwise OpenAI embeddings."""
     if not texts or len(texts) > 33:
         raise ValueError("Embedding input must contain between 1 and 33 texts.")
+    chosen = model or os.getenv("LIFE_INBOX_EMBEDDING_MODEL", "nomic-embed-text")
+    if ollama_embeddings_available() and chosen.split(":", 1)[0] == ollama_embedding_model().split(":", 1)[0]:
+        import requests
+        try:
+            with provider_call("ollama", chosen, "embedding") as usage:
+                response = requests.post(
+                    f"{ollama_host()}/api/embed",
+                    json={"model": chosen, "input": texts},
+                    timeout=(2, 30),
+                )
+                response.raise_for_status()
+                payload = response.json()
+                vectors = payload.get("embeddings") if isinstance(payload, dict) else None
+                usage["input_tokens"] = int(payload.get("prompt_eval_count") or 0) if isinstance(payload, dict) else 0
+            if not isinstance(vectors, list) or len(vectors) != len(texts):
+                raise RuntimeError("Ollama returned incomplete embeddings.")
+            return [[float(value) for value in vector] for vector in vectors]
+        except requests.RequestException as exc:
+            raise RuntimeError("Local Ollama embeddings are unavailable.") from exc
+    if not os.getenv("OPENAI_API_KEY", "").strip():
+        raise RuntimeError("No local embedding model or OpenAI embedding key is available.")
     from openai import OpenAI
 
     chosen = model or os.getenv("LIFE_INBOX_EMBEDDING_MODEL", "text-embedding-3-small")

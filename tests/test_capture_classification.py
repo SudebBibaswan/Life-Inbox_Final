@@ -104,7 +104,7 @@ def test_ambiguous_inputs_remain_unresolved(env,text):
     enable(env,answer("OTHER",confidence=.25))
     item=save(env,text);run(env)
     c=view(env,item)
-    assert c["primary_type"]=="OTHER" and c["status"]=="unresolved"
+    assert c["primary_type"]=="GENERAL_NOTE" and c["status"]=="unresolved"
     assert c["requires_action"] is False
 
 
@@ -125,7 +125,7 @@ def test_malformed_missing_unsupported_and_fabricated_evidence_fail_safely(env,o
     assert env["db"].get_item_from_db(item["id"])["raw_text"]=="Call Rahul"
 
 
-@pytest.mark.parametrize("confidence,status,kind",[(.95,"ready","TASK"),(.7,"uncertain","TASK"),(.3,"unresolved","OTHER")])
+@pytest.mark.parametrize("confidence,status,kind",[(.95,"ready","TASK"),(.7,"uncertain","TASK"),(.3,"unresolved","GENERAL_NOTE")])
 def test_confidence_thresholds(env,confidence,status,kind):
     enable(env,answer(confidence=confidence));item=save(env,"Call Rahul");run(env)
     c=view(env,item)
@@ -135,9 +135,27 @@ def test_confidence_thresholds(env,confidence,status,kind):
 def test_ai_unavailable_never_prevents_save_and_can_retry_after_connection(env):
     item=save(env,"Call Rahul")
     assert item["classification"]["status"]=="unavailable"
+    assert item["classification"]["primary_type"]=="TASK"
     enable(env,answer())
     env["service"].schedule(item["id"],env["users"][0]["id"],retry=True);run(env)
     assert view(env,item)["primary_type"]=="TASK"
+
+
+@pytest.mark.parametrize(("text", "primary", "secondary"), [
+    ("I completed the report and sent it to Rahul.", "COMPLETED_ACTION", "TASK"),
+    ("The EntropyAI prototype is blocked because the testing dataset is incomplete.", "BLOCKER", "DEPENDENCY"),
+    ("I decided to use subscription pricing because it creates predictable recurring revenue.", "DECISION", "PROJECT_UPDATE"),
+    ("I am waiting for Ankit to share the financial model.", "DEPENDENCY", "FOLLOW_UP"),
+    ("Here is a reference link about database indexing.", "REFERENCE", "INFORMATION"),
+    ("Remember this: my preferred working hours are 9 AM to 5 PM.", "PREFERENCE", None),
+])
+def test_provisional_meaning_is_useful_without_a_model(env, text, primary, secondary):
+    item = save(env, text)
+    meaning = item["classification"]
+    assert meaning["primary_type"] == primary
+    assert meaning["primary_type"] != "OTHER"
+    if secondary:
+        assert secondary in meaning["secondary_types"]
 
 
 def test_duplicate_processing_reuses_version_without_extra_calls(env):
@@ -181,7 +199,7 @@ def test_edit_during_provider_call_discards_obsolete_result(env):
         return json.dumps(answer())
     env["mp"].setattr(env["llm"],"complete",edit_then_reply)
     run(env)
-    assert view(env,item).get("primary_type") is None
+    assert view(env,item)["primary_type"] == "DECISION"
     assert view(env,item)["status"]=="queued"
 
 
@@ -238,6 +256,40 @@ def test_capture_api_save_and_enqueue_failure_preserves_note(env):
     response=client.post('/api/items',json={"raw_text":"I want to learn swimming."})
     assert response.status_code==200
     assert client.get(f'/api/items/{response.json()["id"]}').status_code==200
+
+
+def test_intelligence_status_and_backfill_are_owner_scoped(env):
+    client, auth = env["client"], env["auth"]
+    env["db"].set_current_owner_id(env["users"][0]["id"])
+    save(env, "A general historical note.")
+    client.cookies.set(auth.SESSION_COOKIE, auth.create_session_token(env["users"][0]["id"]))
+    status = client.get('/api/intelligence/status')
+    assert status.status_code == 200
+    assert status.json()["library_records"] == 1
+    queued = client.post('/api/intelligence/backfill?limit=10')
+    assert queued.status_code == 200
+    client.cookies.set(auth.SESSION_COOKIE, auth.create_session_token(env["users"][1]["id"]))
+    assert client.get('/api/intelligence/status').json()["library_records"] == 0
+
+
+def test_backfill_repairs_an_old_blank_classification_row(env):
+    db, service = env["db"], env["service"]
+    item = save(env, "I completed the report and sent it to Rahul.")
+    with db.SessionLocal() as session:
+        row = session.get(db.CaptureClassificationRecord, item["id"])
+        row.status = "ready"
+        row.result_json = None
+        row.result_source_version = None
+        row.extraction_status = "ready"
+        row.extraction_source_version = row.source_version
+        session.commit()
+    # The old row is still intelligible before a worker can run.
+    assert service.get_classification(item["id"])["primary_type"] == "COMPLETED_ACTION"
+    report = service.schedule_entity_backfill(env["users"][0]["id"], limit=10)
+    assert report["queued_for_evaluation"] == 1
+    with db.SessionLocal() as session:
+        row = session.get(db.CaptureClassificationRecord, item["id"])
+        assert row.result_json is not None
 
 
 def test_note_only_prompt_and_redacted_evidence(env):

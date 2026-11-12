@@ -8,7 +8,9 @@ import re
 _FOLLOW_UP = re.compile(
     r"^\s*(?:just tell|only\b|what about\b|anything\s+(?:else\s+)?pending|what(?:'s| is) still pending|"
     r"did i complete (?:it|that)|what was (?:he|she|they) supposed to|(?:and\s+)?what did (?:he|she|they)\b|"
-    r"show the original note)\b",
+    r"show the original note|what(?:'s| is) each person'?s (?:responsibilit(?:y|ies)|role)|"
+    r"each person'?s (?:responsibilit(?:y|ies)|role)|(?:yes\s+but\s+)?what is (?:this|that)|what do you mean|"
+    r"what(?:'s| is) blocking (?:the )?(?:prototype|project|it)|why (?:is|was) (?:the )?(?:prototype|project|it) blocked)\b",
     re.I,
 )
 
@@ -16,8 +18,19 @@ _FOLLOW_UP = re.compile(
 # fact or action, so an ordinary message does not need a capture-model call.
 _SOCIAL_QUERY = re.compile(r"^\s*(?:hi+|hey+|hello+|yo)?[\s,!.?]*(?:bro[\s,!.?]*)?(?:what(?:'s| is) up|how are you|how(?:'s| is) it going|what(?:'s| is|s) (?:your|ur) name|who are you)\b[\s!.?]*$", re.I)
 _GENERAL_KNOWLEDGE = re.compile(r"\b(?:tell me (?:something )?about|explain|what is|who is|why does|how does)\b", re.I)
-_MEMORY_CUES = re.compile(r"\b(?:notes?|library|tasks?|to-?dos?|reminders?|topics?|categories|calendar|schedule|priorit(?:y|ies)|overdue|promise(?:d)?|waiting|pending|sent|shared|completed|decision|decided|project|deadline|due|organize|organise|today|catch me up|leave off|save my place)\b", re.I)
+_MEMORY_CUES = re.compile(r"\b(?:notes?|library|tasks?|to-?dos?|reminders?|topics?|categories|calendar|schedule|priorit(?:y|ies)|overdue|promise(?:d)?|owe(?:s|d)?|waiting|pending|sent|shared|completed|decision|decided|project|deadline|due|organize|organise|today|catch me up|leave off|save my place|people|person|involved|responsibilit(?:y|ies)|roles?|team|goal|preference|feedback|block(?:er|ed|ing)?|attention|next)\b", re.I)
 _PERSON_REFERENCE = re.compile(r"\b(?:with|about|from|to|for)\s+[a-z][\w'-]{1,40}\b", re.I)
+_PERSONAL_FACT_CUES = re.compile(
+    r"\b(?:finali[sz]e(?:d)?|settle(?:d)?|confirm(?:ed)?|choose|chose|select(?:ed)?|"
+    r"decide(?:d)?|plan(?:ned)?|launch|status|update|feedback|recipe|brand(?:ing)?|"
+    r"business model|commit(?:ment|ted)?|promise(?:d)?|block(?:ed|er|ing)?|"
+    r"waiting|pending|complete(?:d)?|unfinished|next step)\b",
+    re.I,
+)
+_CONTEXTUAL_SUBJECT = re.compile(
+    r"\b(?:it|this|that|the\s+(?:prototype|project|launch|brand(?:\s+name)?|decision|plan|recipe))\b",
+    re.I,
+)
 
 
 def classify_chat_intent(question: str, history: list[dict] | None = None) -> str:
@@ -30,11 +43,19 @@ def classify_chat_intent(question: str, history: list[dict] | None = None) -> st
     if is_memory_follow_up(text, history):
         return "FOLLOW_UP"
     lowered = text.casefold()
-    if _MEMORY_CUES.search(text) or _PERSON_REFERENCE.search(text):
+    named_definition = re.match(
+        r"^\s*(?:[Ww]hat(?:'s| is)|[Tt]ell me about)\s+([A-Z][A-Za-z0-9_-]{1,80})\s*[?.!]*$",
+        text,
+    )
+    personal_decision = re.search(r"\b(?:i|we)\s+(?:choose|chose|decide|decided|select|selected)\b", text, re.I)
+    personal_history_question = bool(
+        re.match(r"^\s*(?:what|which|who|when|where|why|how|did|do|does|have|has|was|were)\b", text, re.I)
+        and re.search(r"\b(?:i|we|my|our|me|us)\b", text, re.I)
+    )
+    factual_question = bool(re.match(r"^\s*(?:what|which|who|when|where|why|how|did|do|does|have|has|was|were|is|are)\b", text, re.I))
+    if _MEMORY_CUES.search(text) or _PERSON_REFERENCE.search(text) or named_definition or personal_decision or personal_history_question or (factual_question and _PERSONAL_FACT_CUES.search(text)):
         return "MEMORY_RECALL"
     if re.search(r"\b(?:did|does|has|have|about|with|from|to)\s+[A-Z][a-z][\w'-]{1,40}\b", text):
-        return "PERSON_QUERY"
-    if re.search(r"\b(?:rahul|ankit|nisha|dev)\b", lowered):
         return "PERSON_QUERY"
     if _GENERAL_KNOWLEDGE.search(text) and not re.search(r"\b(?:my|our|saved|inbox)\b", lowered):
         return "GENERAL_KNOWLEDGE"
@@ -76,10 +97,55 @@ def interpret(question: str, history: list[dict] | None = None) -> dict:
         search_query = " ".join(contextual + [current])[:500]
     else:
         search_query = current
+        # A short contextual subject should inherit the last explicitly named
+        # entity in this chat. This is only a retrieval hint; the resulting
+        # answer must still be supported by the owner's source notes.
+        prior_questions = [
+            str(turn.get("text") or "").strip()
+            for turn in (history or [])
+            if turn.get("role") == "user" and str(turn.get("text") or "").strip()
+        ]
+        ignored = {"What", "Which", "Who", "When", "Where", "Why", "How", "Did", "Do", "Does", "Have", "Has", "Is", "Are", "Was", "Were", "The"}
+        has_named_subject = any(
+            name not in ignored
+            for name in re.findall(r"\b[A-Z][A-Za-z0-9_-]{1,80}\b", current)
+        )
+        if prior_questions and _CONTEXTUAL_SUBJECT.search(current) and not has_named_subject:
+            prior_names = re.findall(r"\b[A-Z][A-Za-z0-9_-]{1,80}\b", prior_questions[-1])
+            anchor = next((name for name in reversed(prior_names) if name not in ignored), None)
+            if anchor:
+                search_query = f"{anchor} {current}"[:500]
     combined = f"{search_query} {current}".casefold()
 
-    if re.search(r"\b(?:what|how many|number of|count)\s+(?:open\s+)?tasks?\b|\b(?:how many|number of|count).*\b(?:tasks?|todos?)\b|\bonly tasks?\b|\btask(?:s)? involving\b", combined):
+    retrieval_terms = []
+    if re.search(r"\b(?:each person'?s|people'?s|team(?: member)?s?)\s+(?:responsibilit(?:y|ies)|roles?)\b|\bwho (?:is|was) responsible for\b", current, re.I):
+        intent, relationship, categories = "project_responsibilities", "person_assigned_action", ["actions", "commitments", "dependencies", "pending_responses"]
+        retrieval_terms = ["will", "handle", "responsible", "needs"]
+    elif re.search(r"\b(?:who(?:\s+are)?(?:\s+all)?\s+(?:the\s+)?people\s+(?:involved|working)|(?:people|team)\s+(?:involved|working))\b", combined):
+        intent, relationship, categories = "project_people", "project_participants", ["people", "projects", "actions", "commitments"]
+    elif re.search(r"\b(?:what|how many|number of|count)\s+(?:open\s+)?tasks?\b|\b(?:how many|number of|count).*\b(?:tasks?|todos?)\b|\bonly tasks?\b|\btask(?:s)? involving\b", combined):
         intent, relationship, categories = "retrieve_tasks", "person_related_action", ["actions", "commitments", "dependencies", "pending_responses"]
+    elif re.search(r"\b(?:what|which).{0,80}\b(?:i|we)\s+(?:choose|chose|decide|decided|select|selected)\b", combined):
+        intent, relationship, categories = "decision_lookup", "decision_and_reason", ["decisions", "reasons", "alternatives"]
+        retrieval_terms = ["decided", "chose", "selected", "because", "reason"]
+    elif re.search(r"\b(?:who|what)\s+owes?\b|\bowed?\b", combined):
+        intent, relationship, categories = "commitment_lookup", "commitment_or_pending_action", ["commitments", "actions", "pending_responses"]
+        retrieval_terms = ["promised", "owe", "waiting", "due"]
+    elif re.search(r"\b(?:my|our)\s+goal\b", combined):
+        intent, relationship, categories = "goal_lookup", "goal_progress", ["goals", "actions", "blockers"]
+        retrieval_terms = ["want", "goal", "aim", "launch", "prototype"]
+    elif re.search(r"\b(?:[Ww]hat(?:'s| is)|[Tt]ell me about)\s+[A-Z][\w-]{1,80}\b", search_query):
+        intent, relationship, categories = "entity_definition", "entity_description", ["projects", "products", "information"]
+        retrieval_terms = ["is", "want", "build", "startup", "product", "service"]
+    elif re.search(r"\b(?:feedback|reaction|responses?)\b", combined):
+        intent, relationship, categories = "feedback_lookup", "reported_feedback", ["observations", "quantities"]
+        retrieval_terms = ["liked", "found", "said", "feedback"]
+    elif re.search(r"\b(?:already )?(?:completed|finished|done)\b", combined):
+        intent, relationship, categories = "completed_lookup", "completed_action", ["actions"]
+        retrieval_terms = ["completed", "finished", "sent", "tested"]
+    elif re.search(r"\b(?:needs? attention|what(?:'s| is) next|next step)\b", combined):
+        intent, relationship, categories = "attention_lookup", "open_work", ["blockers", "dependencies", "commitments", "actions"]
+        retrieval_terms = ["blocked", "waiting", "need", "promised", "unfinished"]
     elif re.search(r"\bwhat did (?:i|we) promise\b|\bwhat did i agree to do\b", combined):
         intent, relationship, categories = "user_promised_to_person", "user_to_person", ["commitments", "actions"]
     elif re.search(r"\bwhat did (?!i\b|we\b|they\b)(?:[a-z][\w'-]*|he|she) promise(?:\s+me)?\b", combined):
@@ -115,6 +181,7 @@ def interpret(question: str, history: list[dict] | None = None) -> dict:
         "intent": intent,
         "relationship": relationship,
         "requested_categories": categories,
+        "retrieval_terms": retrieval_terms,
         "task_only": task_only,
         "restrict_to_named_people": only_named_people,
         "entity_filters": {"people": []},

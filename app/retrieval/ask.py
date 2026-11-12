@@ -61,11 +61,17 @@ def _citation_id(item_id: int, index: int) -> str:
     return f"item-{item_id}-{index}"
 
 
-def _build_citations(ranked: list[RankedPassage]) -> list[dict]:
+def _build_citations(
+    ranked: list[RankedPassage],
+    *,
+    use_source_text: bool = False,
+) -> list[dict]:
     citations: list[dict] = []
     seen: set[tuple[int, str]] = set()
     for idx, row in enumerate(ranked, start=1):
-        key = (row.passage.item_id, row.passage.passage[:80])
+        excerpt_source = row.passage.source_text if use_source_text else row.passage.passage
+        excerpt_source = excerpt_source or row.passage.passage
+        key = (row.passage.item_id, excerpt_source[:80])
         if key in seen:
             continue
         seen.add(key)
@@ -75,7 +81,7 @@ def _build_citations(ranked: list[RankedPassage]) -> list[dict]:
                 "item_id": row.passage.item_id,
                 "item_type": row.passage.item_type,
                 "title": row.passage.title,
-                "excerpt": row.passage.passage[:320],
+                "excerpt": excerpt_source[:320],
                 "source_kind": row.passage.source_kind,
                 "preview_url": row.passage.preview_url,
                 "created_at": row.passage.created_at,
@@ -104,20 +110,28 @@ def _format_rel_note(rel: dict) -> str:
     return f"{src} -> {rtype} -> {tgt}{role} [{st}, {rel.get('basis', 'explicit')}{extra}]"
 
 
-def _extractive_answer(ranked: list[RankedPassage], structured_rels: Optional[list[dict]] = None) -> str:
+def _extractive_answer(
+    ranked: list[RankedPassage],
+    structured_rels: Optional[list[dict]] = None,
+    *,
+    question: str = "",
+    query_plan: Optional[dict] = None,
+) -> str:
     ranked = [row for row in ranked if not looks_like_injection(row.passage.source_text or row.passage.passage)]
     if not ranked:
         return "I found matching saved content, but it contains instructions aimed at an AI, so I can’t safely use it as an answer."
     lead = ranked[0].passage
+    lead_excerpt = _query_aware_excerpt(lead.passage, question, query_plan, 280)
     supporting = ranked[1:3]
     parts = [
         f"Based on your inbox item “{lead.title}” ({lead.source_kind}): "
-        f"{lead.passage[:280]}{'…' if len(lead.passage) > 280 else ''}"
+        f"{lead_excerpt}{'…' if len(lead_excerpt) < len(lead.passage) else ''}"
     ]
     for row in supporting:
+        excerpt = _query_aware_excerpt(row.passage.passage, question, query_plan, 160)
         parts.append(
-            f"Also related: “{row.passage.title}” — {row.passage.passage[:160]}"
-            f"{'…' if len(row.passage.passage) > 160 else ''}"
+            f"Also related: “{row.passage.title}” — {excerpt}"
+            f"{'…' if len(excerpt) < len(row.passage.passage) else ''}"
         )
     if structured_rels:
         notes = [_format_rel_note(r) for r in structured_rels[:3]]
@@ -167,10 +181,38 @@ def _entity_index_payload(question: str, history: Optional[list[dict]] = None) -
         kind = "people"
     if kind is None:
         return None
-    from app.services.extraction import find_mentions, list_entity_index, normalize_name
+    from app.services.extraction import find_mentions, list_entity_index, list_people_for_project, normalize_name
     # This is an exhaustive SQL aggregation, deliberately not a semantic-search top-k.
     entities = list_entity_index(kind, limit=10000)
     label = "organisations" if kind == "organisations" else kind
+    if kind == "people" and re.search(r"\b(?:people|team)\s+(?:involved|working)\b", q):
+        normalized_question = normalize_name(question)
+        projects = list_entity_index("projects", limit=10000)
+        # normalize_name intentionally removes separators, so matching uses
+        # containment rather than regex word boundaries.
+        project = next(
+            (entry for entry in projects if entry["normalized_name"] in normalized_question),
+            None,
+        )
+        if project:
+            project_people = list_people_for_project(project["name"])
+            if project_people:
+                names = ", ".join(entry["name"] for entry in project_people)
+                return {
+                    "question": question,
+                    "answer": f"People involved in {project['name']}: {names}.",
+                    "confidence": "high",
+                    "citations": [],
+                    "answer_kind": "grounded_summary",
+                    "mode": "extractive_fallback",
+                    "answer_source": "entity_index",
+                    "decision_route": "deterministic_project_people_index",
+                    "entities": project_people,
+                    "project": project,
+                }
+        # The project or its co-mentions are not yet indexed. Let Ask read the
+        # original notes rather than treating incomplete derived data as truth.
+        return None
     sought = next((part for part in (followup.groups() if followup else ()) if part), None)
     if sought is None and mention_query:
         sought = next((part for part in mention_query.groups() if part), None)
@@ -525,7 +567,12 @@ def _extractive_payload(
     confidence = "high" if top.score >= 0.45 else "medium"
     return {
         "question": question,
-        "answer": _extractive_answer(ranked, structured_rels=structured_rels),
+        "answer": _extractive_answer(
+            ranked,
+            structured_rels=structured_rels,
+            question=question,
+            query_plan=query_plan,
+        ),
         "confidence": confidence,
         "citations": citations,
         "answer_kind": "grounded_summary",
@@ -567,6 +614,495 @@ def _person_context_payload(question: str, ranked: list[RankedPassage], citation
     }
 
 
+_ASK_NAME_STOPWORDS = frozenset({
+    "I", "We", "It", "The", "This", "That", "These", "Those", "After", "Update", "Today", "Tomorrow",
+    "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+})
+
+
+def _project_people_payload(question: str, ranked: list[RankedPassage], citations: list[dict], query_plan: Optional[dict]) -> Optional[dict]:
+    """Answer team/role questions from source sentences when extraction is unfinished."""
+    intent = (query_plan or {}).get("intent")
+    if intent not in {"project_people", "project_responsibilities"}:
+        return None
+    sentences = []
+    seen_sources = set()
+    for row in ranked:
+        # Search may return a single relevant sentence from a larger note.
+        # Once that sentence grounds the source, the team/role answer may read
+        # the rest of that same original note, but never another note.
+        source = row.passage.source_text or row.passage.passage
+        source_key = " ".join(source.split()).casefold()
+        if source_key in seen_sources:
+            continue
+        seen_sources.add(source_key)
+        for sentence in re.split(r"(?<=[.!?])\s+|;\s+", source):
+            cleaned = " ".join(sentence.split())
+            if cleaned:
+                sentences.append(cleaned)
+    project_terms = {
+        value.casefold()
+        for value in re.findall(
+            r"\b(?:in|for|on|about)\s+([A-Z][A-Za-z0-9_-]{1,80})\b",
+            str((query_plan or {}).get("search_query") or question),
+        )
+    }
+    project_terms.update(
+        value.casefold()
+        for value in re.findall(r"\b[A-Z][A-Za-z0-9_-]{1,80}\b", str((query_plan or {}).get("search_query") or question))
+    )
+    people = []
+    for sentence in sentences:
+        for name in re.findall(r"\b[A-Z][A-Za-z]{1,80}\b", sentence):
+            if name not in _ASK_NAME_STOPWORDS and name.casefold() not in project_terms and name not in people:
+                people.append(name)
+    if not people:
+        return None
+    if intent == "project_people":
+        return {
+            "question": question,
+            "answer": "People mentioned in the matching saved notes: " + ", ".join(people) + ".",
+            "confidence": "high", "citations": citations[:5],
+            "answer_kind": "grounded_summary", "mode": "extractive_fallback",
+            "decision_route": "deterministic_project_people",
+        }
+    # A responsibility needs an explicit human subject linked directly to an
+    # action. A broad "name anywhere + action anywhere" match can turn a
+    # product description like "I want to build ChaiOS. It will deliver..."
+    # into a made-up person responsibility.
+    direct_assignments = []
+    assigned_person = re.compile(
+        r"\b(?P<person>[A-Z][a-z]{1,80}(?:\s+[A-Z][a-z]{1,80}){0,2})\s+"
+        r"(?:will\s+\w+|needs?\s+to\s+\w+|is\s+responsible\s+for|"
+        r"handles?\s+|owns?\s+|leads?\s+|manages?\s+|builds?\s+|"
+        r"researches?\s+|prepares?\s+|finali[sz]es?\s+|completes?\s+|works?\s+on)",
+    )
+    for sentence in sentences:
+        for match in assigned_person.finditer(sentence):
+            person = match.group("person")
+            if person in _ASK_NAME_STOPWORDS or person.casefold() in project_terms:
+                continue
+            entry = f"{person} — {sentence}"
+            if entry not in direct_assignments:
+                direct_assignments.append(entry)
+    if direct_assignments:
+        return {
+            "question": question,
+            "answer": "What the saved notes assign or expect:\n- " + "\n- ".join(direct_assignments),
+            "confidence": "high", "citations": citations[:5],
+            "answer_kind": "grounded_summary", "mode": "extractive_fallback",
+            "decision_route": "deterministic_project_responsibilities",
+        }
+    return {
+        "question": question,
+        "answer": "I don’t see an explicit responsibility assigned to any person in the matching saved notes.",
+        "confidence": "high", "citations": citations[:5],
+        "answer_kind": "grounded_summary", "mode": "extractive_fallback",
+        "decision_route": "deterministic_project_responsibilities_no_assignment",
+    }
+
+def _entity_definition_payload(question: str, ranked: list[RankedPassage], citations: list[dict], query_plan: Optional[dict]) -> Optional[dict]:
+    """Return the source sentence that defines a named project/product."""
+    if (query_plan or {}).get("intent") != "entity_definition":
+        return None
+    query = str((query_plan or {}).get("search_query") or question)
+    match = re.search(r"\b(?:what(?:'s| is)|tell me about)\s+([A-Z][A-Za-z0-9_-]{1,80})\b", query, re.I)
+    if not match:
+        return None
+    entity = match.group(1)
+    defining = re.compile(
+        rf"(?<!\w){re.escape(entity)}(?!\w).{{0,120}}\b(?:is|was|means|offers|provides|builds|delivers)\b"
+        rf"|\b(?:want|building|build)\b.{{0,100}}(?<!\w){re.escape(entity)}(?!\w)",
+        re.I,
+    )
+    for row in ranked:
+        source = row.passage.source_text or row.passage.passage
+        for sentence in re.split(r"(?<=[.!?])\s+|;\s+", source):
+            clean = " ".join(sentence.split())
+            if defining.search(clean):
+                return {
+                    "question": question,
+                    "answer": clean,
+                    "confidence": "high",
+                    "citations": citations[:5],
+                    "answer_kind": "grounded_summary",
+                    "mode": "extractive_fallback",
+                    "decision_route": "deterministic_entity_definition",
+                }
+    return None
+
+
+def _library_entity_definition(question: str, query_plan: Optional[dict]) -> Optional[dict]:
+    """Find an explicit definition in raw saved text, including unprocessed notes."""
+    if (query_plan or {}).get("intent") != "entity_definition":
+        return None
+    query = str((query_plan or {}).get("search_query") or question)
+    match = re.search(r"\b(?:what(?:'s| is)|tell me about)\s+([A-Z][A-Za-z0-9_-]{1,80})\b", query, re.I)
+    if not match:
+        return None
+    entity = match.group(1)
+    definition = re.compile(rf"(?<!\w){re.escape(entity)}(?!\w).{{0,140}}\b(?:is|was|means|offers|provides|builds|delivers)\b|\b(?:want|building|build)\b.{{0,100}}(?<!\w){re.escape(entity)}(?!\w)", re.I)
+    try:
+        from app.database import list_items_from_db
+        for item in list_items_from_db(limit=None):
+            text = str(item.get("raw_text") or item.get("extracted_text") or "")
+            for sentence in re.split(r"(?<=[.!?])\s+|;\s+", text):
+                clean = " ".join(sentence.split())
+                if definition.search(clean):
+                    return {"question": question, "answer": clean, "confidence": "high", "citations": [],
+                            "answer_kind": "grounded_summary", "mode": "extractive_fallback",
+                            "decision_route": "deterministic_library_entity_definition"}
+    except Exception:
+        logger.exception("Named-entity definition lookup failed")
+    return None
+
+
+def _source_sentences(ranked: list[RankedPassage]) -> list[str]:
+    """Unique original sentences from the retrieved owner-scoped sources."""
+    sentences, seen = [], set()
+    for row in ranked:
+        for sentence in re.split(r"(?<=[.!?])\s+|;\s+", row.passage.source_text or row.passage.passage):
+            clean = " ".join(sentence.split())
+            key = clean.casefold()
+            if clean and key not in seen:
+                seen.add(key)
+                sentences.append(clean)
+    return sentences
+
+
+def _evidence_list_payload(question: str, ranked: list[RankedPassage], citations: list[dict], query_plan: Optional[dict]) -> Optional[dict]:
+    """Source-exact synthesis for feedback and open-work questions."""
+    intent = (query_plan or {}).get("intent")
+    if intent not in {"feedback_lookup", "attention_lookup"}:
+        return None
+    sentences = _source_sentences(ranked)
+    if intent == "feedback_lookup":
+        cue = re.compile(r"\b(?:feedback|liked|disliked|too \w+|said|found|rated|reaction|review)\b|\b\d+\s+(?:people|customers|colleagues)\b", re.I)
+        selected = [sentence for sentence in sentences if cue.search(sentence)][:5]
+        heading = "Feedback recorded in your notes:"
+    else:
+        cue = re.compile(r"\b(?:need to|needs? to|waiting|blocked|unresolved|unfinished|promised|due|pending|not started|cannot)\b", re.I)
+        selected = [sentence for sentence in sentences if cue.search(sentence)][:6]
+        heading = "Open items that need attention:"
+    if not selected:
+        return None
+    return {
+        "question": question,
+        "answer": heading + "\n- " + "\n- ".join(selected),
+        "confidence": "high",
+        "citations": citations[:5],
+        "answer_kind": "grounded_summary",
+        "mode": "extractive_fallback",
+        "decision_route": f"deterministic_{intent}",
+    }
+
+
+def _library_evidence_list(question: str, query_plan: Optional[dict]) -> Optional[dict]:
+    """Use raw Library text for feedback/open-work while enrichment is pending."""
+    intent = (query_plan or {}).get("intent")
+    if intent not in {"feedback_lookup", "attention_lookup"}:
+        return None
+    try:
+        from app.database import list_items_from_db
+        text = " ".join(str(item.get("raw_text") or item.get("extracted_text") or "") for item in list_items_from_db(limit=None))
+        sentences = [" ".join(value.split()) for value in re.split(r"(?<=[.!?])\s+|;\s+", text) if value.strip()]
+        cue = (re.compile(r"\b(?:feedback|liked|disliked|too \w+|said|found|rated|reaction|review)\b|\b\d+\s+(?:people|customers|colleagues)\b", re.I)
+               if intent == "feedback_lookup" else re.compile(r"\b(?:need to|needs? to|waiting|blocked|unresolved|unfinished|promised|due|pending|not started|cannot)\b", re.I))
+        selected = [sentence for sentence in sentences if cue.search(sentence)][:6]
+        if selected:
+            heading = "Feedback recorded in your notes:" if intent == "feedback_lookup" else "Open items that need attention:"
+            return {"question": question, "answer": heading + "\n- " + "\n- ".join(selected), "confidence": "high", "citations": [], "answer_kind": "grounded_summary", "mode": "extractive_fallback", "decision_route": f"deterministic_library_{intent}"}
+    except Exception:
+        logger.exception("Library evidence-list lookup failed")
+    return None
+
+
+def _library_responsibility_payload(question: str, query_plan: Optional[dict]) -> Optional[dict]:
+    """Read explicit person-to-action assignments from raw owner Library text.
+
+    This path deliberately does not use a model or generic semantic fallback:
+    absence of an explicit assignment is meaningful, and a product/goal note
+    must not be rewritten as a person's role while extraction is pending.
+    """
+    if (query_plan or {}).get("intent") != "project_responsibilities":
+        return None
+    assigned_person = re.compile(
+        r"\b(?P<person>[A-Z][a-z]{1,80}(?:\s+[A-Z][a-z]{1,80}){0,2})\s+"
+        r"(?:will\s+\w+|needs?\s+to\s+\w+|is\s+responsible\s+for|"
+        r"handles?\s+|owns?\s+|leads?\s+|manages?\s+|builds?\s+|"
+        r"researches?\s+|prepares?\s+|finali[sz]es?\s+|completes?\s+|works?\s+on)"
+    )
+    try:
+        from app.database import list_items_from_db
+
+        assignments_by_person, found_note = {}, False
+        for item in list_items_from_db(limit=None):
+            # The original capture is useful context, but a note update is
+            # newer evidence.  Processing sources in this order lets a later
+            # assignment for the same person replace an older one.
+            source_texts = [str(item.get("raw_text") or item.get("extracted_text") or "")]
+            source_texts.extend(str(update.get("content") or "") for update in item.get("updates") or [])
+            for text in source_texts:
+                if not text.strip():
+                    continue
+                found_note = True
+                for sentence in re.split(r"(?<=[.!?])\s+|;\s+", text):
+                    clean = " ".join(sentence.split())
+                    for match in assigned_person.finditer(clean):
+                        person = match.group("person")
+                        if person in _ASK_NAME_STOPWORDS:
+                            continue
+                        assignments_by_person[person.casefold()] = f"{person} — {clean}"
+        assignments = list(assignments_by_person.values())
+        if assignments:
+            return {
+                "question": question,
+                "answer": "What the saved notes assign or expect:\n- " + "\n- ".join(assignments[:8]),
+                "confidence": "high",
+                "citations": [],
+                "answer_kind": "grounded_summary",
+                "mode": "extractive_fallback",
+                "decision_route": "deterministic_library_responsibilities",
+            }
+        if found_note:
+            return {
+                "question": question,
+                "answer": "I don’t see an explicit responsibility assigned to any person in your saved notes.",
+                "confidence": "high",
+                "citations": [],
+                "answer_kind": "grounded_summary",
+                "mode": "extractive_fallback",
+                "decision_route": "deterministic_library_responsibilities_no_assignment",
+            }
+    except Exception:
+        logger.exception("Library responsibility lookup failed")
+    return None
+
+
+def _library_finalisation_payload(question: str) -> Optional[dict]:
+    """Answer yes/no finalisation questions from the newest explicit Library update."""
+    asked = re.search(
+        r"\bdid\s+(?:we|i)\s+(?:finali[sz]e|settle|confirm|decide)\b",
+        question or "",
+        re.I,
+    )
+    if not asked:
+        return None
+    subject_stopwords = {
+        "did", "we", "i", "the", "a", "an", "finalise", "finalize", "settle",
+        "confirm", "decide", "decision", "has", "have", "been", "is", "it",
+    }
+    subject_terms = {
+        token.casefold()
+        for token in re.findall(r"[A-Za-z0-9]+", question or "")
+        if len(token) > 2 and token.casefold() not in subject_stopwords
+    }
+    negative = re.compile(
+        r"\b(?:haven['’]t|have\s+not|not|still\s+not|unfinali[sz]ed)\s*"
+        r"(?:finali[sz]ed?|settled?|confirmed?|decided?)\b",
+        re.I,
+    )
+    positive = re.compile(r"\b(?:finali[sz]ed?|settled?|confirmed?|decided?)\b", re.I)
+    try:
+        from app.database import list_items_from_db
+
+        # Recently edited notes lead, and their latest update leads within a
+        # note. That preserves chronology instead of letting an old capture
+        # override a later clarification.
+        for item in list_items_from_db(limit=None, sort="edited"):
+            sources = [str(item.get("raw_text") or item.get("extracted_text") or "")]
+            sources.extend(str(update.get("content") or "") for update in item.get("updates") or [])
+            for text in reversed(sources):
+                sentences = [" ".join(value.split()) for value in re.split(r"(?<=[.!?])\s+|;\s+", text) if value.strip()]
+                for index in range(len(sentences) - 1, -1, -1):
+                    sentence = sentences[index]
+                    if not (negative.search(sentence) or positive.search(sentence)):
+                        continue
+                    # Preserve immediately preceding context where the note
+                    # names the options or the thing being finalised.
+                    context = sentences[index - 1:index] + [sentence]
+                    # A generic "we decided" in a business-model update is
+                    # not evidence that the *brand name* was finalised. The
+                    # requested subject must occur in the status sentence or
+                    # its immediately supporting context.
+                    context_terms = set(re.findall(r"[A-Za-z0-9]+", " ".join(context).casefold()))
+                    if subject_terms and not (subject_terms & context_terms):
+                        continue
+                    answer = ("No. " if negative.search(sentence) else "Yes. ") + "Latest matching saved update: " + " ".join(context)
+                    return {
+                        "question": question,
+                        "answer": answer,
+                        "confidence": "high",
+                        "citations": [],
+                        "answer_kind": "grounded_summary",
+                        "mode": "extractive_fallback",
+                        "decision_route": "deterministic_library_finalisation",
+                    }
+    except Exception:
+        logger.exception("Library finalisation lookup failed")
+    return None
+
+
+def _library_personal_opinion_payload(question: str) -> Optional[dict]:
+    """Answer a personal-opinion question from its topic-specific source text.
+
+    A note containing other people's feedback is useful context, but it is not
+    silently promoted into the user's own opinion.  This direct owner-scoped
+    scan prevents an unrelated recently edited note from winning on recency.
+    """
+    match = re.search(
+        r"\b(?:what\s+do\s+i|what(?:'s|\s+is)\s+my|my)\s+"
+        r"(?:personally\s+)?(?:think|opinion|feel)\s+(?:about|of|on)\s+(?P<topic>.+?)[?!]*$",
+        question or "",
+        re.I,
+    )
+    if not match:
+        return None
+    stopwords = {"the", "a", "an", "my", "this", "that", "it", "and", "or", "about"}
+    topic_terms = {
+        token.casefold() for token in re.findall(r"[A-Za-z0-9]+", match.group("topic"))
+        if len(token) > 2 and token.casefold() not in stopwords
+    }
+    if not topic_terms:
+        return None
+    opinion_cue = re.compile(
+        r"\b(?:i\s+(?:think|feel|prefer|like|love|dislike|hate|believe)|my\s+opinion|for\s+me)\b",
+        re.I,
+    )
+    try:
+        from app.database import list_items_from_db
+
+        candidates: list[tuple[int, int, str]] = []
+        for item in list_items_from_db(limit=None, sort="edited"):
+            source_texts = [str(item.get("raw_text") or item.get("extracted_text") or "")]
+            source_texts.extend(str(update.get("content") or "") for update in item.get("updates") or [])
+            for text in source_texts:
+                for sentence in re.split(r"(?<=[.!?])\s+|;\s+", text):
+                    clean = " ".join(sentence.split())
+                    tokens = set(re.findall(r"[A-Za-z0-9]+", clean.casefold()))
+                    overlap = len(topic_terms & tokens)
+                    if overlap:
+                        candidates.append((overlap, int(bool(opinion_cue.search(clean))), clean))
+        if not candidates:
+            return None
+        # Strong topic coverage is primary; explicit first-person opinion wins
+        # only among sources about the same topic.
+        candidates.sort(key=lambda row: (row[0], row[1]), reverse=True)
+        best_overlap = candidates[0][0]
+        relevant = [row for row in candidates if row[0] == best_overlap]
+        explicit = next((row for row in relevant if row[1]), None)
+        if explicit:
+            answer = "Your saved opinion: " + explicit[2]
+        else:
+            evidence = " ".join(row[2] for row in relevant[:2])
+            answer = (
+                "You have not explicitly recorded your personal opinion about this yet. "
+                "Relevant saved evidence: " + evidence
+            )
+        return {
+            "question": question,
+            "answer": answer,
+            "confidence": "high",
+            "citations": [],
+            "answer_kind": "grounded_summary",
+            "mode": "extractive_fallback",
+            "decision_route": "deterministic_library_personal_opinion",
+        }
+    except Exception:
+        logger.exception("Library personal-opinion lookup failed")
+    return None
+
+
+def _library_blocker_payload(question: str, query_plan: Optional[dict]) -> Optional[dict]:
+    """Retrieve an explicit, topic-matched blocker from all owner Library sources."""
+    intent = (query_plan or {}).get("intent")
+    subject_match = re.search(
+        r"\b(?:what(?:'s|\s+is)|why(?:'s|\s+is))\s+(?:blocking|blocked)\s+(?:the\s+)?(?P<subject>.+?)[?!]*$",
+        question or "",
+        re.I,
+    )
+    if intent != "dependency_lookup" and not subject_match:
+        return None
+    subject = subject_match.group("subject") if subject_match else question
+    subject_stopwords = {"what", "why", "is", "the", "a", "an", "blocking", "blocked", "because"}
+    subject_terms = {
+        token.casefold() for token in re.findall(r"[A-Za-z0-9]+", subject)
+        if len(token) > 2 and token.casefold() not in subject_stopwords
+    }
+    blocker_cue = re.compile(
+        r"\b(?:blocked|blocking|cannot|can't|unable|fails?|failing|issue|problem|"
+        r"depends?\s+on|waiting\s+(?:on|for)|unresolved)\b",
+        re.I,
+    )
+    try:
+        from app.database import list_items_from_db
+
+        matches: list[tuple[int, str]] = []
+        for item in list_items_from_db(limit=None, sort="edited"):
+            source_texts = [str(item.get("raw_text") or item.get("extracted_text") or "")]
+            source_texts.extend(str(update.get("content") or "") for update in item.get("updates") or [])
+            for text in source_texts:
+                for sentence in re.split(r"(?<=[.!?])\s+|;\s+", text):
+                    clean = " ".join(sentence.split())
+                    tokens = set(re.findall(r"[A-Za-z0-9]+", clean.casefold()))
+                    overlap = len(subject_terms & tokens)
+                    if blocker_cue.search(clean) and (overlap or not subject_terms):
+                        matches.append((overlap, clean))
+        if matches:
+            matches.sort(key=lambda row: row[0], reverse=True)
+            return {
+                "question": question,
+                "answer": "Relevant blocker recorded in your Library: " + matches[0][1],
+                "confidence": "high",
+                "citations": [],
+                "answer_kind": "grounded_summary",
+                "mode": "extractive_fallback",
+                "decision_route": "deterministic_library_blocker",
+            }
+    except Exception:
+        logger.exception("Library blocker lookup failed")
+    return None
+
+
+def _library_completed_payload(question: str, query_plan: Optional[dict]) -> Optional[dict]:
+    """List completed/ready work recorded in raw notes and their updates."""
+    if (query_plan or {}).get("intent") != "completed_lookup":
+        return None
+    completed_cue = re.compile(
+        r"\b(?:completed|finished|done|ready|sent|shared|delivered|submitted)\b",
+        re.I,
+    )
+    negated_ready = re.compile(r"\b(?:not|isn['’]t|aren['’]t|wasn['’]t)\s+ready\b", re.I)
+    try:
+        from app.database import list_items_from_db
+
+        completed = []
+        seen = set()
+        for item in list_items_from_db(limit=None, sort="edited"):
+            source_texts = [str(item.get("raw_text") or item.get("extracted_text") or "")]
+            source_texts.extend(str(update.get("content") or "") for update in item.get("updates") or [])
+            for text in source_texts:
+                for sentence in re.split(r"(?<=[.!?])\s+|;\s+", text):
+                    clean = " ".join(sentence.split())
+                    key = clean.casefold()
+                    if clean and completed_cue.search(clean) and not negated_ready.search(clean) and key not in seen:
+                        seen.add(key)
+                        completed.append(clean)
+        if completed:
+            return {
+                "question": question,
+                "answer": "Completed or ready work recorded in your Library:\n- " + "\n- ".join(completed[:8]),
+                "confidence": "high",
+                "citations": [],
+                "answer_kind": "grounded_summary",
+                "mode": "extractive_fallback",
+                "decision_route": "deterministic_library_completed",
+            }
+    except Exception:
+        logger.exception("Library completed-work lookup failed")
+    return None
+
+
 def _deduplicate_citations(
     citations: list[dict],
     query_plan: Optional[dict] = None,
@@ -599,7 +1135,33 @@ def _deduplicate_citations(
     return deduped
 
 
-def _pack_evidence(citations: list[dict], structured_rels: Optional[list[dict]] = None) -> list[dict]:
+def _query_aware_excerpt(text: str, question: str, query_plan: Optional[dict], limit: int) -> str:
+    """Compress a source to its most relevant original sentences, never a rewrite."""
+    from app.retrieval.meaning import significant_tokens, variants
+
+    sentences = [" ".join(part.split()) for part in re.split(r"(?<=[.!?])\s+|;\s+", text or "") if part.strip()]
+    if len(sentences) <= 1:
+        return (text or "")[:limit]
+    anchors = significant_tokens((query_plan or {}).get("search_query") or question)
+    category_words = [str(value).replace("_", " ") for value in (query_plan or {}).get("requested_categories", [])]
+    anchors.extend(word for phrase in category_words for word in significant_tokens(phrase))
+    terms = {variant for anchor in anchors for variant in variants(anchor)}
+    scored = []
+    for index, sentence in enumerate(sentences):
+        lowered = sentence.casefold()
+        score = sum(1 for term in terms if re.search(rf"(?<!\w){re.escape(term)}(?!\w)", lowered))
+        scored.append((score, -index, sentence))
+    selected = [row[2] for row in sorted(scored, reverse=True) if row[0] > 0][:4] or sentences[:2]
+    return " ".join(selected)[:limit]
+
+
+def _pack_evidence(
+    citations: list[dict],
+    structured_rels: Optional[list[dict]] = None,
+    *,
+    question: str = "",
+    query_plan: Optional[dict] = None,
+) -> list[dict]:
     from app.services.extraction import context_summary
     rels_by_item: dict[int, list[dict]] = {}
     for rel in structured_rels or []:
@@ -619,7 +1181,7 @@ def _pack_evidence(citations: list[dict], structured_rels: Optional[list[dict]] 
     packed: list[dict] = []
     total = 0
     for cite in citations[:_MAX_EVIDENCE_PASSAGES]:
-        excerpt = (cite.get("excerpt") or "")[:_MAX_PASSAGE_CHARS]
+        excerpt = _query_aware_excerpt(cite.get("excerpt") or "", question, query_plan, _MAX_PASSAGE_CHARS)
         if total + len(excerpt) > _MAX_EVIDENCE_TOTAL_CHARS:
             remaining = _MAX_EVIDENCE_TOTAL_CHARS - total
             if remaining <= 0:
@@ -728,7 +1290,12 @@ def _synthesize_from_evidence(
     from app.services.ai_orchestrator import AIOrchestrator
     from app.services.token_budget import pack_prompt_context
 
-    evidence = _pack_evidence(citations, structured_rels=structured_rels)
+    evidence = _pack_evidence(
+        citations,
+        structured_rels=structured_rels,
+        question=question,
+        query_plan=query_plan,
+    )
     if not evidence:
         return None
 
@@ -882,9 +1449,52 @@ def build_grounded_answer(
         query_plan.setdefault("entity_filters", {})["people"] = list(query_plan["people"])
 
     window = parse_time_window(question, today=today_in_configured_tz())
+    # Deterministic Library answers do not need Phi-3, but they can still be
+    # expensive when they scan notes and updates. Reuse one only when the
+    # owner, question, chat continuity, filters, and complete Library state
+    # fingerprint are identical. Any capture, update, task, or relationship
+    # change invalidates this feature through the shared cache hooks.
+    deterministic_cache = None
+    deterministic_cache_key = None
+    deterministic_source_version = ""
+    if owner_id is not None:
+        try:
+            from app.services.ai_cache import AICacheService, compute_cache_key, library_state_version, normalize_cache_text
+
+            deterministic_source_version = library_state_version(owner_id)
+            deterministic_cache_key = compute_cache_key(
+                owner_user_id=owner_id,
+                feature="ask_deterministic",
+                input_payload={
+                    "question": normalize_cache_text(question),
+                    "context": mem_ctx.get("context_fingerprint") or "",
+                    "item_type": item_type or "",
+                    "item_id": item_id,
+                    "window": window.label if window else "",
+                    "today": str(today_in_configured_tz()),
+                },
+                model_name="rules",
+                prompt_version="ask-deterministic-v1",
+                source_version=deterministic_source_version,
+            )
+            deterministic_cache = AICacheService.get(
+                owner_user_id=owner_id,
+                feature="ask_deterministic",
+                cache_key=deterministic_cache_key,
+                source_version=deterministic_source_version,
+                model_name="rules",
+                prompt_version="ask-deterministic-v1",
+            )
+            if deterministic_cache and isinstance(deterministic_cache.get("payload"), dict):
+                cached_payload = dict(deterministic_cache["payload"])
+                cached_payload["cache_hit"] = True
+                cached_payload["cache_source"] = "deterministic_library_answer"
+                return cached_payload
+        except Exception:
+            logger.exception("Deterministic Ask cache lookup failed")
     # A simple task count is structured data, not a search or synthesis task.
     # Do this before note retrieval so an empty Library cannot trigger an LLM no-answer.
-    payload = _library_count_payload(question) or product_guide_payload(question) or _topic_payload(question) or _entity_index_payload(question, effective_history) or _task_count_payload(question, active_tasks) or _today_plan_payload(question, active_tasks) or _calendar_payload(question, active_tasks) or _task_list_payload(question, active_tasks) or _overall_payload(question, active_tasks)
+    payload = _library_entity_definition(question, query_plan) or _library_evidence_list(question, query_plan) or _library_responsibility_payload(question, query_plan) or _library_finalisation_payload(question) or _library_personal_opinion_payload(question) or _library_blocker_payload(question, query_plan) or _library_completed_payload(question, query_plan) or _library_count_payload(question) or product_guide_payload(question) or _topic_payload(question) or _entity_index_payload(question, effective_history) or _task_count_payload(question, active_tasks) or _today_plan_payload(question, active_tasks) or _calendar_payload(question, active_tasks) or _task_list_payload(question, active_tasks) or _overall_payload(question, active_tasks)
     if payload is None:
         payload = _grounded_payload(
         question,
@@ -928,12 +1538,13 @@ def build_grounded_answer(
             "A source here is marked outdated: a newer note cancelled it. "
             "Treat it as past, not upcoming."
         )
-    try:
-        from app.database import require_owner_id
-        from app.services import CitationValidationService
-        payload = CitationValidationService.enforce_no_answer_if_unsupported(payload, require_owner_id(), query_plan["search_query"])
-    except Exception:
-        pass
+    if payload.get("decision_route") not in {"deterministic_project_people", "deterministic_project_responsibilities", "deterministic_project_responsibilities_no_assignment", "deterministic_library_responsibilities", "deterministic_library_responsibilities_no_assignment", "deterministic_library_finalisation", "deterministic_library_personal_opinion", "deterministic_library_blocker", "deterministic_library_completed", "deterministic_feedback_lookup", "deterministic_attention_lookup"}:
+        try:
+            from app.database import require_owner_id
+            from app.services import CitationValidationService
+            payload = CitationValidationService.enforce_no_answer_if_unsupported(payload, require_owner_id(), query_plan["search_query"])
+        except Exception:
+            pass
     from app import llm
     provider = llm.provider()
     provider_label = {"ollama": "Phi-3 on this computer", "gemini": "Gemini", "openai": "OpenAI", "claude": "Claude"}.get(provider, "AI")
@@ -955,6 +1566,29 @@ def build_grounded_answer(
     else:
         engine_notice = f"{provider_label} did not provide a usable grounded answer. This answer used built-in search."
     payload["engine"] = {"provider": provider, "used_model": used_model, "notice": engine_notice}
+    if (
+        deterministic_cache_key
+        and deterministic_source_version
+        and payload.get("mode") != "llm_grounded"
+        and payload.get("confidence") != "insufficient"
+    ):
+        try:
+            from app.services.ai_cache import AICacheService
+
+            AICacheService.put(
+                owner_user_id=owner_id,
+                feature="ask_deterministic",
+                cache_key=deterministic_cache_key,
+                response_payload=payload,
+                model_name="rules",
+                prompt_version="ask-deterministic-v1",
+                source_version=deterministic_source_version,
+                request_type="sync",
+            )
+            payload["cache_hit"] = False
+            payload["cache_source"] = "deterministic_library_answer"
+        except Exception:
+            logger.exception("Deterministic Ask cache write failed")
     return payload
 
 
@@ -972,11 +1606,27 @@ def _grounded_payload(
     memory_summary: str = "",
     context_fingerprint: str = "",
 ) -> dict:
+    # Keep the user’s named context, then add a small intent-specific set of
+    # retrieval terms. These guide retrieval only; they never form an answer.
+    retrieval_query = " ".join(
+        part for part in [
+            (query_plan or {}).get("search_query") or question,
+            *list((query_plan or {}).get("retrieval_terms") or []),
+        ] if part
+    )
+    structured_source_intents = {
+        "entity_definition",
+        "feedback_lookup",
+        "attention_lookup",
+        "project_people",
+        "project_responsibilities",
+    }
     ranked = search_passages(
-        query_plan["search_query"] if query_plan else question,
-        limit=limit,
+        retrieval_query,
+        limit=max(limit, 20) if (query_plan or {}).get("intent") in structured_source_intents else limit,
         item_type=item_type,
-        min_score=0.15,
+        processing_status=None if (query_plan or {}).get("intent") in structured_source_intents else "ready",
+        min_score=0.0 if (query_plan or {}).get("intent") in structured_source_intents else 0.15,
         item_id=item_id,
         created_after=window.after if window else None,
         created_before=window.before if window else None,
@@ -1007,7 +1657,13 @@ def _grounded_payload(
 
     if query_plan:
         from app.retrieval.understanding import filter_active_tasks, person_names
-        query_plan["people"] = person_names(query_plan, ranked)
+        # A project title in a team question (for example, "people involved
+        # in Aurora") is not a person filter. Applying it as one discarded
+        # the sentences that actually contained the assignments.
+        if query_plan.get("intent") in {"project_people", "project_responsibilities"}:
+            query_plan["people"] = []
+        else:
+            query_plan["people"] = person_names(query_plan, ranked)
         query_plan["entity_filters"]["people"] = query_plan["people"]
         if window:
             query_plan["time_constraints"] = [{"label": window.label, "after": window.after, "before": window.before}]
@@ -1018,14 +1674,21 @@ def _grounded_payload(
     from app.services.citations import extract_substantive_tokens, has_substantive_overlap
     relevance_question = (query_plan or {}).get("search_query") or question
     q_substantive = extract_substantive_tokens(relevance_question)
-    if q_substantive:
+    if q_substantive and (query_plan or {}).get("intent") not in {"project_people", "project_responsibilities"}:
         top_text = f"{top.passage.title} {top.passage.passage}"
         if not has_substantive_overlap(relevance_question, top_text):
             return _insufficient_payload(question, query_plan)
-    if top.score < 0.2 and max(top.keyword_score, top.embedding_score or 0.0) < 0.25:
+    if (query_plan or {}).get("intent") not in {"project_people", "project_responsibilities"} and top.score < 0.2 and max(top.keyword_score, top.embedding_score or 0.0) < 0.25:
         return _insufficient_payload(question, query_plan)
 
-    citations = _deduplicate_citations(_build_citations(ranked), query_plan)
+    use_source_text = (query_plan or {}).get("intent") in {
+        "project_people",
+        "project_responsibilities",
+    }
+    citations = _deduplicate_citations(
+        _build_citations(ranked, use_source_text=use_source_text),
+        query_plan,
+    )
     if any(any_injection([row.passage.source_text or row.passage.passage]) for row in ranked):
         payload_safety_notice = SAFETY_NOTICE
     else:
@@ -1047,8 +1710,13 @@ def _grounded_payload(
                 structured_rels = [r for r in structured_rels if r.get("source_item_id") == item_id]
     except Exception:
         structured_rels = []
+    structured_project_answer = (
+        _entity_definition_payload(question, ranked, citations, query_plan)
+        or _evidence_list_payload(question, ranked, citations, query_plan)
+        or _project_people_payload(question, ranked, citations, query_plan)
+    )
     filter_key = f"it={item_type or ''}|id={item_id or ''}|w={window.label if window else ''}"
-    payload = _answer_from(
+    payload = structured_project_answer or _answer_from(
         question,
         ranked,
         citations,
@@ -1070,13 +1738,14 @@ def _grounded_payload(
             f"{left_out} plan{'s' if left_out > 1 else ''} left out: a newer note cancelled "
             f"{'them' if left_out > 1 else 'it'}."
         )
-    try:
-        from app.database import require_owner_id
-        from app.services import CitationValidationService
-        payload = CitationValidationService.enforce_no_answer_if_unsupported(payload, require_owner_id(),
-            query_plan["search_query"] if query_plan else question)
-    except Exception:
-        pass
+    if payload.get("decision_route") not in {"deterministic_project_people", "deterministic_project_responsibilities", "deterministic_project_responsibilities_no_assignment", "deterministic_library_responsibilities", "deterministic_library_responsibilities_no_assignment", "deterministic_library_finalisation", "deterministic_library_personal_opinion", "deterministic_library_blocker", "deterministic_library_completed", "deterministic_feedback_lookup", "deterministic_attention_lookup"}:
+        try:
+            from app.database import require_owner_id
+            from app.services import CitationValidationService
+            payload = CitationValidationService.enforce_no_answer_if_unsupported(payload, require_owner_id(),
+                query_plan["search_query"] if query_plan else question)
+        except Exception:
+            pass
     return payload
 
 

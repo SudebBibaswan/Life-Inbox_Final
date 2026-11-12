@@ -63,6 +63,12 @@ def _needs_work_for_item(session, db, item, cls_row, *, batch_type: str, owner_u
             return True
         if cls_row.status in {"failed", "unavailable", "queued"}:
             return True
+        try:
+            classification_payload = json.loads(cls_row.result_json) if cls_row.result_json else {}
+        except json.JSONDecodeError:
+            classification_payload = {}
+        if not classification_payload.get("primary_type"):
+            return True
         if getattr(cls_row, "extraction_status", None) in {"failed", "unavailable", "queued"}:
             return True
         return False

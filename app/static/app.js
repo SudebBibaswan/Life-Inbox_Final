@@ -2488,12 +2488,12 @@ function renderNote(note) {
 }
 
 
-const CAPTURE_TYPES = ['THOUGHT','IDEA','GOAL','TASK','COMMITMENT','DECISION','OBSERVATION','BLOCKER','INFORMATION','MEETING_NOTE','QUESTION','ASPIRATION','REFERENCE','OTHER'];
+const CAPTURE_TYPES = ['THOUGHT','IDEA','GOAL','TASK','COMMITMENT','DECISION','OBSERVATION','BLOCKER','INFORMATION','MEETING_NOTE','QUESTION','ASPIRATION','REFERENCE','PROJECT_UPDATE','COMPLETED_ACTION','FOLLOW_UP','DEPENDENCY','PREFERENCE','EVENT','REMINDER','GENERAL_NOTE','OTHER'];
 const classificationWatches = new Map();
 let latestMeaningCaptureId = null;
 function classificationLabel(value) {
-  if (!value) return '';
-  if (!value.primary_type) return ['queued','processing'].includes(value.status) ? 'Understanding…' : 'Meaning unclassified';
+  if (!value) return 'General note';
+  if (!value.primary_type) return ['queued','processing'].includes(value.status) ? 'Understanding…' : 'General note';
   const title = value.primary_type.toLowerCase().replaceAll('_',' ');
   return title.charAt(0).toUpperCase()+title.slice(1)+(value.is_stale?' · Needs refresh':value.status==='uncertain'?' · Uncertain':'')+(value.reminder_intent?' · Reminder intent':'');
 }
@@ -4733,6 +4733,39 @@ async function loadNotes(
       }
     }
   }
+}
+
+async function refreshLibraryIntelligenceProgress() {
+  const root = document.getElementById('intelligenceProgress');
+  const text = document.getElementById('intelligenceProgressText');
+  const button = document.getElementById('intelligenceBackfillButton');
+  if (!root || !text || !button) return;
+  try {
+    const report = await fetchJson('/api/intelligence/status', undefined, 'Unable to check Library processing.');
+    const outstanding = Number(report.unprocessed || 0) + Number(report.failed || 0) + Number(report.stale || 0) + Number(report.classification_missing || 0);
+    root.hidden = Number(report.library_records || 0) === 0;
+    if (!outstanding) {
+      text.textContent = `Library understanding is up to date · ${report.library_records || 0} saved item${Number(report.library_records) === 1 ? '' : 's'}.`;
+      button.hidden = true;
+      return;
+    }
+    text.textContent = `${outstanding} Library item${outstanding === 1 ? '' : 's'} need${outstanding === 1 ? 's' : ''} understanding or a retry.`;
+    button.hidden = false;
+  } catch { root.hidden = true; }
+}
+
+async function backfillLibraryIntelligence() {
+  const button = document.getElementById('intelligenceBackfillButton');
+  const text = document.getElementById('intelligenceProgressText');
+  if (!button || !text) return;
+  button.disabled = true;
+  try {
+    const result = await fetchJson('/api/intelligence/backfill?limit=200', {method: 'POST'}, 'Unable to queue Library processing.');
+    text.textContent = result.queued_for_evaluation ? `Queued ${result.queued_for_evaluation} item${result.queued_for_evaluation === 1 ? '' : 's'} for understanding.` : 'No Library items need processing.';
+    setTimeout(refreshLibraryIntelligenceProgress, 1200);
+  } catch (error) {
+    text.textContent = error.message || 'Could not queue Library processing.';
+  } finally { button.disabled = false; }
 }
 
 // This card lists only the topics you made yourself. The built-in ones already show up as clusters.
@@ -7110,6 +7143,7 @@ syncControlsFromUrl();
 paintSmartChips();
 loadAuthUser();
 loadNotes();
+refreshLibraryIntelligenceProgress();
 loadLatestAnalysis();
 loadTasks();
 loadTopics();

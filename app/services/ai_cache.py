@@ -30,6 +30,7 @@ DEFAULT_FEATURE_TTLS: dict[str, int] = {
 # Features whose outputs depend on the owner's wider library/task/relationship state.
 LIBRARY_DEPENDENT_FEATURES = (
     "ask_synthesis",
+    "ask_deterministic",
     "memory_answer",
     "intent_classify",
     "organize",

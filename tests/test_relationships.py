@@ -110,6 +110,42 @@ def test_multi_note_project_grouping_and_single_project_node(env):
     assert len(ask.get("relationships", [])) >= 1
 
 
+def test_project_state_card_is_owner_scoped_and_source_linked(env):
+    c = env["client"]
+    first = _save_note(
+        c,
+        "For Campus Launch, I promised Aarav I would send the vendor comparison by Monday.",
+    )
+    second = _save_note(
+        c,
+        "The prototype review depends on venue quotations for Campus Launch. Waiting on Zoya for them.",
+    )
+
+    response = c.get("/api/projects/Campus%20Launch/state")
+    assert response.status_code == 200, response.text
+    state = response.json()
+    assert state["project"] == "Campus Launch"
+    assert state["found"] is True
+    assert {person["name"] for person in state["people"]} >= {"Aarav", "Zoya"}
+    assert state["commitments"]
+    assert state["blockers"]
+    assert {source["item_id"] for source in state["sources"]} >= {first["id"], second["id"]}
+    assert all(entry["source_item_id"] for entry in state["recent_evidence"])
+
+
+def test_project_state_card_does_not_include_another_users_sources(multi_env):
+    alice, bob = multi_env["alice"], multi_env["bob"]
+    alice_item = _save_note(alice, "For ChaiOS, I promised Meera the launch brief.")
+    bob_item = _save_note(bob, "For ChaiOS, I promised Rohan a private budget.")
+
+    state = alice.get("/api/projects/ChaiOS/state").json()
+    assert state["found"] is True
+    source_ids = {source["item_id"] for source in state["sources"]}
+    assert alice_item["id"] in source_ids
+    assert bob_item["id"] not in source_ids
+    assert "Rohan" not in {person["name"] for person in state["people"]}
+
+
 # 2. Commitment direction fidelity (User -> Rahul vs Ankit -> User)
 def test_commitment_direction_fidelity_and_ask_direction(env):
     c = env["client"]

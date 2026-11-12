@@ -68,6 +68,25 @@ def test_people_questions_and_entity_followup_use_complete_index_not_text_search
     assert {source["item_id"] for source in followup["source_records"]} == {items["Rahul"]["id"], second_item["id"]}
 
 
+def test_people_index_returns_only_people_co_mentioned_with_the_requested_project(env):
+    from app.retrieval.ask import build_grounded_answer
+
+    project_text = "Meera and Kabir are working on ChaiOS."
+    understand(env, project_text, {
+        "people": [entity("Meera", project_text), entity("Kabir", project_text)],
+        "projects": [entity("ChaiOS", project_text)],
+    })
+    unrelated_text = "Rohan is working on a separate project."
+    understand(env, unrelated_text, {"people": [entity("Rohan", unrelated_text)]})
+    env["db"].set_current_owner_id(env["users"][0]["id"])
+
+    answer = build_grounded_answer("Who are all the people involved in ChaiOS?")
+
+    assert answer["decision_route"] == "deterministic_project_people_index"
+    assert [entry["name"] for entry in answer["entities"]] == ["Kabir", "Meera"]
+    assert "Rohan" not in answer["answer"]
+
+
 def test_entity_index_diagnostics_counts_only_current_extractions(env):
     from app.services.classification import entity_index_diagnostics
 
