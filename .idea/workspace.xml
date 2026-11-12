@@ -6,25 +6,8 @@
   <component name="ChangeListManager">
     <list default="true" id="28316077-6ad2-46e7-aec8-9ca6aad98103" name="Changes" comment="">
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/assistant.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/assistant.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/llm.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/llm.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/main.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/main.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/prompts.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/prompts.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/app/retrieval/ask.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/retrieval/ask.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/retrieval/search.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/retrieval/search.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/retrieval/understanding.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/retrieval/understanding.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/schemas.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/schemas.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/services/ai_cache.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/ai_cache.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/services/batch_jobs.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/batch_jobs.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/services/classification.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/classification.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/services/extraction.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/extraction.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/services/relationships.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/relationships.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/static/app.js" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/app.js" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/static/styles.css" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/styles.css" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/app/templates/index.html" beforeDir="false" afterPath="$PROJECT_DIR$/app/templates/index.html" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/tests/test_capture_classification.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_capture_classification.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/tests/test_information_extraction.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_information_extraction.py" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/tests/test_relationships.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_relationships.py" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/tests/test_retrieval.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_retrieval.py" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />

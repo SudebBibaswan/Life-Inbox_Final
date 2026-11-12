@@ -1462,12 +1462,18 @@ def build_grounded_answer(
             from app.services.ai_cache import AICacheService, compute_cache_key, library_state_version, normalize_cache_text
 
             deterministic_source_version = library_state_version(owner_id)
+            # A fully stated question should cache across ordinary chat turns.
+            # Include the conversation fingerprint only when interpretation
+            # actually borrowed prior context (for example, "what about it?").
+            cache_context = ""
+            if query_plan.get("is_follow_up") or normalize_cache_text(str(query_plan.get("search_query") or question)) != normalize_cache_text(question):
+                cache_context = mem_ctx.get("context_fingerprint") or ""
             deterministic_cache_key = compute_cache_key(
                 owner_user_id=owner_id,
                 feature="ask_deterministic",
                 input_payload={
                     "question": normalize_cache_text(question),
-                    "context": mem_ctx.get("context_fingerprint") or "",
+                    "context": cache_context,
                     "item_type": item_type or "",
                     "item_id": item_id,
                     "window": window.label if window else "",

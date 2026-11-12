@@ -16,6 +16,9 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections import OrderedDict
+from hashlib import sha256
+from threading import Lock
 from typing import Optional
 
 from app.engineering.telemetry import provider_call
@@ -26,6 +29,8 @@ _GEMINI_KEYS_BY_OWNER: dict[int, str] = {}
 _GEMINI_MODELS_BY_OWNER: dict[int, str] = {}
 _OLLAMA_PROBE: tuple[float, bool] = (0.0, False)
 _OLLAMA_EMBED_PROBE: tuple[float, bool] = (0.0, False)
+_EMBEDDING_CACHE: OrderedDict[tuple[int | None, str, str], list[float]] = OrderedDict()
+_EMBEDDING_CACHE_LOCK = Lock()
 
 
 def ollama_host() -> str:
@@ -396,7 +401,7 @@ def _ollama_generate(prompt: str, *, model: Optional[str] = None, timeout: float
     return payload["response"].strip()
 
 
-def embed(texts: list[str], *, model: Optional[str] = None) -> list[list[float]]:
+def _embed_uncached(texts: list[str], *, model: Optional[str] = None) -> list[list[float]]:
     """Create local Ollama embeddings when available, otherwise OpenAI embeddings."""
     if not texts or len(texts) > 33:
         raise ValueError("Embedding input must contain between 1 and 33 texts.")
@@ -434,6 +439,58 @@ def embed(texts: list[str], *, model: Optional[str] = None) -> list[list[float]]
     if len(vectors) != len(texts) or any(not vector for vector in vectors):
         raise RuntimeError("OpenAI returned an incomplete embedding response.")
     return vectors
+
+
+def _embedding_cache_limit() -> int:
+    try:
+        return max(0, min(4096, int(os.getenv("LIFE_INBOX_EMBEDDING_CACHE_SIZE", "512"))))
+    except ValueError:
+        return 512
+
+
+def embed(texts: list[str], *, model: Optional[str] = None) -> list[list[float]]:
+    """Embed text with a bounded owner-scoped LRU cache for repeat retrieval.
+
+    Only exact text/model matches reuse a vector.  Changed note passages have a
+    different digest, and each owner gets an independent cache namespace.
+    """
+    if not texts or len(texts) > 33:
+        raise ValueError("Embedding input must contain between 1 and 33 texts.")
+    limit = _embedding_cache_limit()
+    chosen = model or os.getenv("LIFE_INBOX_EMBEDDING_MODEL", "nomic-embed-text")
+    if limit == 0:
+        return _embed_uncached(texts, model=model)
+
+    owner_id = _current_owner_id()
+    keys = [
+        (owner_id, chosen, sha256(text.encode("utf-8")).hexdigest())
+        for text in texts
+    ]
+    vectors: list[Optional[list[float]]] = [None] * len(texts)
+    missing_indexes: list[int] = []
+    with _EMBEDDING_CACHE_LOCK:
+        for index, key in enumerate(keys):
+            cached = _EMBEDDING_CACHE.get(key)
+            if cached is None:
+                missing_indexes.append(index)
+            else:
+                _EMBEDDING_CACHE.move_to_end(key)
+                vectors[index] = list(cached)
+
+    if missing_indexes:
+        generated = _embed_uncached([texts[index] for index in missing_indexes], model=model)
+        if len(generated) != len(missing_indexes):
+            raise RuntimeError("Embedding provider returned incomplete cached batch.")
+        with _EMBEDDING_CACHE_LOCK:
+            for index, vector in zip(missing_indexes, generated):
+                stored = [float(value) for value in vector]
+                _EMBEDDING_CACHE[keys[index]] = stored
+                _EMBEDDING_CACHE.move_to_end(keys[index])
+                vectors[index] = list(stored)
+            while len(_EMBEDDING_CACHE) > limit:
+                _EMBEDDING_CACHE.popitem(last=False)
+
+    return [vector for vector in vectors if vector is not None]
 
 
 def record_usage(usage: dict, response) -> None:

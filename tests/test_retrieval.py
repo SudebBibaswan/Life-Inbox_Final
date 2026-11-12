@@ -124,6 +124,28 @@ def test_local_embedding_search_is_allowed_without_an_openai_key(client, monkeyp
     assert response.json()[0]["item_id"] == home["id"]
 
 
+def test_embedding_cache_reuses_unchanged_passages(client, monkeypatch):
+    from app import llm
+
+    calls = []
+    monkeypatch.setenv("LIFE_INBOX_EMBEDDING_CACHE_SIZE", "16")
+    with llm._EMBEDDING_CACHE_LOCK:
+        llm._EMBEDDING_CACHE.clear()
+
+    def fake_embed_uncached(texts, *, model=None):
+        calls.append(list(texts))
+        return [[float(index + 1), 1.0] for index, _ in enumerate(texts)]
+
+    monkeypatch.setattr(llm, "_embed_uncached", fake_embed_uncached)
+    first = llm.embed(["prototype blocker", "payment gateway failing"])
+    second = llm.embed(["prototype blocker", "payment gateway failing"])
+    third = llm.embed(["prototype blocker", "menu ready"])
+
+    assert first == second
+    assert len(third) == 2
+    assert calls == [["prototype blocker", "payment gateway failing"], ["menu ready"]]
+
+
 def test_ask_returns_citations_for_known_question(client):
     created = _seed_atomic_habits(client)
 
