@@ -366,7 +366,11 @@ def test_task_sources_are_named_by_the_notes_first_line_and_stay_private(client)
     message = "I should probably call Rahul about our Jaipur trip."
     confirm(client, say(client, message)["proposal"])
     task = client.get("/api/tasks").json()[0]
-    assert task["sources"] == [{"id": task["source_item_ids"][0], "label": "I should probably call Rahul about our Jaipur trip", "kind": "text"}]
+    source = task["sources"][0]
+    assert len(task["sources"]) == 1
+    assert {key: source[key] for key in ("id", "label", "kind")} == {"id": task["source_item_ids"][0], "label": "I should probably call Rahul about our Jaipur trip", "kind": "text"}
+    # with no AI model connected, the built-in rules still say what the note means
+    assert source["classification"]["primary_type"] == "TASK" and source["classification"]["provider"] == "built-in"
 
     note = client.post("/api/items", json={"raw_text": "Insurance renewal\nCompare two quotes and renew before the deadline."}).json()
     from app import database as db

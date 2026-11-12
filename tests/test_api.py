@@ -65,8 +65,12 @@ def test_home_page_loads(client):
     assert "text/html" in response.headers["content-type"]
     assert "<title>Life Inbox</title>" in response.text
     assert "Analyze Entire Inbox with AI" in response.text
-    assert 'id="view-home"' in response.text
-    assert 'href="#home" data-view="home"' in response.text
+    # The dashboard is the "Overview" view; Capture is the main page and comes first in the navbar
+    assert 'id="view-overview"' in response.text
+    assert 'href="#overview" data-view="overview"' in response.text
+    assert 'href="#home"' not in response.text
+    assert response.text.index('href="#capture" data-view="capture"') < response.text.index('href="#overview" data-view="overview"')
+    assert 'id="focusRing"' in response.text
     assert 'id="homeCaptureForm"' in response.text
     assert 'id="homeCalendarGrid"' in response.text
     assert 'id="themeToggle"' in response.text

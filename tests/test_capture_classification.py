@@ -132,12 +132,15 @@ def test_confidence_thresholds(env,confidence,status,kind):
     assert (c["status"],c["primary_type"])==(status,kind)
 
 
-def test_ai_unavailable_never_prevents_save_and_can_retry_after_connection(env):
+def test_ai_unavailable_never_prevents_save_and_a_connected_model_replaces_the_built_in_meaning(env):
     item=save(env,"Call Rahul")
-    assert item["classification"]["status"]=="unavailable"
-    enable(env,answer())
+    c=item["classification"]
+    # no model: the built-in rules still understand the note straight away
+    assert (c["status"],c["primary_type"],c["provider"])==("ready","TASK","built-in")
+    enable(env,answer("COMMITMENT","Call Rahul"))
     env["service"].schedule(item["id"],env["users"][0]["id"],retry=True);run(env)
-    assert view(env,item)["primary_type"]=="TASK"
+    c=view(env,item)
+    assert c["primary_type"]=="COMMITMENT" and c["provider"]=="gemini"
 
 
 def test_duplicate_processing_reuses_version_without_extra_calls(env):

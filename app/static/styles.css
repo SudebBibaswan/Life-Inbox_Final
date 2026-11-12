@@ -219,7 +219,9 @@ html:not([data-theme="light"]) .i-moon, html[data-theme="light"] .i-sun { displa
 .scroll-progress.on { opacity: 1; }
 
 .main { padding: 128px clamp(20px, 5vw, 64px) 40px; min-width: 0; }
-.view { max-width: 780px; margin: 0 auto; }
+/* Page widths follow the window: the minimum matches the Mac layout, and larger screens get more room. */
+:root { --page-narrow: clamp(780px, 52vw, 1000px); --page-wide: clamp(1180px, 76vw, 1600px); }
+.view { max-width: var(--page-narrow); margin: 0 auto; }
 .view[hidden] { display: none; }
 .view.enter { animation: viewIn 0.7s var(--ease) both; }
 @keyframes viewIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
@@ -464,7 +466,7 @@ html[data-theme="light"] { --spot: rgba(20, 20, 40, 0.045); }
 .dashboard-grid .panel { margin: 0; }
 
 /* ---------- Library ---------- */
-#view-library { max-width: 1120px; }
+#view-library { max-width: var(--page-wide); }
 .lib-form { display: grid; gap: 18px; }
 .searchbar {
   display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 22px;
@@ -717,7 +719,7 @@ body.gated .shell { filter: blur(3px); pointer-events: none; user-select: none; 
 @media (max-width: 640px) { .insights { grid-template-columns: 1fr; } .fc-time { display: none; } }
 
 /* ---------- Organize ---------- */
-#view-organize { max-width: 1120px; }
+#view-organize { max-width: var(--page-wide); }
 .org-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 40px; margin-bottom: 4px; }
 .org-head-text { min-width: 0; }
 .org-head h1 { margin: 14px 0 8px; font-weight: 500; font-size: clamp(36px, 5vw, 52px); line-height: 1.05; letter-spacing: -0.045em; }
@@ -1321,7 +1323,7 @@ html.hero-intro #t-capture:not(.split) { opacity: 0; animation: heroShow 0s 3s f
 
 /* ---- Wide navbar: logo left, links centred, tools right ---- */
 @media (min-width: 821px) {
-  .sidebar { width: min(1180px, calc(100vw - 48px)); max-width: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 0; padding: 9px 12px 9px 22px;
+  .sidebar { width: min(var(--page-wide), calc(100vw - 48px)); max-width: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 0; padding: 9px 12px 9px 22px;
     transition: top 0.7s var(--glide), width 0.7s var(--glide), padding 0.6s var(--glide), transform 0.8s var(--glide), background-color 0.5s ease, box-shadow 0.6s ease; }
   .sidebar.scrolled { width: min(1020px, calc(100vw - 48px)); padding: 6px 10px 6px 18px; }
   .brand { justify-self: start; margin: 0; }
@@ -2497,36 +2499,12 @@ html:not([data-theme="light"]) .feature, html:not([data-theme="light"]) .focus-c
 html { scrollbar-gutter: stable; }
 
 /* ---- Life Inbox Home: the existing screens stay intact around a data-backed workspace ---- */
-@media (min-width: 961px) {
-  .sidebar, .sidebar.scrolled, html[data-theme="light"] .sidebar, html[data-theme="light"] .sidebar.scrolled {
-    inset: 16px auto 16px 16px; transform: none; width: 76px; max-width: none; height: auto;
-    display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 12px;
-    padding: 14px 8px; border-radius: 25px; background: var(--glass-strong); border-color: var(--border);
-    box-shadow: var(--shadow-md); backdrop-filter: blur(24px) saturate(150%); -webkit-backdrop-filter: blur(24px) saturate(150%);
-  }
-  .sidebar.is-hidden { transform: none; }
-  .brand { margin: 0; width: 42px; height: 42px; justify-content: center; }
-  .brand-name { display: none; }
-  .brand-mark { width: 32px; height: 32px; }
-  .nav { width: 100%; min-height: 0; flex: 1; flex-direction: column; justify-content: flex-start; gap: 5px; padding: 5px 0; background: transparent; box-shadow: none; overflow-y: auto; }
-  html[data-theme="light"] .nav { background: transparent; box-shadow: none; }
-  .nav-indicator { left: 0; right: 0; width: auto; border-radius: 15px; }
-  .nav a { width: 58px; min-height: 54px; padding: 7px 2px; flex-direction: column; justify-content: center; gap: 3px; border-radius: 15px; font-size: 9px; line-height: 1.1; }
-  .nav a svg { display: block; width: 19px; height: 19px; }
-  .nav .badge { top: 2px; right: 5px; }
-  .nav-tools { margin: auto 0 0; flex-direction: column; gap: 8px; }
-  .main { margin-left: 76px; padding: 44px clamp(28px, 4vw, 64px) 52px; }
-  .main > .view:not([hidden]) { margin-bottom: 30px; }
-  html[data-view="ask"] .main { padding-bottom: 0; }
-}
-
-.home-view { max-width: 1540px; margin: 0 auto; }
+.home-view { max-width: var(--page-wide); margin: 0 auto; }
 .home-header { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin: 0 0 26px; }
 .home-eyebrow, .home-kicker { margin: 0 0 7px; color: var(--muted); font-size: 10px; font-weight: 650; letter-spacing: .13em; }
-.home-header h1 { margin: 0; font-size: clamp(30px, 3.1vw, 42px); font-weight: 560; letter-spacing: -.045em; line-height: 1.12; }
 .home-subtitle { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
-.home-capture-cta { flex: none; padding: 11px 16px; border-radius: 12px; background: #15845f; color: #fff; font-size: 12px; font-weight: 600; box-shadow: 0 8px 20px -12px rgba(16, 185, 129, .75); }
-.home-capture-cta:hover { background: #11966b; transform: translateY(-1px); }
+.home-capture-cta { flex: none; padding: 11px 16px; border-radius: 12px; background: var(--accent-strong); color: #fff; font-size: 12px; font-weight: 600; box-shadow: 0 8px 20px -12px color-mix(in srgb, var(--accent-strong) 75%, transparent); }
+.home-capture-cta:hover { background: color-mix(in srgb, var(--accent-strong) 88%, #fff); transform: translateY(-1px); }
 .home-layout { display: grid; grid-template-columns: minmax(220px, 265px) minmax(0, 1fr); align-items: start; gap: 20px; }
 .home-side, .home-content { display: grid; gap: 16px; min-width: 0; }
 .home-card, .home-stat { min-width: 0; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); box-shadow: var(--shadow-sm); }
@@ -2534,16 +2512,16 @@ html { scrollbar-gutter: stable; }
 .home-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .home-card-head h2 { margin: 0; font-size: 16px; font-weight: 580; letter-spacing: -.025em; }
 .home-kicker { margin-bottom: 4px; font-size: 9px; letter-spacing: .12em; }
-.home-card-icon, .home-spark { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 10px; background: color-mix(in srgb, #10b981 13%, transparent); color: #10b981; font-size: 19px; }
+.home-card-icon, .home-spark { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 10px; background: color-mix(in srgb, var(--accent-strong) 13%, transparent); color: var(--accent-strong); font-size: 19px; }
 .home-capture-form textarea { width: 100%; min-height: 94px; resize: vertical; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--ink); font: inherit; font-size: 12px; line-height: 1.5; }
-.home-capture-form textarea:focus { outline: 2px solid color-mix(in srgb, #10b981 48%, transparent); border-color: #10b981; }
+.home-capture-form textarea:focus { outline: 2px solid color-mix(in srgb, var(--accent-strong) 48%, transparent); border-color: var(--accent-strong); }
 .home-capture-form textarea::placeholder { color: var(--muted); }
 .home-capture-form input { width: 100%; margin-bottom: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--ink); font: inherit; font-size: 12px; }
 .saved-place-row { display: flex; justify-content: space-between; gap: 8px; align-items: start; padding: 8px 0; border-top: 1px solid var(--border); font-size: 12px; }
 .saved-place-row strong, .saved-place-row span { display: block; }
 .saved-place-row span { color: var(--muted); margin-top: 2px; }
 .home-capture-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; color: var(--muted); font-size: 10px; }
-.home-capture-foot button { padding: 8px 10px; border-radius: 9px; background: color-mix(in srgb, #10b981 14%, var(--surface)); color: #10b981; font-size: 11px; font-weight: 600; }
+.home-capture-foot button { padding: 8px 10px; border-radius: 9px; background: color-mix(in srgb, var(--accent-strong) 14%, var(--surface)); color: var(--accent-strong); font-size: 11px; font-weight: 600; }
 .home-capture-foot button:disabled { opacity: .55; cursor: wait; }
 .home-month-nav { display: flex; gap: 4px; }
 .home-month-nav button { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 8px; background: var(--surface-2); color: var(--ink); font-size: 19px; line-height: 1; }
@@ -2554,62 +2532,52 @@ html { scrollbar-gutter: stable; }
 .home-cal-day, .home-cal-blank { position: relative; display: grid; place-items: center; aspect-ratio: 1; min-width: 0; border-radius: 9px; }
 .home-cal-day { background: transparent; color: var(--ink); font-size: 10px; }
 .home-cal-day:hover { box-shadow: inset 0 0 0 1px var(--border-strong); }
-.home-cal-day.is-today { outline: 1px solid #10b981; outline-offset: -1px; font-weight: 700; }
-.home-cal-day.heat-1 { background: rgba(16, 185, 129, .14); }
-.home-cal-day.heat-2 { background: rgba(16, 185, 129, .24); }
-.home-cal-day.heat-3 { background: rgba(16, 185, 129, .38); }
-.home-cal-day.heat-4 { background: rgba(16, 185, 129, .56); color: #052e22; }
-.home-cal-day i { position: absolute; right: 2px; bottom: 1px; color: color-mix(in srgb, #10b981 75%, var(--ink)); font-size: 7px; font-style: normal; line-height: 1; }
+.home-cal-day.is-today { outline: 1px solid var(--accent-strong); outline-offset: -1px; font-weight: 700; }
+.home-cal-day.heat-1 { background: color-mix(in srgb, var(--accent-strong) 14%, transparent); }
+.home-cal-day.heat-2 { background: color-mix(in srgb, var(--accent-strong) 24%, transparent); }
+.home-cal-day.heat-3 { background: color-mix(in srgb, var(--accent-strong) 38%, transparent); }
+.home-cal-day.heat-4 { background: color-mix(in srgb, var(--accent-strong) 56%, transparent); color: #fff; }
+.home-cal-day i { position: absolute; right: 2px; bottom: 1px; color: color-mix(in srgb, var(--accent-strong) 75%, var(--ink)); font-size: 7px; font-style: normal; line-height: 1; }
 .home-calendar-hint { min-height: 30px; margin: 9px 0 0; color: var(--muted); font-size: 9px; line-height: 1.5; }
 .home-topic-list { display: grid; gap: 3px; }
 .home-topic { display: flex; align-items: center; gap: 9px; min-height: 31px; padding: 4px 6px; border-radius: 8px; color: var(--ink); font-size: 11px; text-decoration: none; }
 .home-topic:hover { background: var(--surface-2); }
-.home-topic-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: #10b981; }
+.home-topic-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--accent-strong); }
 .home-small-link { color: var(--muted); font-size: 10px; text-decoration: none; white-space: nowrap; }
-.home-small-link:hover { color: #10b981; }
+.home-small-link:hover { color: var(--accent-strong); }
 .home-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .home-stat { display: grid; gap: 5px; padding: 15px 17px; color: var(--ink); text-decoration: none; transition: transform .2s ease, border-color .2s ease; }
-.home-stat:hover { transform: translateY(-2px); border-color: color-mix(in srgb, #10b981 45%, var(--border)); }
+.home-stat:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--accent-strong) 45%, var(--border)); }
 .home-stat-label { color: var(--muted); font-size: 10px; }
 .home-stat strong { font-size: 27px; font-weight: 570; line-height: 1.2; letter-spacing: -.04em; }
 .home-stat-foot { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 9px; }
-.home-stat-foot i { color: #10b981; font-size: 12px; font-style: normal; }
+.home-stat-foot i { color: var(--accent-strong); font-size: 12px; font-style: normal; }
 .home-content-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
 .home-task-list, .home-recent-list { display: grid; }
 .home-task-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 0; border-top: 1px solid var(--border); }
-button.home-task-mark { display: inline-block; width: 12px; height: 12px; flex: none; border: 1px solid #10b981; border-radius: 50%; background: transparent; cursor: pointer; padding: 0; margin: 0; transition: background .15s ease; }
-button.home-task-mark:hover { background: rgba(16, 185, 129, .25); }
-button.home-task-mark.is-checked { background: #10b981; }
+.home-task-mark { width: 9px; height: 9px; flex: none; border: 1px solid var(--accent-strong); border-radius: 50%; }
+/* The Overview rows use a button here so a task can be ticked off in place: same dot, no default button box */
+button.home-task-mark { display: inline-block; padding: 0; background: transparent; cursor: pointer; }
+button.home-task-mark:hover { background: color-mix(in srgb, var(--accent-strong) 25%, transparent); }
+button.home-task-mark.is-checked { background: var(--accent-strong); }
 .home-task-row.is-done .home-task-copy a:first-child { text-decoration: line-through; opacity: .7; }
-.home-task-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.home-task-priority { font-size: 8px; padding: 1px 4px; border-radius: 4px; font-weight: 600; text-transform: uppercase; letter-spacing: .02em; }
-.home-task-priority.priority-high { background: rgba(239, 68, 68, .16); color: #ef4444; }
-.home-task-priority.priority-medium { background: rgba(245, 158, 11, .16); color: #f59e0b; }
-.home-task-priority.priority-low { background: rgba(59, 130, 246, .16); color: #3b82f6; }
-.home-task-status { font-size: 8px; padding: 1px 4px; border-radius: 4px; color: var(--muted); background: var(--surface-2); }
-.home-task-status.status-completed { color: #10b981; }
-.home-date-focus-banner { display: inline-flex; align-items: center; gap: 10px; margin: 6px 0 10px; padding: 4px 12px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border-strong); font-size: 12px; color: var(--ink); }
-.home-date-focus-indicator strong { color: #10b981; font-weight: 600; }
-html[data-theme="light"] .home-date-focus-indicator strong { color: #059669; }
-.home-date-focus-clear { background: transparent; border: 1px solid var(--border-strong); border-radius: 999px; padding: 2px 10px; font-size: 11px; color: var(--ink); cursor: pointer; transition: background .15s ease, border-color .15s ease; font-weight: 500; }
-.home-date-focus-clear:hover { background: var(--surface-3, rgba(255, 255, 255, 0.08)); border-color: var(--ink); }
 .home-task-copy { display: grid; min-width: 0; flex: 1; gap: 2px; }
 .home-task-copy > a:first-child { overflow: hidden; color: var(--ink); font-size: 11px; font-weight: 520; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
-.home-task-copy > a:first-child:hover { color: #10b981; }
+.home-task-copy > a:first-child:hover { color: var(--accent-strong); }
 .home-task-source { color: var(--muted); font-size: 9px; text-decoration: none; }
-.home-task-source:hover { color: #10b981; }
+.home-task-source:hover { color: var(--accent-strong); }
 .home-task-date { flex: none; color: var(--muted); font-size: 9px; }
 .home-empty { margin: 0; padding: 8px 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .home-recent-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 0; border-top: 1px solid var(--border); color: var(--ink); text-decoration: none; }
-.home-recent-row:hover .home-recent-copy b { color: #10b981; }
-.home-recent-type { display: grid; place-items: center; width: 29px; height: 29px; flex: none; border-radius: 9px; background: var(--surface-2); color: #10b981; font-size: 11px; }
+.home-recent-row:hover .home-recent-copy b { color: var(--accent-strong); }
+.home-recent-type { display: grid; place-items: center; width: 29px; height: 29px; flex: none; border-radius: 9px; background: var(--surface-2); color: var(--accent-strong); font-size: 11px; }
 .home-recent-copy { display: grid; min-width: 0; flex: 1; gap: 2px; }
 .home-recent-copy b { overflow: hidden; font-size: 10px; font-weight: 540; text-overflow: ellipsis; white-space: nowrap; }
 .home-recent-copy small { color: var(--muted); font-size: 9px; }
 .home-recent-arrow { color: var(--muted); font-size: 12px; }
-.home-insight-card { background: color-mix(in srgb, #10b981 5%, var(--surface)); }
+.home-insight-card { background: color-mix(in srgb, var(--accent-strong) 5%, var(--surface)); }
 .home-insight-text { margin: 0 0 12px; color: var(--ink); font-size: 12px; line-height: 1.7; }
-.home-insight-source { display: flex; justify-content: space-between; gap: 10px; padding-top: 11px; border-top: 1px solid var(--border); color: #10b981; font-size: 10px; text-decoration: none; }
+.home-insight-source { display: flex; justify-content: space-between; gap: 10px; padding-top: 11px; border-top: 1px solid var(--border); color: var(--accent-strong); font-size: 10px; text-decoration: none; }
 .home-insight-source span { flex: none; }
 
 @media (max-width: 1100px) {
@@ -2624,7 +2592,6 @@ html[data-theme="light"] .home-date-focus-indicator strong { color: #059669; }
 }
 @media (max-width: 640px) {
   .home-header { align-items: flex-start; flex-direction: column; gap: 14px; }
-  .home-header h1 { font-size: 30px; }
   .home-capture-cta { padding: 9px 12px; }
   .home-side, .home-content-grid { grid-template-columns: minmax(0, 1fr); }
   .home-topics-card { grid-column: auto; }
@@ -2769,148 +2736,62 @@ button.sp-item.is-on { color: var(--ink) !important; }
 
 /* ---- Wide navbar: fixed in place. It never shrinks or hides on scroll; logo and icons stay plain, with no capsule behind them ---- */
 @media (min-width: 821px) {
-  .sidebar, .sidebar.scrolled, .sidebar.is-hidden { top: 20px; width: min(1180px, calc(100vw - 48px)); padding: 9px 12px 9px 22px; transform: translateX(-50%); }
+  .sidebar, .sidebar.scrolled, .sidebar.is-hidden { top: 20px; width: min(var(--page-wide), calc(100vw - 48px)); padding: 9px 12px 9px 22px; transform: translateX(-50%); }
   .brand { padding: 6px 14px 6px 8px; margin-left: -8px; }
   .nav-tools { padding: 4px; }
 }
 
-/* Keep the dashboard rail geometry after the legacy wide-navbar rules above. */
+/* Overview grid (desktop): every card sits in one 3-column grid, rows share a height, no empty gaps. */
 @media (min-width: 961px) {
-  .shell > .sidebar,
-  .shell > .sidebar.scrolled,
-  .shell > .sidebar.is-hidden {
-    inset: 16px auto 16px 16px;
-    width: 176px;
-    min-width: 176px;
-    max-width: 176px;
-    height: auto;
-    transform: none;
+  html[data-view="overview"] .home-layout {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas:
+      "stats stats stats"
+      "focus focus capsule"
+      "quick calendar capsule"
+      "topics calendar coming"
+      "recent recent parking"
+      "recent recent insight";
+    gap: 16px;
+    align-items: stretch;
+    align-content: start;
   }
-  .shell > .main { margin-left: 176px; }
+  html[data-view="overview"] .home-side,
+  html[data-view="overview"] .home-content,
+  html[data-view="overview"] .home-content-grid { display: contents; }
+  html[data-view="overview"] .home-stats { grid-area: stats; }
+  html[data-view="overview"] .home-content-grid > .home-task-card:first-child { grid-area: focus; }
+  html[data-view="overview"] .home-content-grid > .home-task-card:nth-child(2) { grid-area: coming; }
+  html[data-view="overview"] .home-quick-card { grid-area: quick; }
+  html[data-view="overview"] .home-calendar-card { grid-area: calendar; }
+  html[data-view="overview"] .home-topics-card { grid-area: topics; }
+  html[data-view="overview"] .parking-card { grid-area: parking; }
+  html[data-view="overview"] .focus-capsule-card { grid-area: capsule; }
+  html[data-view="overview"] .home-recent-card { grid-area: recent; }
+  html[data-view="overview"] .home-insight-card { grid-area: insight; }
+  html[data-view="overview"] .home-card { display: flex; flex-direction: column; }
+  html[data-view="overview"] .home-quick-card .home-capture-form { display: flex; flex-direction: column; flex: 1; }
+  html[data-view="overview"] .home-quick-card textarea { flex: 1; }
+  html[data-view="overview"] .home-calendar-card .home-calendar-hint { margin-top: auto; padding-top: 10px; }
+  html[data-view="overview"] .focus-capsule-card { justify-content: flex-start; }
 }
 
 /* Global button palettes are meant for actions, not calendar cells. */
 .home-view button.home-cal-day { background: transparent !important; box-shadow: none !important; }
 html[data-theme="light"] .home-view button.home-cal-day { color: var(--ink) !important; }
-.home-view button.home-cal-day.heat-1 { background: rgba(16, 185, 129, .14) !important; }
-.home-view button.home-cal-day.heat-2 { background: rgba(16, 185, 129, .24) !important; }
-.home-view button.home-cal-day.heat-3 { background: rgba(16, 185, 129, .38) !important; }
-.home-view button.home-cal-day.heat-4 { background: rgba(16, 185, 129, .56) !important; }
-html[data-theme="light"] .home-view button.home-cal-day.heat-4 { color: #052e22 !important; }
-.home-view button.home-cal-day.is-selected { outline: 2px solid #10b981 !important; outline-offset: -2px !important; box-shadow: inset 0 0 0 2px rgba(16, 185, 129, .45) !important; font-weight: 700 !important; }
-html[data-theme="light"] .home-view button.home-cal-day.is-selected { outline: 2px solid #059669 !important; outline-offset: -2px !important; box-shadow: inset 0 0 0 2px rgba(5, 150, 105, .35) !important; }
-
-/* The Home dashboard is a single desktop workspace; keep the page and rail still. */
-@media (min-width: 961px) and (min-height: 700px) {
-  html[data-view="home"], html[data-view="home"] body {
-    height: 100%;
-    overflow: hidden;
-    scrollbar-gutter: auto;
-  }
-  html[data-view="home"] .shell {
-    height: 100dvh;
-    min-height: 0;
-    overflow: hidden;
-  }
-  html[data-view="home"] .main {
-    height: 100dvh;
-    min-height: 0;
-    overflow: hidden;
-    padding-top: 30px;
-    padding-bottom: 18px;
-  }
-  html[data-view="home"] .home-view {
-    display: flex;
-    width: 100%;
-    max-width: none;
-    height: 100%;
-    min-height: 0;
-    flex-direction: column;
-  }
-  html[data-view="home"] .home-header { flex: none; margin-bottom: 16px; }
-  html[data-view="home"] .home-layout { flex: 1; min-height: 0; }
-  html[data-view="home"] .home-side { align-content: start; gap: 10px; }
-  html[data-view="home"] .home-card { padding: 14px; }
-  html[data-view="home"] .home-calendar-grid { gap: 2px; }
-  html[data-view="home"] .home-cal-day,
-  html[data-view="home"] .home-cal-blank { aspect-ratio: auto; height: 25px; }
-  html[data-view="home"] .home-topics-card .home-topic-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px 6px; }
-  html[data-view="home"] .home-topics-card .home-topic { min-height: 27px; }
-  html[data-view="home"] #nav { overflow: hidden; scrollbar-width: none; }
-  html[data-view="home"] #nav::-webkit-scrollbar { display: none; }
-  html[data-view="home"] #nav a { min-height: 45px; }
-}
-
-/* Desktop pages stay inside the app frame; long page content scrolls without a visible track. */
-@media (min-width: 961px) {
-  html, html body { overflow: hidden; }
-  html body, html body .shell { height: 100dvh; min-height: 0; }
-  html body .shell { overflow: hidden; }
-  html body .sidebar,
-  html body .sidebar.scrolled,
-  html body .sidebar.is-hidden {
-    left: 16px;
-    right: auto;
-    width: 176px;
-    min-width: 176px;
-    max-width: 176px;
-  }
-  html body .nav { width: 100%; overflow: hidden; scrollbar-width: none; }
-  html body .nav::-webkit-scrollbar { display: none; }
-  html body .nav a {
-    width: 100%;
-    min-width: 0;
-    min-height: 56px;
-    padding: 7px 2px;
-    overflow: visible;
-    white-space: nowrap;
-    font-size: 13.5px;
-    line-height: 1.2;
-  }
-  html body .nav a span { flex: 0 0 auto; width: auto; max-width: none; overflow: visible; text-overflow: clip; white-space: nowrap; }
-  html body .sidebar .account-pop {
-    top: auto;
-    right: auto;
-    bottom: 0;
-    left: calc(100% + 14px);
-    max-height: calc(100dvh - 32px);
-    overflow-y: auto;
-    scrollbar-width: none;
-    transform-origin: bottom left;
-  }
-  html body .sidebar .account-pop::-webkit-scrollbar { display: none; }
-  html body .sidebar .account-pop:not([hidden]) { animation-name: account-pop-up; }
-  @keyframes account-pop-up { from { opacity: 0; transform: translateY(8px) scale(0.96); } to { opacity: 1; transform: none; } }
-  html body .main {
-    height: 100dvh;
-    min-height: 0;
-    margin-left: 176px;
-    overflow: hidden;
-    padding-top: 34px;
-    padding-bottom: 20px;
-  }
-  html body .main > .view:not([hidden]) {
-    flex: 1 1 auto;
-    min-height: 0;
-    max-height: 100%;
-    margin: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: none;
-  }
-  html body .main > .view:not([hidden])::-webkit-scrollbar { display: none; }
-  /* Home can grow beyond one viewport when real tasks, captures, and insights
-     arrive.  It uses the same internal vertical scroller as every other page. */
-  html[data-view="home"] body .main > .home-view { overflow-y: auto; }
-}
+.home-view button.home-cal-day.heat-1 { background: color-mix(in srgb, var(--accent-strong) 14%, transparent) !important; }
+.home-view button.home-cal-day.heat-2 { background: color-mix(in srgb, var(--accent-strong) 24%, transparent) !important; }
+.home-view button.home-cal-day.heat-3 { background: color-mix(in srgb, var(--accent-strong) 38%, transparent) !important; }
+.home-view button.home-cal-day.heat-4 { background: color-mix(in srgb, var(--accent-strong) 56%, transparent) !important; }
+html[data-theme="light"] .home-view button.home-cal-day.heat-4 { color: #fff !important; }
 
 /* ---- Summaries on cards: a few quiet bullets in place of a long excerpt ---- */
 /* ---- Home dashboard refinement: readable actions, calmer metadata and a consistent workspace ---- */
 .home-layout { grid-template-columns: minmax(225px, 250px) minmax(0, 1fr); gap: 18px; }
 .home-side, .home-content { gap: 14px; }
 .home-header { margin-bottom: 22px; }
-.home-header h1 { letter-spacing: -.05em; }
+#homeDate:empty + .home-date-sep { display: none; }
 .home-header .home-capture-cta { background: var(--accent-strong); box-shadow: 0 8px 20px -12px color-mix(in srgb, var(--accent-strong) 72%, transparent); }
 .home-header .home-capture-cta:hover { background: var(--accent); }
 .home-card, .home-stat { border-radius: 20px; }
@@ -3028,14 +2909,14 @@ html[data-workspace-theme="cosmic"] {
   --shimmer-a: #b6a4ff;
   --shimmer-m: #f2f0ff;
   --shimmer-b: #73d9ee;
-  --font: "Geist", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
 }
 html[data-workspace-theme="cosmic"] body {
   background-color: var(--bg);
   background-image: radial-gradient(ellipse at 55% -20%, rgba(100, 79, 177, .24), transparent 48%),
     radial-gradient(ellipse at 100% 75%, rgba(29, 107, 142, .10), transparent 36%);
 }
-html[data-workspace-theme="cosmic"] :is(.sidebar, .account-pop, .bell-panel, .chat-menu, .pick-sheet, .ia-sheet, .note-sheet-panel, .home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster, .composer) {
+html[data-workspace-theme="cosmic"] :is(.account-pop, .bell-panel, .chat-menu, .pick-sheet, .ia-sheet, .note-sheet-panel, .home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster, .composer) {
   border-color: var(--border);
 }
 html[data-workspace-theme="cosmic"] :is(.home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster) {
@@ -3082,7 +2963,7 @@ html[data-workspace-theme="cutie"] {
   --shimmer-a: #8658b6;
   --shimmer-m: #c0649c;
   --shimmer-b: #55aebd;
-  --font: "Geist", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --radius: 22px;
 }
 html[data-workspace-theme="cutie"] body {
@@ -3091,10 +2972,10 @@ html[data-workspace-theme="cutie"] body {
     radial-gradient(ellipse at 0% 38%, rgba(207, 203, 255, .23), transparent 35%),
     radial-gradient(ellipse at 100% 100%, rgba(194, 234, 242, .28), transparent 34%);
 }
-html[data-workspace-theme="cutie"] :is(.sidebar, .account-pop, .bell-panel, .chat-menu, .pick-sheet, .ia-sheet, .note-sheet-panel, .home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster, .composer) {
+html[data-workspace-theme="cutie"] :is(.account-pop, .bell-panel, .chat-menu, .pick-sheet, .ia-sheet, .note-sheet-panel, .home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster, .composer) {
   border-color: var(--border-strong);
 }
-html[data-workspace-theme="cutie"] :is(.sidebar, .home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster, .composer) {
+html[data-workspace-theme="cutie"] :is(.home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster, .composer) {
   background-color: var(--surface);
   box-shadow: var(--shadow-sm);
 }
@@ -3102,7 +2983,6 @@ html[data-workspace-theme="cutie"] :is(.account-pop, .bell-panel, .chat-menu, .p
   background-color: var(--glass-strong);
 }
 html[data-workspace-theme="cutie"] :is(.home-card, .home-stat, .task, .focus-card, .cluster, .note, .panel, .set-card) { border-radius: 22px; }
-html[data-workspace-theme="cutie"] .home-header h1 { color: #49364f; }
 html[data-workspace-theme="cutie"] :is(.home-card-icon, .home-spark, .home-recent-type) { background: #f4e7fa; color: #875bb2; }
 html[data-workspace-theme="cutie"] .home-topic-dot { background: #59b99d; box-shadow: 0 0 0 3px rgba(89, 185, 157, .13); }
 html[data-workspace-theme="cutie"] .home-cal-day.heat-1,
@@ -3115,7 +2995,7 @@ html[data-workspace-theme="cutie"] :is(.btn-primary, .home-header .home-capture-
 html[data-workspace-theme="cutie"] .home-task-row { border-top-color: rgba(112, 73, 110, .1); }
 html[data-workspace-theme="cutie"] :is(input, textarea, select) { border-color: var(--border-strong); background-color: rgba(255, 255, 255, .82); color: var(--ink); }
 html[data-workspace-theme="cutie"] :is(.account-pop, .bell-panel, .chat-menu, .pick-sheet, .ia-sheet, .note-sheet-panel, .modal, .dialog) { color: var(--ink); }
-html[data-workspace-theme="cutie"] :is(.sidebar, .home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster) a { color: inherit; }
+html[data-workspace-theme="cutie"] :is(.home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster) a { color: inherit; }
 html[data-workspace-theme="cutie"] .home-header .home-capture-cta:hover,
 html[data-workspace-theme="cutie"] .home-capture-foot button:hover { background: #7548a5; }
 @media (prefers-reduced-motion: reduce) {
@@ -3466,28 +3346,6 @@ button.tour-top:hover svg { transform: translateY(-3px); }
 .focus-controls button:disabled, .focus-task-select:disabled { opacity: .55; cursor: not-allowed; }
 html[data-theme="light"] .focus-task-select { background-color: #fff; }
 html[data-theme="light"] .focus-task-select option { color: #131316; background-color: #fff; }
-
-/* Keep dark sidebar labels on one line and give the rail room for full words. */
-@media (min-width: 961px) {
-  html:not([data-theme="light"]) body .nav a {
-    box-sizing: border-box;
-    align-items: center;
-    padding-inline: 8px;
-    overflow: visible;
-    font-size: 12px;
-    letter-spacing: 0;
-  }
-  html:not([data-theme="light"]) body .nav a span {
-    display: block;
-    flex: none;
-    width: auto;
-    max-width: none;
-    overflow: visible;
-    text-overflow: clip;
-    text-align: center;
-    white-space: nowrap;
-  }
-}
 
 
 
@@ -3976,7 +3834,7 @@ html[data-theme="light"] .ask-orb svg, html[data-theme="light"] .atr-ic { stroke
 html[data-view="ask"] .ask-dock { display: block; }
 
 /* ---- Ask: your chats on the left (new, search, open, rename, delete), the conversation on the right ---- */
-#view-ask { max-width: 1180px; }
+#view-ask { max-width: var(--page-wide); }
 .ask-layout { display: grid; grid-template-columns: 268px minmax(0, 1fr); gap: 44px; align-items: start; }
 .ask-main { min-width: 0; width: 100%; max-width: 780px; margin: 0 auto; }
 .ask-side {
@@ -4751,7 +4609,11 @@ html[data-theme="light"] .ask-name { background-image: linear-gradient(90deg, #5
   box-sizing: border-box; min-height: 72px; height: 72px;
 }
 #view-today .hu > summary.suggest-row { box-sizing: border-box; min-height: 70px; height: 70px; }
-#view-today .focus-card { align-items: center; padding: 12px 22px 12px 28px; }
+/* A card that has more to show (a person or topic chip under the details) grows to hold it, so its title
+   never rides up over the top border. Two-line cards stay at the even 72px. */
+/* (the extra id inside :is() only lifts this rule above the shared 72px rule, so the card's own height can win) */
+#view-today :is(.focus-card, #todayCardsSpecificity).focus-card { align-items: center; height: auto; padding: 14px 22px 14px 28px; }
+#view-today .focus-card .task-rel-chips { margin-top: 6px; }
 #view-today .focus-card .fc-body { min-width: 0; }
 #view-today :is(.fc-body h3, .parked-row .row-text, .hu-text, .rem-main .hu-text) {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal;
@@ -5516,12 +5378,468 @@ html[data-theme="light"] .capture-classification select option {background-color
 html[data-workspace-theme="cosmic"] :is(.note, .task, .focus-card, .cluster, .panel, .set-card, .home-card, .home-stat) { border-color: var(--border); background-color: var(--surface); }
 html[data-workspace-theme="cosmic"] :is(.bell-panel, .account-pop, .chat-menu, .pick-sheet, .ia-sheet, .note-sheet-panel, .modal, .dialog, .sp-menu) { color: var(--ink); background-color: var(--glass-strong); border-color: var(--border-strong); }
 html[data-workspace-theme="cosmic"] :is(input, textarea, select) { color: var(--ink); background-color: var(--surface); border-color: var(--border-strong); }
-html[data-workspace-theme="cosmic"] .nav a.is-active { background: linear-gradient(100deg, rgba(149, 129, 247, .2), rgba(77, 132, 176, .12)); }
 html[data-workspace-theme="cutie"] :is(.note, .task, .focus-card, .cluster, .panel, .set-card, .home-card, .home-stat) { border-color: var(--border-strong); background-color: var(--surface); }
 html[data-workspace-theme="cutie"] :is(.bell-panel, .account-pop, .chat-menu, .pick-sheet, .ia-sheet, .note-sheet-panel, .modal, .dialog, .sp-menu) { color: var(--ink); background-color: var(--glass-strong); border-color: var(--border-strong); }
 html[data-workspace-theme="cutie"] :is(input, textarea, select) { color: var(--ink); background-color: rgba(255,255,255,.9); border-color: var(--border-strong); }
-html[data-workspace-theme="cutie"] .nav a.is-active { background: linear-gradient(110deg, #eee2fb, #e6f5f7); color: #4e3a61; }
 html[data-workspace-theme="cosmic"] .appearance-theme-option:has(input:checked) { border-color: var(--accent); }
 html[data-workspace-theme="cutie"] .appearance-theme-option:has(input:checked) { border-color: var(--accent); }
 @media (max-width: 740px) { .appearance-theme-grid { grid-template-columns: 1fr; } .appearance-theme-heading { align-items: flex-start; flex-direction: column; gap: 7px; } .appearance-classic-mode { align-items: flex-start; flex-direction: column; } }
 @media (prefers-reduced-motion: reduce) { .appearance-theme-option { transition: none; } }
+/* ================= Overview: one type scale, the same as every other page =================
+   Title 56px and intro 18px come from .view-head. Card titles 17px, body 14.5px, small text 12.5px,
+   labels 11px caps: the sizes Today, Library and Tasks already use. */
+.home-view .home-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 36px; }
+.home-view .home-eyebrow { margin: 0 0 12px; font-size: 11.5px; font-weight: 600; letter-spacing: .12em; color: var(--muted); }
+.home-view .home-capture-cta { padding: 12px 18px; font-size: 14px; font-weight: 550; border-radius: 12px; }
+.home-view .home-card { padding: 22px 24px; border-radius: 20px; }
+.home-view .home-card-head { align-items: flex-start; margin-bottom: 16px; }
+.home-view .home-kicker { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .1em; color: var(--muted); }
+.home-view .home-card-head h2 { margin: 0; font-size: 17px; font-weight: 560; letter-spacing: -0.02em; line-height: 1.3; }
+.home-view .home-small-link { font-size: 13px; padding-top: 2px; }
+.home-view .home-empty { padding: 4px 0; font-size: 14.5px; line-height: 1.6; }
+.home-view .home-card-icon, .home-view .home-spark { width: 36px; height: 36px; border-radius: 11px; font-size: 20px; }
+
+.home-view .home-stat { gap: 6px; padding: 18px 22px; border-radius: 20px; }
+.home-view .home-stat-label { font-size: 13px; }
+.home-view .home-stat strong { font-size: 32px; font-weight: 600; line-height: 1.15; letter-spacing: -0.04em; }
+.home-view .home-stat-foot { font-size: 12.5px; }
+.home-view .home-stat-foot i { font-size: 14px; }
+
+.home-view .home-task-row { gap: 12px; padding: 13px 0; }
+.home-view .home-task-mark { width: 10px; height: 10px; }
+.home-view .home-task-copy { gap: 3px; }
+.home-view .home-task-copy > a:first-child { font-size: 14.5px; font-weight: 500; line-height: 1.4; }
+.home-view .home-task-source, .home-view .home-task-date { font-size: 12.5px; }
+.home-view .focus-this-task { padding: 6px 12px; font-size: 12.5px; }
+
+.home-view .home-capture-form textarea { min-height: 110px; padding: 14px; font-size: 14.5px; line-height: 1.55; border-radius: 14px; }
+.home-view .home-capture-foot { margin-top: 12px; font-size: 12.5px; }
+.home-view .home-capture-foot button { padding: 9px 14px; font-size: 13px; border-radius: 10px; }
+
+.home-view .home-month-nav button { width: 30px; height: 30px; font-size: 18px; }
+.home-view .home-month-label { margin: 0 0 12px; font-size: 14.5px; font-weight: 550; }
+.home-view .home-calendar-week { margin-bottom: 6px; font-size: 11.5px; font-weight: 500; }
+.home-view .home-calendar-grid { gap: 4px; }
+/* Day number and task count stack inside a fixed cell, so nothing overlaps */
+.home-view .home-cal-day, .home-view .home-cal-blank {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  height: 40px; aspect-ratio: auto; padding: 0; border-radius: 10px; font-size: 13px; line-height: 1;
+}
+.home-view .home-cal-day i { position: static; display: block; font-size: 9px; font-weight: 600; line-height: 1; }
+.home-view .home-calendar-hint { min-height: 0; margin: 12px 0 0; font-size: 12.5px; line-height: 1.5; }
+
+/* Topics: rows keep their own height (no stretching), readable text */
+.home-view .home-topic-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; align-content: start; flex: none; }
+.home-view .home-topic { gap: 10px; min-height: 40px; padding: 8px 10px; border-radius: 10px; font-size: 14.5px; line-height: 1.3; }
+.home-view .home-topic-dot { width: 8px; height: 8px; }
+
+.home-view .home-recent-row { gap: 12px; padding: 12px 0; }
+.home-view .home-recent-type { width: 34px; height: 34px; border-radius: 10px; font-size: 12.5px; }
+.home-view .home-recent-copy { gap: 3px; }
+.home-view .home-recent-copy b { font-size: 14.5px; font-weight: 500; }
+.home-view .home-recent-copy small { font-size: 12.5px; }
+.home-view .home-recent-arrow { font-size: 14px; }
+.home-view .home-insight-text { margin: 0 0 14px; font-size: 14.5px; line-height: 1.65; }
+.home-view .home-insight-source { padding-top: 12px; font-size: 13px; }
+.home-view .parking-count { margin: -4px 0 8px; font-size: 13px; }
+
+.home-view .focus-label { margin: 0 0 8px; font-size: 13px; }
+.home-view .focus-general { padding: 11px 14px; font-size: 14.5px; }
+.home-view .focus-task-select { height: 44px; font-size: 14.5px; }
+.home-view .focus-controls span { min-width: 104px; font-size: 13.5px; }
+.home-view .focus-presets { gap: 8px; margin: 14px 0; }
+.home-view .focus-presets button { padding: 6px 12px; font-size: 12.5px; }
+.home-view .focus-session-actions button { padding: 9px 16px; font-size: 13.5px; }
+.home-view .focus-status, .home-view .focus-history { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; }
+
+/* ================= Focus timer: a ring that drains as the session runs =================
+   --frac (1 → 0) is set from JS once a second; the arc and its knob glide between values. */
+.focus-ring {
+  --frac: 1;
+  position: relative; isolation: isolate; display: grid; place-items: center;
+  width: min(232px, 100%); aspect-ratio: 1; margin: 22px auto 16px;
+}
+.focus-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.focus-ring circle { fill: none; }
+.fr-track { stroke: color-mix(in srgb, var(--ink) 9%, transparent); stroke-width: 7; }
+.fr-ticks { stroke: color-mix(in srgb, var(--ink) 20%, transparent); stroke-width: 4; stroke-dasharray: 0.3 1.7; transition: stroke 0.5s ease; }
+.fr-progress {
+  stroke: url(#focusRingGrad); stroke-width: 7; stroke-linecap: round;
+  stroke-dasharray: 100; stroke-dashoffset: calc(100 - var(--frac) * 100);
+  transition: stroke-dashoffset 1s linear, opacity 0.4s ease;
+  filter: drop-shadow(0 0 5px rgba(139, 92, 246, 0.45));
+}
+/* The bright tip that rides the end of the arc */
+.fr-knob { position: absolute; inset: 0; pointer-events: none; opacity: 0; transform: rotate(calc(var(--frac) * 360deg)); transition: transform 1s linear, opacity 0.4s ease; }
+.fr-knob i { position: absolute; left: 50%; top: 6%; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.35), 0 0 14px 3px rgba(129, 140, 248, 0.8); }
+.focus-ring[data-state="running"] .fr-knob, .focus-ring[data-state="paused"] .fr-knob { opacity: 1; }
+/* A thin highlight that circles the ring while a session runs */
+.focus-ring::after {
+  content: ""; position: absolute; inset: -7px; z-index: -1; border-radius: 50%; opacity: 0; pointer-events: none;
+  background: conic-gradient(from 0deg, transparent 0 74%, rgba(34, 211, 238, 0.6) 93%, transparent 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+  transition: opacity 0.6s ease;
+}
+.fr-center { position: relative; display: grid; justify-items: center; gap: 8px; }
+.focus-ring .focus-timer {
+  display: flex; align-items: baseline; justify-content: center; margin: 0;
+  font-size: 48px; font-weight: 600; line-height: 1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; color: var(--ink);
+}
+.focus-ring .focus-timer span { display: inline-block; }
+.focus-ring .focus-timer i { position: relative; top: -0.07em; margin: 0 2px; font-style: normal; font-weight: 500; }
+.fr-state { font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); transition: color 0.4s ease; }
+
+/* Running: colon blinks, seconds tick in, the tip pulses, a highlight orbits */
+.focus-ring[data-state="running"]::after { opacity: 1; animation: frOrbit 6s linear infinite; }
+.focus-ring[data-state="running"] .focus-timer i { animation: frBlink 1s ease-in-out infinite; }
+.focus-ring[data-state="running"] .focus-timer span:last-child { animation: frTick 0.35s var(--ease); }
+.focus-ring[data-state="running"] .fr-knob i { animation: frKnob 2s ease-in-out infinite; }
+.focus-ring[data-state="running"] .fr-state { color: var(--accent); }
+.focus-ring[data-state="running"] .fr-ticks { stroke: color-mix(in srgb, var(--accent) 45%, transparent); }
+/* Paused: the arc and the time breathe slowly */
+.focus-ring[data-state="paused"] .fr-progress, .focus-ring[data-state="paused"] .focus-timer { animation: frPause 2s ease-in-out infinite; }
+/* Done: the ring fills green and pops once */
+.focus-ring[data-state="completed"] .fr-progress { stroke: #34d399; filter: drop-shadow(0 0 7px rgba(52, 211, 153, 0.55)); }
+.focus-ring[data-state="completed"] .fr-state { color: #34d399; }
+.focus-ring[data-state="completed"] { animation: frDone 0.8s var(--ease); }
+/* Picking a new length gives the number a small pop */
+.focus-ring.bump .focus-timer { animation: frBump 0.4s var(--ease); }
+@keyframes frOrbit { to { transform: rotate(360deg); } }
+@keyframes frBlink { 0%, 45% { opacity: 1; } 55%, 100% { opacity: 0.25; } }
+@keyframes frTick { from { opacity: 0.35; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+@keyframes frKnob { 0%, 100% { box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.35), 0 0 14px 3px rgba(129, 140, 248, 0.8); } 50% { box-shadow: 0 0 0 6px rgba(167, 139, 250, 0.16), 0 0 20px 6px rgba(34, 211, 238, 0.7); } }
+@keyframes frPause { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+@keyframes frDone { 0% { transform: scale(1); } 40% { transform: scale(1.07); } 100% { transform: scale(1); } }
+@keyframes frBump { 0% { transform: scale(0.9); opacity: 0.5; } 100% { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .focus-ring, .focus-ring::after, .focus-ring *, .focus-ring.bump .focus-timer { animation: none !important; }
+  .fr-progress, .fr-knob { transition: none; }
+}
+
+/* ================= Focus controls, the Apple way: one clear primary action, everything else quiet =================
+   A segmented control picks the length, a slim stepper fine-tunes it, and Start is the only solid button. */
+.home-view .focus-capsule-card .focus-presets {
+  --idx: 1; position: relative; display: grid; grid-template-columns: repeat(5, 1fr); gap: 0;
+  width: 100%; margin: 6px 0 12px; padding: 3px; border-radius: 12px; background: var(--surface-2);
+}
+.home-view .focus-capsule-card .focus-presets[hidden] { display: none; }
+.home-view .focus-capsule-card .focus-presets::before {
+  content: ""; position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 5); border-radius: 9px;
+  background: var(--raise); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), inset 0 0 0 0.5px var(--border-strong);
+  transform: translateX(calc(var(--idx) * 100%)); opacity: 0;
+  transition: transform 0.4s var(--ease), opacity 0.25s ease;
+}
+.home-view .focus-capsule-card .focus-presets.has-thumb::before { opacity: 1; }
+.home-view .focus-capsule-card .focus-presets button {
+  position: relative; z-index: 1; padding: 7px 0 !important; border: 0 !important; border-radius: 9px;
+  background: transparent !important; box-shadow: none !important; color: var(--muted); font-size: 13.5px !important; font-weight: 500; opacity: 1;
+  transition: color 0.25s ease;
+}
+.home-view .focus-capsule-card .focus-presets button:hover { color: var(--ink); }
+.home-view .focus-capsule-card .focus-presets button.is-on { color: var(--ink); font-weight: 600; }
+
+/* Fine-tune: a quiet stepper, not three more purple buttons */
+.home-view .focus-capsule-card .focus-controls { gap: 14px; margin: 2px 0 14px; }
+.home-view .focus-capsule-card .focus-controls[hidden] { display: none; }
+.home-view .focus-capsule-card .focus-controls button {
+  width: 30px; height: 30px; padding: 0; border-radius: 50%; font-size: 17px; font-weight: 400; line-height: 1;
+  background: var(--surface-2) !important; color: var(--muted); box-shadow: none !important;
+}
+.home-view .focus-capsule-card .focus-controls button:not(:disabled):hover { color: var(--ink); background: var(--raise) !important; border-color: transparent; }
+.home-view .focus-capsule-card .focus-controls span { min-width: 84px; font-size: 13px; color: var(--muted); }
+
+/* Actions: the main button is a full-width pill; Finish / Reset are plain text beneath it */
+.home-view .focus-capsule-card .focus-session-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; margin-top: 2px; }
+.home-view .focus-capsule-card .focus-session-actions button { flex: 0 0 auto; border: 0; box-shadow: none !important; font-size: 14px; }
+.home-view .focus-capsule-card .focus-session-actions button[hidden] { display: none; }
+.home-view .focus-capsule-card #focusStart,
+.home-view .focus-capsule-card #focusResume,
+.home-view .focus-capsule-card #focusPause,
+.home-view .focus-capsule-card #focusCompleteTask {
+  flex: 1 1 100%; height: 46px; padding: 0 20px; border-radius: 14px; font-size: 15px; font-weight: 600; letter-spacing: -0.01em;
+}
+.home-view .focus-capsule-card #focusStart,
+.home-view .focus-capsule-card #focusResume { background: var(--accent-strong) !important; color: #fff; }
+.home-view .focus-capsule-card #focusStart:hover,
+.home-view .focus-capsule-card #focusResume:hover { background: color-mix(in srgb, var(--accent-strong) 88%, #fff) !important; opacity: 1; transform: none; }
+.home-view .focus-capsule-card #focusStart:active,
+.home-view .focus-capsule-card #focusResume:active { transform: scale(0.98); }
+.home-view .focus-capsule-card #focusPause { background: var(--surface-2) !important; color: var(--ink); }
+.home-view .focus-capsule-card #focusPause:hover { background: var(--raise) !important; opacity: 1; }
+.home-view .focus-capsule-card #focusCompleteTask { background: color-mix(in srgb, #34d399 18%, transparent) !important; color: #34d399; }
+.home-view .focus-capsule-card #focusFinish,
+.home-view .focus-capsule-card #focusCancel { height: 34px; padding: 0 14px; border-radius: 10px; background: transparent !important; color: var(--muted); font-weight: 500; }
+.home-view .focus-capsule-card #focusFinish:hover,
+.home-view .focus-capsule-card #focusCancel:hover { color: var(--ink); background: var(--surface-2) !important; opacity: 1; }
+.home-view .focus-capsule-card #focusCancel:hover { color: var(--danger); }
+
+
+/* ================= Overview: hover motion that matches Today, Library and Tasks =================
+   Same recipe those pages use: a slow, soft glide (0.5s) on lift and shadow, 0.4s on colour. Nothing snaps. */
+/* Big cards stay put (they hold controls); they only settle their border and background, slowly.
+   Only the clickable stat tiles rise, by a hair. */
+.home-view .home-card, .home-view .home-stat {
+  transition: transform 0.7s var(--glide), box-shadow 0.7s var(--glide), border-color 0.6s ease, background-color 0.6s ease;
+}
+.home-view .home-card:hover { border-color: color-mix(in srgb, var(--hover-border) 70%, var(--border)); background-color: color-mix(in srgb, var(--surface) 82%, var(--raise)); }
+.home-view .home-stat:hover { transform: translate3d(0, -2px, 0); border-color: var(--hover-border); background-color: color-mix(in srgb, var(--surface) 82%, var(--raise)); }
+.home-view .home-stat:hover .home-stat-foot i, .home-view .home-recent-row:hover .home-recent-arrow { transform: translate(2px, -2px); }
+.home-view .home-recent-row:hover .home-recent-arrow { transform: translateX(3px); }
+.home-view .home-stat-foot i, .home-view .home-recent-arrow { display: inline-block; transition: transform 0.45s var(--glide), color 0.35s ease; }
+
+/* Rows and small controls: colour and background ease in and out instead of flipping */
+.home-view .home-topic, .home-view .home-task-row, .home-view .home-recent-row, .home-view .home-cal-day,
+.home-view .home-small-link, .home-view .home-task-copy > a, .home-view .home-task-source,
+.home-view .home-recent-copy b, .home-view .home-recent-type, .home-view .home-topic-dot, .home-view .home-month-nav button,
+.home-view .home-capture-cta, .home-view .home-capture-foot button, .home-view .focus-this-task {
+  transition: background-color 0.4s var(--glide), color 0.35s ease, border-color 0.4s ease, box-shadow 0.45s var(--glide), transform 0.45s var(--glide), opacity 0.3s ease;
+}
+.home-view .home-topic:hover { background: var(--surface-2); transform: translateX(2px); }
+.home-view .home-topic:hover .home-topic-dot { transform: scale(1.35); box-shadow: 0 0 10px 1px color-mix(in srgb, var(--accent-strong) 55%, transparent); }
+.home-view .home-cal-day:hover { transform: translateY(-1px); }
+.home-view .home-recent-row:hover .home-recent-type { background: var(--raise); }
+.home-view .home-capture-cta:hover, .home-view .focus-this-task:hover { transform: translateY(-1px); }
+.home-view .home-capture-cta:active, .home-view .focus-this-task:active, .home-view .home-card .ghost:active { transform: scale(0.97); }
+
+/* Focus capsule controls follow the same easing */
+.home-view .focus-capsule-card button { transition: background-color 0.4s var(--glide), color 0.35s ease, transform 0.4s var(--glide), opacity 0.3s ease !important; }
+.home-view .focus-capsule-card .focus-presets::before { transition: transform 0.55s var(--glide), opacity 0.3s ease; }
+
+@media (prefers-reduced-motion: reduce) {
+  .home-view .home-stat:hover, .home-view .home-topic:hover, .home-view .home-cal-day:hover { transform: none; }
+}
+
+/* ================= Calendar: month row, selectable days, day panel ================= */
+.home-view .home-month-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; min-height: 32px; }
+.home-view .home-month-row .home-month-label { margin: 0; font-size: 15px; font-weight: 560; letter-spacing: -0.01em; }
+.home-view .home-month-nav { display: flex; align-items: center; gap: 6px; }
+.home-view .home-month-nav button {
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 50%;
+  background: var(--surface-2) !important; color: var(--muted); box-shadow: none !important; font-size: 18px; line-height: 1; opacity: 1;
+}
+.home-view .home-month-nav button:not(:disabled):hover { background: var(--raise) !important; color: var(--ink); transform: none; }
+.home-view .home-month-nav button:not(:disabled):active { transform: scale(0.92); }
+.home-view .home-month-nav button:disabled { opacity: 0.35; }
+/* A chosen day: a soft filled tile; today keeps its thin ring */
+.home-view .home-cal-day.is-selected { background: color-mix(in srgb, var(--accent-strong) 24%, transparent) !important; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-strong) 70%, transparent) !important; color: var(--ink) !important; font-weight: 650; }
+.home-view .home-cal-day.is-selected i { color: var(--ink); }
+.home-view .home-cal-day:not(.is-selected):hover { background: var(--surface-2) !important; }
+.home-view .home-cal-day:active { transform: scale(0.94); }
+
+/* ================= Day popup: same glass sheet as the command menu ================= */
+.daysheet {
+  position: fixed; inset: 0; z-index: 61; display: flex; align-items: center; justify-content: center; padding: 24px 16px;
+  background: rgba(3, 3, 3, 0.45); backdrop-filter: blur(10px) saturate(120%); -webkit-backdrop-filter: blur(10px) saturate(120%);
+  opacity: 0; transition: opacity 0.35s var(--glide);
+}
+html[data-theme="light"] .daysheet { background: rgba(240, 238, 250, 0.55); }
+.daysheet[hidden] { display: none; }
+.daysheet.is-open { opacity: 1; }
+.daysheet-card {
+  position: relative; display: flex; flex-direction: column; width: min(460px, 100%); max-height: min(78vh, 620px); padding: 24px 24px 18px;
+  border-radius: 24px; background: var(--glass-strong); border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-md), 0 40px 90px -30px rgba(0, 0, 0, 0.7);
+  transform: translateY(14px) scale(0.965); opacity: 0;
+  transition: transform 0.5s var(--glide), opacity 0.35s var(--glide);
+}
+.daysheet.is-open .daysheet-card { transform: none; opacity: 1; }
+.daysheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.daysheet-head h2 { margin: 6px 0 0; font-size: 22px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.2; }
+.daysheet-head .home-kicker { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .1em; color: var(--accent); }
+.daysheet-close, .daysheet-step button {
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 50%; flex: none;
+  background: var(--surface-2) !important; color: var(--muted); box-shadow: none !important; opacity: 1;
+  transition: background-color 0.4s var(--glide), color 0.35s ease, transform 0.4s var(--glide);
+}
+.daysheet-close:hover, .daysheet-step button:hover { background: var(--raise) !important; color: var(--ink); opacity: 1; }
+.daysheet-close:active, .daysheet-step button:active { transform: scale(0.92); }
+.daysheet-close svg, .daysheet-step svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.daysheet-count { margin: 10px 0 14px; font-size: 14px; color: var(--muted); }
+.daysheet-body { display: grid; gap: 2px; align-content: start; min-height: 0; overflow-x: hidden; overflow-y: auto; margin: 0 -10px; padding: 0 10px; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+.daysheet-body.swap { animation: daySheetSwap 0.45s var(--glide); }
+@keyframes daySheetSwap { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.daysheet-task {
+  display: flex; align-items: flex-start; gap: 12px; padding: 11px 12px; margin: 0 -12px; border-radius: 12px; color: var(--ink); text-decoration: none;
+  transition: background-color 0.4s var(--glide), transform 0.45s var(--glide);
+}
+.daysheet-task:hover { background: var(--surface-2); transform: translateX(2px); }
+.daysheet-task .home-task-mark { margin-top: 6px; }
+.daysheet-task-text { flex: 1; min-width: 0; font-size: 14.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.daysheet-pill { flex: none; margin-top: 2px; padding: 2px 9px; border-radius: 999px; font-size: 12px; color: var(--muted); background: var(--surface-2); }
+.daysheet-empty { margin: 0; padding: 18px 0 22px; font-size: 14.5px; color: var(--muted); line-height: 1.6; }
+.daysheet-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.daysheet-step { display: flex; gap: 6px; }
+.daysheet-open { font-size: 13.5px; color: var(--muted); text-decoration: none; transition: color 0.35s ease; }
+.daysheet-open:hover { color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { .daysheet, .daysheet-card { transition: opacity 0.2s ease; } .daysheet-card { transform: none; } .daysheet-body.swap { animation: none; } }
+
+
+/* ================= Focus task picker: a real dropdown, not the system menu ================= */
+.focus-select-wrap { position: relative; }
+.focus-select-wrap .fs-native { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+.focus-select-wrap .fs-trigger {
+  position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; height: 46px; padding: 0 40px 0 14px;
+  border-radius: 12px; text-align: left; font-size: 14.5px; font-weight: 450; letter-spacing: -0.005em;
+  background: var(--surface-2) !important; color: var(--ink); box-shadow: inset 0 0 0 1px var(--border-strong) !important; opacity: 1;
+  transition: box-shadow 0.4s var(--glide), background-color 0.4s var(--glide), color 0.3s ease;
+}
+.focus-select-wrap .fs-trigger:hover:not(:disabled) { background: var(--raise) !important; box-shadow: inset 0 0 0 1px var(--hover-border) !important; }
+.focus-select-wrap .fs-trigger[aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--accent-strong), 0 0 0 4px var(--accent-soft) !important; }
+.focus-select-wrap .fs-trigger:focus-visible { box-shadow: inset 0 0 0 1px var(--accent-strong), 0 0 0 4px var(--accent-soft) !important; }
+.focus-select-wrap .fs-trigger:disabled { opacity: 0.55; cursor: not-allowed; }
+.fs-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-value.is-general { color: var(--muted); }
+.focus-select-wrap .focus-select-chevron { right: 14px; stroke: var(--muted); transition: transform 0.45s var(--glide), stroke 0.3s ease; }
+.focus-select-wrap .fs-trigger[aria-expanded="true"] .focus-select-chevron { transform: translateY(-50%) rotate(180deg); stroke: var(--ink); }
+
+.fs-menu {
+  position: absolute; top: calc(100% + 8px); left: 0; right: 0; z-index: 40; max-height: 288px; overflow-y: auto; padding: 6px;
+  border-radius: 16px; background: var(--glass-strong); border: 1px solid var(--border-strong);
+  backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%);
+  box-shadow: var(--shadow-md), 0 30px 70px -28px rgba(0, 0, 0, 0.75);
+  scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent;
+  opacity: 0; transform: translateY(-6px) scale(0.98); transform-origin: top center;
+  transition: opacity 0.3s var(--glide), transform 0.45s var(--glide);
+}
+.fs-menu[hidden] { display: none; }
+.fs-menu.is-open { opacity: 1; transform: none; }
+.focus-select-wrap.opens-up .fs-menu { top: auto; bottom: calc(100% + 8px); transform-origin: bottom center; transform: translateY(6px) scale(0.98); }
+.focus-select-wrap.opens-up .fs-menu.is-open { transform: none; }
+.fs-item {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; cursor: pointer;
+  font-size: 14px; line-height: 1.4; color: var(--muted);
+  transition: background-color 0.25s var(--glide), color 0.25s ease;
+}
+.fs-item.is-active { background: var(--surface-2); color: var(--ink); }
+.fs-item.is-selected { color: var(--ink); }
+.fs-check { flex: none; width: 15px; height: 15px; fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transform: scale(0.6); transition: opacity 0.3s ease, transform 0.4s var(--glide); }
+.fs-item.is-selected .fs-check { opacity: 1; transform: none; }
+.fs-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.fs-item.is-general { padding-bottom: 12px; margin-bottom: 4px; border-bottom: 1px solid var(--border); border-radius: 10px 10px 0 0; }
+.fs-due { flex: none; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 500; color: var(--muted); background: var(--surface-2); white-space: nowrap; }
+.fs-due.is-late { color: #f87171; background: rgba(248, 113, 113, 0.12); }
+html[data-theme="light"] .fs-due.is-late { color: #dc2626; background: rgba(220, 38, 38, 0.08); }
+@media (prefers-reduced-motion: reduce) { .fs-menu { transition: opacity 0.2s ease; transform: none !important; } }
+
+/* ================= Spacing pass: nothing sits closer than it should =================
+   Rhythm used on Overview: 4px inside a text pair, 8px between related bits, 14px between a card's
+   parts, 24px around the big ring. Primary actions always have room above and below. */
+.home-view .home-stat { gap: 8px; }
+.home-view .home-task-copy, .home-view .home-recent-copy { gap: 4px; }
+.home-view .home-calendar-week { margin-bottom: 10px; }
+.home-view .home-calendar-grid { margin-top: 0; }
+.home-view .home-cal-day, .home-view .home-cal-blank { gap: 3px; }
+.home-view .parking-card .home-card-head .home-empty { margin-top: 8px; padding: 0; }
+.home-view .parking-count { margin: 0 0 12px; }
+.home-view .home-card-head { margin-bottom: 18px; }
+
+/* Focus Capsule: the ring, the main button and the quiet actions each get their own breathing room */
+.home-view .focus-capsule-card .focus-ring { margin: 26px auto 24px; }
+.home-view .focus-capsule-card .focus-presets { margin: 4px 0 16px; }
+.home-view .focus-capsule-card .focus-controls { margin: 0 0 18px; }
+.home-view .focus-capsule-card .focus-session-actions { gap: 14px 12px; margin-top: 0; }
+.home-view .focus-capsule-card #focusFinish, .home-view .focus-capsule-card #focusCancel { height: 38px; padding: 0 16px; }
+.home-view .focus-capsule-card .focus-status { margin-top: 18px; }
+.home-view .focus-capsule-card .focus-history { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--border); }
+.home-view .focus-capsule-card .focus-status:empty { display: none; }
+
+/* Day popup and focus dropdown */
+.daysheet-card { padding: 26px 26px 20px; }
+.daysheet-count { margin: 12px 0 18px; }
+.daysheet-foot { margin-top: 20px; padding-top: 16px; }
+.fs-menu { padding: 8px; }
+.fs-item { padding: 11px 12px; }
+.home-view .focus-label { margin-bottom: 10px; }
+
+/* ================= Overview: icons, entrance and small motion ================= */
+.home-view .hue-violet { --hc: #a78bfa; }
+.home-view .hue-sky { --hc: #4aa3f0; }
+.home-view .hue-pink { --hc: #f08aa8; }
+html[data-theme="light"] .home-view .hue-violet { --hc: #7c3aed; }
+html[data-theme="light"] .home-view .hue-sky { --hc: #2b7fd4; }
+html[data-theme="light"] .home-view .hue-pink { --hc: #d6507a; }
+
+.home-view .hc-ic, .home-view .hs-ic {
+  display: grid; place-items: center; flex: none; border-radius: 12px; color: var(--hc, var(--accent));
+  background: color-mix(in srgb, var(--hc, var(--accent)) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hc, var(--accent)) 22%, transparent);
+  transition: transform 0.6s var(--glide), background-color 0.5s ease, box-shadow 0.5s ease;
+}
+.home-view .hc-ic { width: 40px; height: 40px; }
+.home-view .hc-ic svg, .home-view .hs-ic svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.6s var(--glide); }
+.home-view .home-card-head { align-items: center; gap: 14px; }
+.home-view .hc-title { flex: 1; min-width: 0; }
+.home-view .home-card:hover .hc-ic, .home-view .home-stat:hover .hs-ic {
+  background: color-mix(in srgb, var(--hc, var(--accent)) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hc, var(--accent)) 38%, transparent), 0 8px 22px -10px color-mix(in srgb, var(--hc, var(--accent)) 70%, transparent);
+  transform: translateY(-1px);
+}
+.home-view .home-card:hover .hc-ic svg, .home-view .home-stat:hover .hs-ic svg { transform: scale(1.1) rotate(-6deg); }
+
+/* Stat tiles carry their icon in the corner */
+.home-view .home-stat { position: relative; }
+.home-view .hs-ic { position: absolute; top: 16px; right: 18px; width: 36px; height: 36px; border-radius: 11px; }
+.home-view .hs-ic svg { width: 18px; height: 18px; }
+.home-view .home-stat strong { font-variant-numeric: tabular-nums; }
+
+/* A calmer, richer card surface: a faint wash from the icon's colour in the top corner */
+.home-view .home-card { background-image: radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--accent-strong) 5%, transparent), transparent 55%); }
+
+/* Entrance: header, stat tiles, then cards rise in one after another */
+@keyframes ovRise { from { opacity: 0; transform: translate3d(0, 16px, 0); } to { opacity: 1; transform: none; } }
+@keyframes ovRow { from { opacity: 0; transform: translate3d(-8px, 0, 0); } to { opacity: 1; transform: none; } }
+.home-view:not([hidden]) .home-header { animation: ovRise 0.8s var(--glide) backwards; }
+.home-view:not([hidden]) .home-stat, .home-view:not([hidden]) .home-card { animation: ovRise 0.9s var(--glide) backwards; }
+.home-view:not([hidden]) .home-stat:nth-child(1) { animation-delay: 0.06s; }
+.home-view:not([hidden]) .home-stat:nth-child(2) { animation-delay: 0.12s; }
+.home-view:not([hidden]) .home-stat:nth-child(3) { animation-delay: 0.18s; }
+.home-view:not([hidden]) .home-task-card:first-child { animation-delay: 0.22s; }
+.home-view:not([hidden]) .focus-capsule-card { animation-delay: 0.28s; }
+.home-view:not([hidden]) .home-quick-card { animation-delay: 0.32s; }
+.home-view:not([hidden]) .home-calendar-card { animation-delay: 0.36s; }
+.home-view:not([hidden]) .home-topics-card { animation-delay: 0.4s; }
+.home-view:not([hidden]) .home-task-card:nth-child(2) { animation-delay: 0.44s; }
+.home-view:not([hidden]) .parking-card { animation-delay: 0.48s; }
+.home-view:not([hidden]) .home-recent-card { animation-delay: 0.52s; }
+.home-view:not([hidden]) .home-insight-card { animation-delay: 0.56s; }
+/* Rows inside a card follow their card */
+.home-view:not([hidden]) .home-task-row, .home-view:not([hidden]) .home-recent-row, .home-view:not([hidden]) .home-topic { animation: ovRow 0.7s var(--glide) backwards; }
+.home-view .home-task-row:nth-child(1), .home-view .home-recent-row:nth-child(1), .home-view .home-topic:nth-child(1) { animation-delay: 0.42s; }
+.home-view .home-task-row:nth-child(2), .home-view .home-recent-row:nth-child(2), .home-view .home-topic:nth-child(2) { animation-delay: 0.48s; }
+.home-view .home-task-row:nth-child(3), .home-view .home-recent-row:nth-child(3), .home-view .home-topic:nth-child(3) { animation-delay: 0.54s; }
+.home-view .home-task-row:nth-child(4), .home-view .home-recent-row:nth-child(4), .home-view .home-topic:nth-child(4) { animation-delay: 0.6s; }
+.home-view .home-recent-row:nth-child(5), .home-view .home-topic:nth-child(5) { animation-delay: 0.66s; }
+.home-view .home-topic:nth-child(6) { animation-delay: 0.72s; }
+
+/* Small ambient touches */
+@keyframes ovTwinkle { 0%, 100% { transform: scale(1) rotate(0); opacity: 1; } 50% { transform: scale(0.88) rotate(12deg); opacity: 0.7; } }
+.home-view .hc-ic.is-sparkle svg { animation: ovTwinkle 3.6s ease-in-out infinite; }
+.home-view .home-card:hover .hc-ic.is-sparkle svg { animation-play-state: paused; }
+@keyframes ovPulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-strong) 45%, transparent); } 60% { box-shadow: 0 0 0 7px transparent; } }
+.home-view .home-cal-day.is-today { animation: ovPulse 3s ease-out infinite; }
+.home-view .home-cal-day.is-today:hover { animation: none; }
+@keyframes calSlidePrev { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: none; } }
+@keyframes calSlideNext { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+.home-view .home-calendar-grid.slide-prev { animation: calSlidePrev 0.55s var(--glide); }
+.home-view .home-calendar-grid.slide-next { animation: calSlideNext 0.55s var(--glide); }
+.home-view .home-month-label.swap { animation: homeLabelSwap 0.5s var(--glide); }
+@keyframes homeLabelSwap { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .home-view .home-header, .home-view .home-stat, .home-view .home-card, .home-view .home-task-row, .home-view .home-recent-row, .home-view .home-topic,
+  .home-view .hc-ic svg, .home-view .home-cal-day.is-today, .home-view .home-calendar-grid, .home-view .home-month-label { animation: none !important; }
+}
+
+
+/* Everything on a page appears at once: no staggered rise, no typed headline */
+.rise { animation: none !important; }
+.home-view:not([hidden]) :is(.home-header, .home-stat, .home-card, .home-task-row, .home-recent-row, .home-topic) { animation: none !important; }
+.view.enter { animation: none !important; }
+.mode-panel.is-active { animation: none !important; }
+
+/* Account menu: the one-click account switch marks the account you are in */
+.account-pop .acct-switch.is-current { background: var(--surface-2); }
+.account-pop .acct-switch.is-current .acct-hint { color: var(--accent); }
+.account-pop .acct-switch.is-current .acct-hint::before { content: "✓ "; }
+.account-pop .acct-switch:disabled { opacity: 0.6; cursor: progress; }
+#quickAccountStatus:empty { display: none; }

@@ -9,10 +9,11 @@ import time
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import and_, func, inspect, or_, select, update
+from sqlalchemy import and_, exists, func, inspect, or_, select, update
 
 from app.schemas import CaptureClassificationOutput, CaptureUnderstandingOutput, InformationExtractionOutput, ClassificationCorrection
 from app.engineering.telemetry import observed
+from app.services import builtin_classifier
 
 VERSION = 1
 JOB_TYPE = "capture_classification"
@@ -75,6 +76,69 @@ def get_classification(item_id):
         return classification_view(session, item) if item else None
 
 
+def _apply_builtin(row, text, version):
+    """Fill a classification record with the built-in rules' answer (no model needed)."""
+    built = builtin_classifier.classify(text)
+    if not built:
+        return False
+    row.status = built["status"]
+    row.error_code = None
+    row.result_json = json.dumps(built["payload"], ensure_ascii=False)
+    row.result_source_version = version
+    row.provider, row.model = builtin_classifier.PROVIDER, builtin_classifier.MODEL
+    row.classified_at = datetime.now(timezone.utc).isoformat()
+    row.run_token = None
+    row.processing_started_at = None
+    return True
+
+
+def ensure_builtin(owner_id, *, limit=500):
+    """Give every saved note of this owner a meaning when no AI model is connected.
+
+    Cheap to call often: one query finds notes that have no usable classification, and nothing else runs
+    once they all have one. Notes the person corrected are left alone.
+    """
+    from app import llm
+    if owner_id is None or llm.available():
+        return 0
+    db = _db()
+    token = db._current_owner_id.set(owner_id)
+    done = 0
+    try:
+        with db.SessionLocal() as session:
+            have = exists().where(
+                db.CaptureClassificationRecord.item_id == db.InboxItemRecord.id,
+                db.CaptureClassificationRecord.status.in_(["ready", "uncertain", "unresolved", "queued", "processing"]),
+            )
+            ids = session.scalars(select(db.InboxItemRecord.id).where(
+                db.InboxItemRecord.owner_user_id == owner_id,
+                db.InboxItemRecord.processing_status == "ready",
+                ~have,
+            ).limit(limit)).all()
+            for item_id in ids:
+                item = db._owned_item(session, item_id, owner_id)
+                if item is None:
+                    continue
+                text, version = source(item, _updates(session, item_id))
+                if not text:
+                    continue
+                row = session.get(db.CaptureClassificationRecord, item_id)
+                if row is None:
+                    row = db.CaptureClassificationRecord(item_id=item_id, owner_user_id=owner_id)
+                    session.add(row)
+                row.source_version = version
+                row.source_modified_at = item.updated_at or item.created_at
+                row.classification_version = VERSION
+                if row.extraction_status is None:
+                    row.extraction_status, row.extraction_error_code, row.extraction_version = "unavailable", "ai_unavailable", 1
+                if _apply_builtin(row, text, version):
+                    done += 1
+            session.commit()
+    finally:
+        db._current_owner_id.reset(token)
+    return done
+
+
 def schedule(item_id, owner_id, *, retry=False, extract=False, enqueue=True, force=False):
     """Persist metadata and enqueue in one independent transaction AFTER the original save."""
     db = _db()
@@ -97,7 +161,8 @@ def schedule(item_id, owner_id, *, retry=False, extract=False, enqueue=True, for
                     and (row.extraction_source_version == version or row.extraction_override_source_version == version))
                 if row.status in {"queued"} or row.status == "processing" and not (retry and lease_expired):
                     return
-                if row.status in {"ready", "uncertain", "unresolved"} and not extraction_needed:
+                replace_builtin = available and row.provider == builtin_classifier.PROVIDER
+                if row.status in {"ready", "uncertain", "unresolved"} and not extraction_needed and not replace_builtin:
                     return
                 if not retry:
                     return
@@ -114,6 +179,8 @@ def schedule(item_id, owner_id, *, retry=False, extract=False, enqueue=True, for
             row.extraction_status = "queued" if available else "unavailable"
             row.extraction_error_code = None if available else "ai_unavailable"
             row.extraction_version = 1
+            if not available:
+                _apply_builtin(row, text, version)
             from app.attention.dates import configured_timezone
             if source_changed or not row.extraction_anchor_at:
                 row.extraction_anchor_at = item.updated_at or item.created_at
@@ -275,7 +342,7 @@ def _process_owned(job, owner_id):
         if current != expected:
             return  # an older queued job must never classify a newer edit
         row = session.get(db.CaptureClassificationRecord, item_id)
-        cached = json.loads(row.result_json) if row and row.result_json and row.result_source_version == expected else None
+        cached = json.loads(row.result_json) if row and row.result_json and row.result_source_version == expected and row.provider != builtin_classifier.PROVIDER else None  # a model replaces the built-in answer
         context = json.loads(row.override_json) if row and row.override_json and row.override_source_version == expected else cached
         anchor = (row.extraction_anchor_at or row.source_modified_at if row else None) or item.updated_at or item.created_at
         zone_name = row.extraction_timezone if row else None

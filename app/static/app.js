@@ -1,3 +1,52 @@
+// ---- Network: share duplicate reads and keep connections free for the page's own files ----
+// Browsers open only 6 connections per host. At startup the app asks for 20+ lists at once, which used to
+// starve the scripts, images and fonts that were still waiting (they loaded ~7 s late). So: at most 4
+// background reads run at a time, and the same read asked for again within 1.5 s shares one answer.
+(function () {
+  const nativeFetch = window.fetch.bind(window);
+  const MAX_READS = 4;
+  const SHARE_MS = 1500;
+  const shared = new Map();
+  const waiting = [];
+  let active = 0;
+
+  const methodOf = (input, init) => ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+  const urlOf = input => (typeof input === 'string' ? input : (input && input.url) || '');
+
+  function limited(input, init) {
+    return new Promise((resolve, reject) => {
+      const start = () => {
+        active += 1;
+        nativeFetch(input, init).then(resolve, reject).finally(() => {
+          active -= 1;
+          const next = waiting.shift();
+          if (next) next();
+        });
+      };
+      if (active < MAX_READS) start(); else waiting.push(start);
+    });
+  }
+
+  window.fetch = function (input, init) {
+    const url = urlOf(input);
+    if (!url.includes('/api/')) return nativeFetch(input, init);
+    if (methodOf(input, init) !== 'GET') {
+      // a change: forget shared answers before and after it, so nothing stale is shown
+      shared.clear();
+      const done = nativeFetch(input, init);
+      done.then(() => shared.clear(), () => shared.clear());
+      return done;
+    }
+    if ((init && (init.signal || init.cache)) || (input && input.signal && input.signal.aborted)) return nativeFetch(input, init);
+    const hit = shared.get(url);
+    if (hit && Date.now() - hit.t < SHARE_MS) return hit.promise.then(r => r.clone());
+    const promise = limited(input, init);
+    shared.set(url, {t: Date.now(), promise});
+    promise.then(r => { if (!r.ok) shared.delete(url); }, () => shared.delete(url));
+    return promise.then(r => r.clone());
+  };
+})();
+
 let isSavingNote = false;
 let isAnalyzingInbox = false;
 const pendingNoteActions = new Set();
@@ -3552,7 +3601,7 @@ function renderTask(task) {
 
   if (task.status === 'open') {
     actions.append(actionButton('Focus on this', 'secondary', () => {
-      location.hash = '#home';
+      location.hash = '#overview';
       setTimeout(() => {
         const selector = document.getElementById('focusTaskSelect');
         if (selector) { selector.value = String(task.id); selector.scrollIntoView({behavior: 'smooth', block: 'center'}); }
@@ -4856,6 +4905,7 @@ async function loadDashboard() {
 // ---- Home: a joined view of the existing inbox and task records, without creating dashboard copies.
 let homeMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 let homeTasks = [];
+let homeSelectedDay = null; // set when a day is opened in the popup
 const HOME_MONTHS_AHEAD = 12;
 
 function homeDayKey(date) {
@@ -4909,25 +4959,98 @@ function renderHomeCalendar(tasks) {
     const intensity = due.length ? Math.min(4, due.length) : 0;
     const classes = ['home-cal-day', `heat-${intensity}`];
     if (+date === +today) classes.push('is-today');
-    if (key === selectedDate) classes.push('is-selected');
+    if (key === homeSelectedDay) classes.push('is-selected');
     const label = `${date.toLocaleDateString([], {month: 'long', day: 'numeric'})}: ${due.length} open ${due.length === 1 ? 'task' : 'tasks'} due`;
-    cells.push(`<button type="button" class="${classes.join(' ')}" data-date="${key}" aria-label="${esc(label)}" title="${esc(label)}" aria-pressed="${key === selectedDate ? 'true' : 'false'}"><span>${day}</span>${due.length ? `<i>${due.length}</i>` : ''}</button>`);
+    cells.push(`<button type="button" class="${classes.join(' ')}" data-date="${key}" aria-label="${esc(label)}" aria-pressed="${key === homeSelectedDay}"><span>${day}</span>${due.length ? `<i>${due.length}</i>` : ''}</button>`);
   }
   while (cells.length % 7) cells.push('<span class="home-cal-blank" aria-hidden="true"></span>');
   grid.innerHTML = cells.join('');
   document.getElementById('homeMonthLabel').textContent = homeMonth.toLocaleDateString([], {month: 'long', year: 'numeric'});
   const next = new Date(year, month + 1, 1);
   document.getElementById('homeMonthNext').disabled = next > new Date(today.getFullYear() + HOME_MONTHS_AHEAD, today.getMonth(), 1);
-  grid.querySelectorAll('[data-date]').forEach(button => button.addEventListener('click', () => {
-    const clickedDate = button.dataset.date;
-    const due = monthTasks.get(clickedDate) || [];
-    const label = new Date(`${clickedDate}T12:00:00`).toLocaleDateString([], {month: 'long', day: 'numeric'});
-    document.getElementById('homeCalendarHint').textContent = due.length
-      ? `${due.length} open ${due.length === 1 ? 'task' : 'tasks'} due ${label}: ${due.slice(0, 2).map(t => t.text).join(' · ')}`
-      : `No open tasks due ${label}.`;
-    setHomeDate(clickedDate);
-  }));
+  // Choosing a day highlights it and opens the day popup
+  grid.querySelectorAll('[data-date]').forEach(button => button.addEventListener('click', () => openDaySheet(button.dataset.date, button)));
 }
+
+// ---- Day popup: what is due on one calendar day (Esc, outside click, or the arrows step between days)
+let daySheetReturnFocus = null;
+let daySheetCloseTimer = null;
+function homeOpenTasksOn(key) {
+  return homeTasks.filter(t => t.status === 'open' && t.due_on && String(t.due_on).slice(0, 10) === key);
+}
+function shiftDayKey(key, delta) {
+  const d = new Date(`${key}T12:00:00`);
+  d.setDate(d.getDate() + delta);
+  return homeDayKey(d);
+}
+function relativeDayLabel(key) {
+  const today = new Date(); today.setHours(12, 0, 0, 0);
+  const diff = Math.round((new Date(`${key}T12:00:00`) - today) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Tomorrow';
+  if (diff === -1) return 'Yesterday';
+  return diff > 0 ? `In ${diff} days` : `${-diff} days ago`;
+}
+function syncCalendarSelection() {
+  const grid = document.getElementById('homeCalendarGrid');
+  if (!grid) return;
+  const [y, m] = homeSelectedDay.split('-').map(Number);
+  if (homeMonth.getFullYear() !== y || homeMonth.getMonth() !== m - 1) {
+    homeMonth = new Date(y, m - 1, 1);
+    renderHomeCalendar(homeTasks);
+    return;
+  }
+  grid.querySelectorAll('[data-date]').forEach(b => { const on = b.dataset.date === homeSelectedDay; b.classList.toggle('is-selected', on); b.setAttribute('aria-pressed', String(on)); });
+}
+function paintDaySheet(animate) {
+  const due = homeOpenTasksOn(homeSelectedDay);
+  const date = new Date(`${homeSelectedDay}T12:00:00`);
+  document.getElementById('daySheetKicker').textContent = relativeDayLabel(homeSelectedDay).toUpperCase();
+  document.getElementById('daySheetTitle').textContent = date.toLocaleDateString([], {weekday: 'long', day: 'numeric', month: 'long'});
+  document.getElementById('daySheetCount').textContent = due.length ? `${due.length} open ${due.length === 1 ? 'task' : 'tasks'} due` : 'Nothing due';
+  const body = document.getElementById('daySheetBody');
+  body.innerHTML = due.length
+    ? due.map(t => `<a class="daysheet-task" href="#tasks" data-task-ref="${Number(t.id)}"><span class="home-task-mark" aria-hidden="true"></span><span class="daysheet-task-text">${esc(t.text || 'Untitled task')}</span>${t.priority && t.priority !== 'Medium' ? `<span class="daysheet-pill">${esc(t.priority)}</span>` : ''}</a>`).join('')
+    : '<p class="daysheet-empty">A free day. Nothing is waiting for you here.</p>';
+  if (animate) { body.classList.remove('swap'); void body.offsetWidth; body.classList.add('swap'); }
+}
+function openDaySheet(key, trigger) {
+  const sheet = document.getElementById('daySheet');
+  if (!sheet) return;
+  homeSelectedDay = key;
+  syncCalendarSelection();
+  paintDaySheet(!sheet.hidden);
+  if (!sheet.hidden) return;
+  clearTimeout(daySheetCloseTimer);
+  daySheetReturnFocus = trigger || document.activeElement;
+  sheet.hidden = false;
+  void sheet.offsetWidth;
+  sheet.classList.add('is-open');
+  document.getElementById('daySheetClose').focus({preventScroll: true});
+}
+function closeDaySheet() {
+  const sheet = document.getElementById('daySheet');
+  if (!sheet || sheet.hidden) return;
+  sheet.classList.remove('is-open');
+  daySheetCloseTimer = setTimeout(() => { sheet.hidden = true; }, 320);
+  const back = document.querySelector(`.home-cal-day[data-date="${homeSelectedDay}"]`) || daySheetReturnFocus;
+  if (back && back.focus) back.focus({preventScroll: true});
+}
+document.getElementById('daySheetClose')?.addEventListener('click', closeDaySheet);
+document.getElementById('daySheet')?.addEventListener('click', event => {
+  if (event.target.id === 'daySheet') closeDaySheet();
+  else if (event.target.closest('.daysheet-task, .daysheet-open')) closeDaySheet();
+});
+document.getElementById('daySheetPrev')?.addEventListener('click', () => openDaySheet(shiftDayKey(homeSelectedDay, -1)));
+document.getElementById('daySheetNext')?.addEventListener('click', () => openDaySheet(shiftDayKey(homeSelectedDay, 1)));
+document.addEventListener('keydown', event => {
+  const sheet = document.getElementById('daySheet');
+  if (!sheet || sheet.hidden) return;
+  if (event.key === 'Escape') { event.preventDefault(); closeDaySheet(); }
+  else if (event.key === 'ArrowLeft') { event.preventDefault(); openDaySheet(shiftDayKey(homeSelectedDay, -1)); }
+  else if (event.key === 'ArrowRight') { event.preventDefault(); openDaySheet(shiftDayKey(homeSelectedDay, 1)); }
+});
+window.addEventListener('hashchange', closeDaySheet);
 
 function homeTaskRows(rootId, tasks, emptyText) {
   const root = document.getElementById(rootId);
@@ -5032,62 +5155,49 @@ function paintFocus() {
   const durationLabel = document.getElementById('focusDurationLabel');
   if (!timerEl || !durationLabel) return;
   const seconds = focusRemaining();
-  timerEl.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-  durationLabel.textContent = `${Math.round(focusDuration / 60)} minutes`;
-  const active = Boolean(focusSession && (focusSession.status === 'running' || focusSession.status === 'paused'));
-  const running = Boolean(focusSession && focusSession.status === 'running');
-  const paused = Boolean(focusSession && focusSession.status === 'paused');
-  const card = document.querySelector('.focus-capsule-card');
-  if (card) {
-    card.classList.toggle('is-running', running);
-    card.classList.toggle('is-paused', paused);
+  // Digits and colon are separate so the colon can blink while a session runs (numbers only, no user text)
+  const timerText = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  if (timerEl.dataset.shown !== timerText) {
+    timerEl.dataset.shown = timerText;
+    timerEl.innerHTML = `<span>${timerText.slice(0, 2)}</span><i>:</i><span>${timerText.slice(3)}</span>`;
   }
-  const startBtn = document.getElementById('focusStart');
-  if (startBtn) {
-    startBtn.hidden = active;
-    if (!focusActionBusy) {
-      startBtn.disabled = false;
-      startBtn.textContent = 'Start';
+  document.getElementById('focusDurationLabel').textContent = `${Math.round(focusDuration / 60)} minutes`;
+  const active = focusSession && ['running', 'paused'].includes(focusSession.status);
+  // The ring drains as time passes: --frac is the share of the session still left
+  const ring = document.getElementById('focusRing');
+  if (ring) {
+    const state = active ? focusSession.status : (focusSession && focusSession.status === 'completed' ? 'completed' : 'idle');
+    const planned = active ? (Number(focusSession.planned_duration_seconds) || focusDuration) : focusDuration;
+    const frac = active ? Math.max(0, Math.min(1, seconds / planned)) : 1;
+    if (ring.dataset.state !== state) ring.dataset.state = state;
+    ring.style.setProperty('--frac', frac.toFixed(4));
+    document.getElementById('focusRingState').textContent = {idle: 'Ready', running: 'Focusing', paused: 'Paused', completed: 'Done'}[state];
+    if (!active && ring.dataset.minutes !== String(focusDuration)) {
+      // A new length was picked: give the number a small pop
+      if (ring.dataset.minutes) { ring.classList.remove('bump'); void ring.offsetWidth; ring.classList.add('bump'); }
+      ring.dataset.minutes = String(focusDuration);
     }
   }
-  const pauseBtn = document.getElementById('focusPause');
-  const resumeBtn = document.getElementById('focusResume');
-  const finishBtn = document.getElementById('focusFinish');
-  const cancelBtn = document.getElementById('focusCancel');
-  const completeTaskBtn = document.getElementById('focusCompleteTask');
-  if (pauseBtn) pauseBtn.hidden = !running;
-  if (resumeBtn) resumeBtn.hidden = !paused;
-  if (finishBtn) finishBtn.hidden = !active;
-  if (cancelBtn) cancelBtn.hidden = !active;
-  if (completeTaskBtn) completeTaskBtn.hidden = !(focusSession && focusSession.status === 'completed' && focusSession.task_id);
-  const minusBtn = document.getElementById('focusMinus');
-  const plusBtn = document.getElementById('focusPlus');
-  const durationCtrls = document.getElementById('focusDurationControls');
-  const presetsEl = document.getElementById('focusPresets');
-  const taskSelect = document.getElementById('focusTaskSelect');
-  if (minusBtn) minusBtn.disabled = active;
-  if (plusBtn) plusBtn.disabled = active;
-  if (durationCtrls) durationCtrls.hidden = active;
-  if (presetsEl) presetsEl.hidden = active;
-  if (taskSelect) taskSelect.disabled = active;
-
-  document.querySelectorAll('#focusPresets button[data-focus-minutes]').forEach(btn => {
-    const isMatch = !active && Number(btn.dataset.focusMinutes) * 60 === focusDuration;
-    btn.classList.toggle('is-active', isMatch);
-    btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
-  });
-
-  const statusEl = document.getElementById('focusStatus');
-  if (statusEl) {
-    if (focusSession && focusSession.status === 'completed') {
-      const mins = Math.max(1, Math.round((focusSession.elapsed_seconds || 0) / 60));
-      statusEl.textContent = `Focus session complete! You dedicated ${mins} ${mins === 1 ? 'minute' : 'minutes'}${focusSession.task_title ? ` to ${focusSession.task_title}` : ''}. Take a 5-minute break, or start another session.`;
-    } else if (active) {
-      statusEl.textContent = `${paused ? 'Paused' : 'Focusing'}${focusSession.task_title ? ` · ${focusSession.task_title}` : ' · General focus'}`;
-    } else if (statusEl.textContent && (statusEl.textContent.startsWith('Focusing') || statusEl.textContent.startsWith('Paused'))) {
-      statusEl.textContent = '';
-    }
-  }
+  document.getElementById('focusStart').hidden = Boolean(active);
+  document.getElementById('focusPause').hidden = !active || focusSession.status !== 'running';
+  document.getElementById('focusResume').hidden = !active || focusSession.status !== 'paused';
+  document.getElementById('focusFinish').hidden = !active;
+  document.getElementById('focusCancel').hidden = !active;
+  document.getElementById('focusCompleteTask').hidden = !(focusSession && focusSession.status === 'completed' && focusSession.task_id);
+  document.getElementById('focusMinus').disabled = Boolean(active);
+  document.getElementById('focusPlus').disabled = Boolean(active);
+  document.getElementById('focusDurationControls').hidden = Boolean(active);
+  document.getElementById('focusPresets').hidden = Boolean(active);
+  // The length picker is a segmented control: a thumb slides under the chosen preset (none for a custom length)
+  const presetRow = document.getElementById('focusPresets');
+  const presetButtons = [...presetRow.querySelectorAll('[data-focus-minutes]')];
+  const chosen = presetButtons.findIndex(b => Number(b.dataset.focusMinutes) * 60 === focusDuration);
+  presetRow.style.setProperty('--idx', String(Math.max(chosen, 0)));
+  presetRow.classList.toggle('has-thumb', chosen >= 0);
+  presetButtons.forEach((b, i) => { b.classList.toggle('is-on', i === chosen); b.setAttribute('aria-pressed', i === chosen ? 'true' : 'false'); });
+  document.getElementById('focusTaskSelect').disabled = Boolean(active);
+  if (focusSession && focusSession.status === 'completed') document.getElementById('focusStatus').textContent = `Focus session complete! You dedicated ${Math.round(focusSession.elapsed_seconds / 60)} minutes${focusSession.task_title ? ` to ${focusSession.task_title}` : ''}. Take a 5-minute break, or start another session.`;
+  else if (active) document.getElementById('focusStatus').textContent = `${focusSession.status === 'paused' ? 'Paused' : 'Focusing'}${focusSession.task_title ? ` · ${focusSession.task_title}` : ' · General focus'}`;
 }
 
 async function syncFocus(targetDate = null, signal = null, opts = {}) {
@@ -5112,16 +5222,12 @@ async function syncFocus(targetDate = null, signal = null, opts = {}) {
       tasks.push({id: focusSession.task_id, text: focusSession.task_title || 'Current task', due_on: focusSession.task_due_on});
     }
     const select = document.getElementById('focusTaskSelect');
-    if (select) {
-      const selected = focusSession?.task_id || select.value;
-      select.innerHTML = '<option value="">General focus</option>' + tasks.map(t => `<option value="${Number(t.id)}">${esc(t.text)}${t.due_on ? ` · due ${esc(t.due_on)}` : ''}</option>`).join('');
-      const hasTasks = tasks.length > 0;
-      const chooser = document.getElementById('focusTaskChooser');
-      const gen = document.getElementById('focusGeneral');
-      if (chooser) chooser.hidden = !hasTasks;
-      if (gen) gen.hidden = hasTasks;
-      if (selected && [...select.options].some(o => o.value === String(selected))) select.value = String(selected);
-    }
+    const selected = focusSession?.task_id || select.value;
+    select.innerHTML = '<option value="">General focus</option>' + tasks.map(t => `<option value="${Number(t.id)}" data-text="${esc(t.text)}" data-due="${esc(t.due_on || '')}">${esc(t.text)}${t.due_on ? ` · due ${esc(t.due_on)}` : ''}</option>`).join('');
+    const hasTasks = tasks.length > 0;
+    document.getElementById('focusTaskChooser').hidden = !hasTasks;
+    document.getElementById('focusGeneral').hidden = hasTasks;
+    if (selected) select.value = String(selected);
     const recent = data.recent ? ` · Last: ${Math.max(1, Math.round((data.recent.elapsed_seconds || 0) / 60))} min${data.recent.task_title ? ` on ${data.recent.task_title}` : ''}` : '';
     const historyDay = targetDate ? formatSelectedDateShort(targetDate) : 'today';
     const historyEl = document.getElementById('focusHistory');
@@ -5297,83 +5403,29 @@ let homeLoadKey = null;
 let homeLoadController = null;
 let homeLoadSequence = 0;
 
-function applyHomeSummary(data, selectedDate) {
-  const banner = document.getElementById('homeDateFocusBanner');
-  const label = document.getElementById('homeDateFocusLabel');
-  const dateFocus = selectedDate && data.date_focus;
-  if (banner) banner.hidden = !dateFocus;
-  if (dateFocus && label) label.textContent = dateFocus.formatted_date || formatSelectedDateLong(selectedDate);
-  document.getElementById('homeDate').textContent = new Date().toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric'}).toUpperCase();
+function applyHomeSummary(data) {
+  // The Overview page shows the whole inbox; picking a calendar day opens a popup instead of filtering the page.
+  document.getElementById('homeDate').textContent = new Date().toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric'});
   const authName = document.getElementById('authUser')?.textContent;
   document.getElementById('homeName').textContent = authName && authName !== 'Checking session…' && authName !== 'Not signed in' ? authName.split(' ')[0] : 'at a glance';
-  if (dateFocus) {
-    document.getElementById('homeStat1Label').textContent = 'Tasks due';
-    document.getElementById('homeItemCount').textContent = Number(dateFocus.tasks_due_count || 0).toLocaleString();
-    document.getElementById('homeStat1Foot').textContent = `${dateFocus.tasks_pending_count || 0} pending · ${dateFocus.tasks_completed_due_count || 0} done`;
-    document.getElementById('homeStat2Label').textContent = 'Pending';
-    document.getElementById('homeOpenCount').textContent = Number(dateFocus.tasks_pending_count || 0).toLocaleString();
-    document.getElementById('homeStat2Foot').textContent = dateFocus.overdue_count ? `${dateFocus.overdue_count} overdue from earlier` : 'none overdue';
-    document.getElementById('homeStat3Label').textContent = 'Completed';
-    document.getElementById('homeDoneCount').textContent = Number(dateFocus.tasks_completed_on_date_count || 0).toLocaleString();
-    document.getElementById('homeStat3Foot').textContent = 'completed on this day';
-    document.getElementById('homeFocusKicker').textContent = 'DATE FOCUS';
-    document.getElementById('homeFocusTitle').textContent = `Focus for ${formatSelectedDateShort(selectedDate)}`;
-    document.getElementById('homeUpcomingKicker').textContent = 'NEEDS ATTENTION';
-    document.getElementById('homeUpcomingTitle').textContent = 'Overdue from earlier';
-    renderHomeRecent(dateFocus.captured_count ? dateFocus.captured_on_date : []);
-    if (!dateFocus.captured_count) document.getElementById('homeRecent').innerHTML = '<p class="home-empty">No items captured on this day.</p>';
-  } else {
-    document.getElementById('homeStat1Label').textContent = 'Saved items';
-    document.getElementById('homeItemCount').textContent = Number(data.item_count || 0).toLocaleString();
-    document.getElementById('homeStat1Foot').innerHTML = 'in your Library <i>↗</i>';
-    document.getElementById('homeStat2Label').textContent = 'Open tasks';
-    document.getElementById('homeStat3Label').textContent = 'Completed';
-    document.getElementById('homeFocusKicker').textContent = 'START HERE';
-    document.getElementById('homeFocusTitle').textContent = 'Today’s focus';
-    document.getElementById('homeUpcomingKicker').textContent = 'ON THE HORIZON';
-    document.getElementById('homeUpcomingTitle').textContent = 'Coming up';
-    renderHomeRecent(data.recently_captured || []);
-  }
+  document.getElementById('homeItemCount').textContent = Number(data.item_count || 0).toLocaleString();
+  renderHomeRecent(data.recently_captured || []);
   const topics = document.getElementById('homeTopics');
-  topics.innerHTML = (data.topics || []).map(topic => `<a class="home-topic" href="#organize"><span class="home-topic-dot" aria-hidden="true"></span>${esc(topic.name)}</a>`).join('') || '<p class="home-empty">Create a topic in Organize to group related notes.</p>';
+  topics.innerHTML = (data.topics || []).slice(0, 6).map(topic => `<a class="home-topic" href="#organize"><span class="home-topic-dot" aria-hidden="true"></span>${esc(topic.name)}</a>`).join('') || '<p class="home-empty">Create a topic in Organize to group related notes.</p>';
 }
 
-function applyHomeWorkload(workload, summary, selectedDate) {
+function applyHomeWorkload(workload, summary) {
   const tasks = workload.tasks || [];
   const attention = workload.attention || {};
   const briefing = workload.briefing || {};
   homeTasks = tasks;
   renderHomeCalendar(tasks);
-  if (selectedDate && summary?.date_focus) {
-    const dateFocus = summary.date_focus;
-    const due = tasks.filter(task => task.due_on === selectedDate).sort((a, b) => {
-      const state = Number(a.status !== 'open') - Number(b.status !== 'open');
-      const rank = {High: 0, Medium: 1, Low: 2};
-      return state || (rank[a.priority] ?? 9) - (rank[b.priority] ?? 9) || Number(a.id) - Number(b.id);
-    });
-    const overdue = tasks.filter(task => task.status === 'open' && task.due_on && task.due_on < selectedDate)
-      .sort((a, b) => String(a.due_on).localeCompare(String(b.due_on)) || Number(a.id) - Number(b.id));
-    const pendingDue = due.filter(task => task.status === 'open').length;
-    const completedDue = due.filter(task => task.status === 'completed').length;
-    document.getElementById('homeItemCount').textContent = due.length.toLocaleString();
-    document.getElementById('homeStat1Foot').textContent = `${pendingDue} pending · ${completedDue} done`;
-    document.getElementById('homeStat2Foot').textContent = overdue.length ? `${overdue.length} overdue from earlier` : 'none overdue';
-    document.getElementById('homeUpcomingKicker').textContent = overdue.length ? 'NEEDS ATTENTION' : 'SCHEDULED';
-    document.getElementById('homeUpcomingTitle').textContent = overdue.length ? 'Overdue from earlier' : 'Other tasks';
-    homeTaskRows('homeFocus', due, 'No tasks scheduled for this day. Enjoy the breathing space.');
-    homeTaskRows('homeUpcoming', overdue, 'No tasks scheduled for this day. Enjoy the breathing space.');
-    document.getElementById('homeOpenCount').textContent = pendingDue.toLocaleString();
-    document.getElementById('homeDoneCount').textContent = Number(dateFocus.tasks_completed_on_date_count || 0).toLocaleString();
-  } else {
-    document.getElementById('homeOpenCount').textContent = tasks.filter(task => task.status === 'open').length.toLocaleString();
-    document.getElementById('homeDoneCount').textContent = tasks.filter(task => task.status === 'completed').length.toLocaleString();
-    homeTaskRows('homeFocus', briefing.focus || [], 'No tasks need your attention today. Enjoy the space.');
-    homeTaskRows('homeUpcoming', attention.upcoming || [], 'Nothing scheduled ahead yet.');
-    document.getElementById('homeStat2Foot').innerHTML = 'ready when you are <i>↗</i>';
-    document.getElementById('homeStat3Foot').innerHTML = 'tasks finished <i>↗</i>';
-  }
+  document.getElementById('homeOpenCount').textContent = tasks.filter(task => task.status === 'open').length.toLocaleString();
+  document.getElementById('homeDoneCount').textContent = tasks.filter(task => task.status === 'completed').length.toLocaleString();
+  homeTaskRows('homeFocus', briefing.focus || [], 'No tasks need your attention today. Enjoy the space.');
+  homeTaskRows('homeUpcoming', attention.upcoming || [], 'Nothing scheduled ahead yet.');
   renderHomeInsight(summary || {}, briefing, null);
-  syncFocus(selectedDate, homeLoadController?.signal);
+  syncFocus(null, homeLoadController?.signal);
 }
 
 function loadHomeDashboard({force = false} = {}) {
@@ -5550,33 +5602,7 @@ document.getElementById('homeDashboard')?.addEventListener('click', async event 
     if (window.paintTaskTabs) window.paintTaskTabs();
   }
 });
-
-document.getElementById('homeStat2')?.addEventListener('click', () => {
-  const taskFilter = document.getElementById('taskStatusFilter');
-  if (taskFilter) taskFilter.value = 'open';
-  updateUrl({task_status: 'open'});
-  if (window.paintTaskTabs) window.paintTaskTabs();
-  loadTasks({quiet: true});
-});
-document.getElementById('homeStat3')?.addEventListener('click', () => {
-  const taskFilter = document.getElementById('taskStatusFilter');
-  if (taskFilter) taskFilter.value = 'completed';
-  updateUrl({task_status: 'completed'});
-  if (window.paintTaskTabs) window.paintTaskTabs();
-  loadTasks({quiet: true});
-});
-document.getElementById('homeUpcomingLink')?.addEventListener('click', () => {
-  const taskFilter = document.getElementById('taskStatusFilter');
-  if (taskFilter) taskFilter.value = 'all';
-  updateUrl({task_status: 'all'});
-  if (window.paintTaskTabs) window.paintTaskTabs();
-  loadTasks({quiet: true});
-});
-
-window.addEventListener('popstate', () => {
-  if (location.hash === '#home' || !location.hash) loadHomeDashboard();
-  else homeLoadController?.abort();
-});
+window.addEventListener('hashchange', () => { if (location.hash === '#overview') loadHomeDashboard(); });
 window.addEventListener('hashchange', () => {
   if (location.hash === '#home' || !location.hash) loadHomeDashboard();
   else homeLoadController?.abort();
@@ -5624,7 +5650,7 @@ window.addEventListener('hashchange', async () => {
     setTimeout(() => task.classList.remove('is-focused-target'), 2000);
   }, 100);
 });
-document.addEventListener('auth:user', () => { if (location.hash === '#home' || !location.hash) loadHomeDashboard(); });
+document.addEventListener('auth:user', () => { if (location.hash === '#overview') loadHomeDashboard(); });
 
 // ---- Ask's opening screen: "Hi <name>", and questions worth asking, made from what you saved.
 // Only questions it answers well are offered: your plan for today (or what is due this week), how you
@@ -7077,7 +7103,7 @@ async function devLogin(event) {
       },
       'Unable to sign in.'
     );
-    location.hash = '#home';
+    location.hash = '#capture';
     setStatus('authStatus', `Signed in as ${user.email}`);
     await loadAuthUser();
     await loadLatestAnalysis();
@@ -7109,14 +7135,17 @@ async function logoutSession() {
 syncControlsFromUrl();
 paintSmartChips();
 loadAuthUser();
-loadNotes();
-loadLatestAnalysis();
 loadTasks();
-loadTopics();
 loadDashboard();
-loadAttention();
-loadPinnedStrip();
-loadConnections();
+// Everything else waits until the first paint is done, so the screen shows up immediately.
+(window.requestIdleCallback || (fn => setTimeout(fn, 150)))(() => {
+  loadNotes();
+  loadLatestAnalysis();
+  loadTopics();
+  loadAttention();
+  loadPinnedStrip();
+  loadConnections();
+}, {timeout: 700});
 
 window.addEventListener('popstate', () => {
   syncControlsFromUrl();

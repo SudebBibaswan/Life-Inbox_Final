@@ -1478,6 +1478,12 @@ def get_items(
     created_after = _bound_or_422("created_after", created_after)
     created_before = _bound_or_422("created_before", created_before)
     try:
+        # Without an AI model, the built-in rules still give every note a meaning (cheap when there is nothing to do).
+        from app.services.classification import ensure_builtin
+        ensure_builtin(require_owner_id())
+    except Exception:
+        logger.warning("Built-in note understanding failed", exc_info=True)
+    try:
         return list_items_from_db(
             search=search,
             item_type=item_type,
