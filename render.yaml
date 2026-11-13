@@ -39,6 +39,12 @@ services:
         sync: false                    # Render asks for it; leave empty to rely on per-user keys only
       - key: LIFE_INBOX_PUBLIC_URL     # e.g. https://life-inbox.onrender.com (only needed for Google sign-in)
         sync: false
+      # Engineering Console (account menu -> Engineering Console, /engineering). Only the password or
+      # Google accounts whose numeric IDs are listed here can open it; find yours at /api/auth/me.
+      - key: LIFE_INBOX_ENGINEERING_CONSOLE_ENABLED
+        value: "1"
+      - key: LIFE_INBOX_ENGINEERING_USER_IDS   # comma-separated, e.g. "1" or "1,2"
+        sync: false
 
 databases:
   - name: life-inbox-db
