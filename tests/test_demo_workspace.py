@@ -114,3 +114,16 @@ def test_lite_demo_is_small_but_still_shows_every_feature(demo_app):
     full = client.post("/api/demo-workspace/refresh?size=full", headers=headers).json()
     assert full["items"] >= 55 and full["tasks"] == 30
     assert client.get(f"/api/items/{personal['id']}").status_code == 200
+
+
+def test_password_account_can_load_the_lite_showcase_without_demo_tools(demo_app, monkeypatch):
+    """The live site has demo tools off; Settings' showcase button still fills the signed-in account."""
+    _main, _database, client = demo_app
+    monkeypatch.setenv("LIFE_INBOX_ENABLE_DEMO_TOOLS", "false")
+    assert client.post("/api/auth/register", json={"email": "showcase@example.com", "password": "showcase-pass-123"}).status_code == 200
+    loaded = client.post("/api/demo-profiles/showcase?confirm=LOAD%20FEATURE%20SHOWCASE&size=lite")
+    assert loaded.status_code == 200, loaded.text
+    assert loaded.json()["items"] <= 30 and loaded.json()["tasks"] <= 15
+    counts = client.get("/api/briefing").json()["counts"]
+    assert counts["overdue"] >= 1 and counts["today"] >= 1 and counts["upcoming"] >= 1
+    assert client.post("/api/demo-profiles/showcase?confirm=wrong&size=lite").status_code == 422

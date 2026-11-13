@@ -4215,7 +4215,7 @@ async function renderSettings() {
         <hr>
         <p class="hint">Demo profiles replace this account’s current data. They do not call Phi-3 while loading.</p>
         <button type="button" class="secondary" id="loadCompactDemo">Load compact Ask demo</button>
-        <button type="button" class="secondary" id="loadShowcaseDemo">Load feature showcase</button>
+        <button type="button" class="secondary" id="loadShowcaseDemo">Load feature showcase (sample data)</button>
       </details>`;
     // Demo account: one click into a small sample workspace (local developer sign-in only).
     const demoStatus = text => { const el = body.querySelector('#demoAccountStatus'); if (el) el.textContent = text; };
@@ -4428,10 +4428,12 @@ async function renderSettings() {
       const button = body.querySelector(profile === 'compact' ? '#loadCompactDemo' : '#loadShowcaseDemo');
       button.disabled = true;
       try {
-        const r = await fetch(`/api/demo-profiles/${profile}?confirm=${encodeURIComponent(phrase)}`, {method: 'POST'});
+        const size = profile === 'showcase' ? '&size=lite' : '';
+        const r = await fetch(`/api/demo-profiles/${profile}?confirm=${encodeURIComponent(phrase)}${size}`, {method: 'POST'});
         if (!r.ok) throw new Error();
-        setStatus('settingsStatus', profile === 'compact' ? 'Compact Ask demo loaded ✨' : 'Feature showcase loaded — calendar and task variations are ready.');
+        setStatus('settingsStatus', profile === 'compact' ? 'Compact Ask demo loaded ✨' : 'Feature showcase loaded — opening your Overview…');
         loadNotes(); loadTasks(); loadAttention({quiet: true});
+        if (profile === 'showcase') { location.hash = '#overview'; location.reload(); }
       } catch {
         button.disabled = false;
         setStatus('settingsStatus', 'Couldn’t load the demo profile. Your current data may be unchanged.', true);

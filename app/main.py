@@ -2147,12 +2147,15 @@ def load_compact_demo_profile(confirm: Literal["LOAD COMPACT DEMO"] = Query(...)
 
 
 @app.post("/api/demo-profiles/showcase")
-def load_showcase_demo_profile(confirm: Literal["LOAD FEATURE SHOWCASE"] = Query(...)):
-    """Replace only this owner's data with the rich no-LLM feature showcase."""
+def load_showcase_demo_profile(
+    confirm: Literal["LOAD FEATURE SHOWCASE"] = Query(...),
+    size: Literal["full", "lite"] = Query("full"),
+):
+    """Replace only this owner's data with the no-LLM feature showcase (lite: a smaller set that still shows every feature)."""
     from app.database import clear_current_owner_data, require_owner_id
     owner_id = require_owner_id()
     clear_current_owner_data()
-    result = load_demo_workspace(owner_id, refresh=True)
+    result = load_demo_workspace(owner_id, refresh=True, lite=size == "lite")
     return {"profile": "showcase", **result}
 
 
