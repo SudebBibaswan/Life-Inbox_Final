@@ -219,7 +219,9 @@ html:not([data-theme="light"]) .i-moon, html[data-theme="light"] .i-sun { displa
 .scroll-progress.on { opacity: 1; }
 
 .main { padding: 128px clamp(20px, 5vw, 64px) 40px; min-width: 0; }
-.view { max-width: 780px; margin: 0 auto; }
+/* Page widths follow the window: the minimum matches the Mac layout, and larger screens get more room. */
+:root { --page-narrow: clamp(820px, 68vw, 1200px); --page-wide: clamp(1180px, 90vw, 1800px); }
+.view { max-width: var(--page-narrow); margin: 0 auto; }
 .view[hidden] { display: none; }
 .view.enter { animation: viewIn 0.7s var(--ease) both; }
 @keyframes viewIn { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
@@ -300,8 +302,6 @@ select { padding-right: 28px; }
 
 .status { min-height: 20px; margin: 10px 0 0; font-size: 13px; }
 .status.error { color: var(--danger); }
-.intelligence-progress { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:10px 0 0; padding:8px 10px; border:1px solid var(--border); border-radius:10px; color:var(--muted); font-size:12px; background:var(--surface-2); }
-.intelligence-progress button { flex:none; padding:5px 10px; font-size:12px; }
 .hint { color: var(--muted); font-size: 13px; }
 .grow { flex: 1; min-width: 200px; }
 .grow input { width: 100%; }
@@ -466,7 +466,7 @@ html[data-theme="light"] { --spot: rgba(20, 20, 40, 0.045); }
 .dashboard-grid .panel { margin: 0; }
 
 /* ---------- Library ---------- */
-#view-library { max-width: 1120px; }
+#view-library { max-width: var(--page-wide); }
 .lib-form { display: grid; gap: 18px; }
 .searchbar {
   display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 22px;
@@ -719,7 +719,7 @@ body.gated .shell { filter: blur(3px); pointer-events: none; user-select: none; 
 @media (max-width: 640px) { .insights { grid-template-columns: 1fr; } .fc-time { display: none; } }
 
 /* ---------- Organize ---------- */
-#view-organize { max-width: 1120px; }
+#view-organize { max-width: var(--page-wide); }
 .org-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 40px; margin-bottom: 4px; }
 .org-head-text { min-width: 0; }
 .org-head h1 { margin: 14px 0 8px; font-weight: 500; font-size: clamp(36px, 5vw, 52px); line-height: 1.05; letter-spacing: -0.045em; }
@@ -1307,7 +1307,7 @@ button.btn-shiny:hover .btn-ico { transform: translateX(-2px) scale(1.15) rotate
 /* ---- Hero heading: types itself out on every load (soft wipe + gliding caret) ---- */
 @property --p { syntax: "<percentage>"; inherits: false; initial-value: 130%; }
 @keyframes heroShow { to { opacity: 1; } }
-html.hero-intro #t-capture:not(.split) { opacity: 0; animation: heroShow 0s 3s forwards; }
+html.hero-intro #t-capture:not(.split):not([data-swap]) { opacity: 0; animation: heroShow 0s 3s forwards; }
 /* The typing mask only paints inside the box; give it room for descenders (y, g, p), plus air before the subtitle */
 #t-capture { padding-bottom: 0.24em; margin-bottom: 0.08em; }
 #t-capture.split:not(.typed) {
@@ -1323,7 +1323,7 @@ html.hero-intro #t-capture:not(.split) { opacity: 0; animation: heroShow 0s 3s f
 
 /* ---- Wide navbar: logo left, links centred, tools right ---- */
 @media (min-width: 821px) {
-  .sidebar { width: min(1180px, calc(100vw - 48px)); max-width: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 0; padding: 9px 12px 9px 22px;
+  .sidebar { width: min(var(--page-wide), calc(100vw - 48px)); max-width: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 0; padding: 9px 12px 9px 22px;
     transition: top 0.7s var(--glide), width 0.7s var(--glide), padding 0.6s var(--glide), transform 0.8s var(--glide), background-color 0.5s ease, box-shadow 0.6s ease; }
   .sidebar.scrolled { width: min(1020px, calc(100vw - 48px)); padding: 6px 10px 6px 18px; }
   .brand { justify-self: start; margin: 0; }
@@ -2499,36 +2499,12 @@ html:not([data-theme="light"]) .feature, html:not([data-theme="light"]) .focus-c
 html { scrollbar-gutter: stable; }
 
 /* ---- Life Inbox Home: the existing screens stay intact around a data-backed workspace ---- */
-@media (min-width: 961px) {
-  .sidebar, .sidebar.scrolled, html[data-theme="light"] .sidebar, html[data-theme="light"] .sidebar.scrolled {
-    inset: 16px auto 16px 16px; transform: none; width: 76px; max-width: none; height: auto;
-    display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 12px;
-    padding: 14px 8px; border-radius: 25px; background: var(--glass-strong); border-color: var(--border);
-    box-shadow: var(--shadow-md); backdrop-filter: blur(24px) saturate(150%); -webkit-backdrop-filter: blur(24px) saturate(150%);
-  }
-  .sidebar.is-hidden { transform: none; }
-  .brand { margin: 0; width: 42px; height: 42px; justify-content: center; }
-  .brand-name { display: none; }
-  .brand-mark { width: 32px; height: 32px; }
-  .nav { width: 100%; min-height: 0; flex: 1; flex-direction: column; justify-content: flex-start; gap: 5px; padding: 5px 0; background: transparent; box-shadow: none; overflow-y: auto; }
-  html[data-theme="light"] .nav { background: transparent; box-shadow: none; }
-  .nav-indicator { left: 0; right: 0; width: auto; border-radius: 15px; }
-  .nav a { width: 58px; min-height: 54px; padding: 7px 2px; flex-direction: column; justify-content: center; gap: 3px; border-radius: 15px; font-size: 9px; line-height: 1.1; }
-  .nav a svg { display: block; width: 19px; height: 19px; }
-  .nav .badge { top: 2px; right: 5px; }
-  .nav-tools { margin: auto 0 0; flex-direction: column; gap: 8px; }
-  .main { margin-left: 76px; padding: 44px clamp(28px, 4vw, 64px) 52px; }
-  .main > .view:not([hidden]) { margin-bottom: 30px; }
-  html[data-view="ask"] .main { padding-bottom: 0; }
-}
-
-.home-view { max-width: 1540px; margin: 0 auto; }
+.home-view { max-width: var(--page-wide); margin: 0 auto; }
 .home-header { display: flex; align-items: end; justify-content: space-between; gap: 24px; margin: 0 0 26px; }
 .home-eyebrow, .home-kicker { margin: 0 0 7px; color: var(--muted); font-size: 10px; font-weight: 650; letter-spacing: .13em; }
-.home-header h1 { margin: 0; font-size: clamp(30px, 3.1vw, 42px); font-weight: 560; letter-spacing: -.045em; line-height: 1.12; }
 .home-subtitle { margin: 8px 0 0; color: var(--muted); font-size: 14px; }
-.home-capture-cta { flex: none; padding: 11px 16px; border-radius: 12px; background: #15845f; color: #fff; font-size: 12px; font-weight: 600; box-shadow: 0 8px 20px -12px rgba(16, 185, 129, .75); }
-.home-capture-cta:hover { background: #11966b; transform: translateY(-1px); }
+.home-capture-cta { flex: none; padding: 11px 16px; border-radius: 12px; background: var(--accent-strong); color: #fff; font-size: 12px; font-weight: 600; box-shadow: 0 8px 20px -12px color-mix(in srgb, var(--accent-strong) 75%, transparent); }
+.home-capture-cta:hover { background: color-mix(in srgb, var(--accent-strong) 88%, #fff); transform: translateY(-1px); }
 .home-layout { display: grid; grid-template-columns: minmax(220px, 265px) minmax(0, 1fr); align-items: start; gap: 20px; }
 .home-side, .home-content { display: grid; gap: 16px; min-width: 0; }
 .home-card, .home-stat { min-width: 0; border: 1px solid var(--border); border-radius: 18px; background: var(--surface); box-shadow: var(--shadow-sm); }
@@ -2536,16 +2512,16 @@ html { scrollbar-gutter: stable; }
 .home-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .home-card-head h2 { margin: 0; font-size: 16px; font-weight: 580; letter-spacing: -.025em; }
 .home-kicker { margin-bottom: 4px; font-size: 9px; letter-spacing: .12em; }
-.home-card-icon, .home-spark { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 10px; background: color-mix(in srgb, #10b981 13%, transparent); color: #10b981; font-size: 19px; }
+.home-card-icon, .home-spark { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 10px; background: color-mix(in srgb, var(--accent-strong) 13%, transparent); color: var(--accent-strong); font-size: 19px; }
 .home-capture-form textarea { width: 100%; min-height: 94px; resize: vertical; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--ink); font: inherit; font-size: 12px; line-height: 1.5; }
-.home-capture-form textarea:focus { outline: 2px solid color-mix(in srgb, #10b981 48%, transparent); border-color: #10b981; }
+.home-capture-form textarea:focus { outline: 2px solid color-mix(in srgb, var(--accent-strong) 48%, transparent); border-color: var(--accent-strong); }
 .home-capture-form textarea::placeholder { color: var(--muted); }
 .home-capture-form input { width: 100%; margin-bottom: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--bg); color: var(--ink); font: inherit; font-size: 12px; }
 .saved-place-row { display: flex; justify-content: space-between; gap: 8px; align-items: start; padding: 8px 0; border-top: 1px solid var(--border); font-size: 12px; }
 .saved-place-row strong, .saved-place-row span { display: block; }
 .saved-place-row span { color: var(--muted); margin-top: 2px; }
 .home-capture-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; color: var(--muted); font-size: 10px; }
-.home-capture-foot button { padding: 8px 10px; border-radius: 9px; background: color-mix(in srgb, #10b981 14%, var(--surface)); color: #10b981; font-size: 11px; font-weight: 600; }
+.home-capture-foot button { padding: 8px 10px; border-radius: 9px; background: color-mix(in srgb, var(--accent-strong) 14%, var(--surface)); color: var(--accent-strong); font-size: 11px; font-weight: 600; }
 .home-capture-foot button:disabled { opacity: .55; cursor: wait; }
 .home-month-nav { display: flex; gap: 4px; }
 .home-month-nav button { display: grid; place-items: center; width: 27px; height: 27px; border-radius: 8px; background: var(--surface-2); color: var(--ink); font-size: 19px; line-height: 1; }
@@ -2556,62 +2532,52 @@ html { scrollbar-gutter: stable; }
 .home-cal-day, .home-cal-blank { position: relative; display: grid; place-items: center; aspect-ratio: 1; min-width: 0; border-radius: 9px; }
 .home-cal-day { background: transparent; color: var(--ink); font-size: 10px; }
 .home-cal-day:hover { box-shadow: inset 0 0 0 1px var(--border-strong); }
-.home-cal-day.is-today { outline: 1px solid #10b981; outline-offset: -1px; font-weight: 700; }
-.home-cal-day.heat-1 { background: rgba(16, 185, 129, .14); }
-.home-cal-day.heat-2 { background: rgba(16, 185, 129, .24); }
-.home-cal-day.heat-3 { background: rgba(16, 185, 129, .38); }
-.home-cal-day.heat-4 { background: rgba(16, 185, 129, .56); color: #052e22; }
-.home-cal-day i { position: absolute; right: 2px; bottom: 1px; color: color-mix(in srgb, #10b981 75%, var(--ink)); font-size: 7px; font-style: normal; line-height: 1; }
+.home-cal-day.is-today { outline: 1px solid var(--accent-strong); outline-offset: -1px; font-weight: 700; }
+.home-cal-day.heat-1 { background: color-mix(in srgb, var(--accent-strong) 14%, transparent); }
+.home-cal-day.heat-2 { background: color-mix(in srgb, var(--accent-strong) 24%, transparent); }
+.home-cal-day.heat-3 { background: color-mix(in srgb, var(--accent-strong) 38%, transparent); }
+.home-cal-day.heat-4 { background: color-mix(in srgb, var(--accent-strong) 56%, transparent); color: #fff; }
+.home-cal-day i { position: absolute; right: 2px; bottom: 1px; color: color-mix(in srgb, var(--accent-strong) 75%, var(--ink)); font-size: 7px; font-style: normal; line-height: 1; }
 .home-calendar-hint { min-height: 30px; margin: 9px 0 0; color: var(--muted); font-size: 9px; line-height: 1.5; }
 .home-topic-list { display: grid; gap: 3px; }
 .home-topic { display: flex; align-items: center; gap: 9px; min-height: 31px; padding: 4px 6px; border-radius: 8px; color: var(--ink); font-size: 11px; text-decoration: none; }
 .home-topic:hover { background: var(--surface-2); }
-.home-topic-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: #10b981; }
+.home-topic-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--accent-strong); }
 .home-small-link { color: var(--muted); font-size: 10px; text-decoration: none; white-space: nowrap; }
-.home-small-link:hover { color: #10b981; }
+.home-small-link:hover { color: var(--accent-strong); }
 .home-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
 .home-stat { display: grid; gap: 5px; padding: 15px 17px; color: var(--ink); text-decoration: none; transition: transform .2s ease, border-color .2s ease; }
-.home-stat:hover { transform: translateY(-2px); border-color: color-mix(in srgb, #10b981 45%, var(--border)); }
+.home-stat:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--accent-strong) 45%, var(--border)); }
 .home-stat-label { color: var(--muted); font-size: 10px; }
 .home-stat strong { font-size: 27px; font-weight: 570; line-height: 1.2; letter-spacing: -.04em; }
 .home-stat-foot { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 9px; }
-.home-stat-foot i { color: #10b981; font-size: 12px; font-style: normal; }
+.home-stat-foot i { color: var(--accent-strong); font-size: 12px; font-style: normal; }
 .home-content-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
 .home-task-list, .home-recent-list { display: grid; }
 .home-task-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 10px 0; border-top: 1px solid var(--border); }
-button.home-task-mark { display: inline-block; width: 12px; height: 12px; flex: none; border: 1px solid #10b981; border-radius: 50%; background: transparent; cursor: pointer; padding: 0; margin: 0; transition: background .15s ease; }
-button.home-task-mark:hover { background: rgba(16, 185, 129, .25); }
-button.home-task-mark.is-checked { background: #10b981; }
+.home-task-mark { width: 9px; height: 9px; flex: none; border: 1px solid var(--accent-strong); border-radius: 50%; }
+/* The Overview rows use a button here so a task can be ticked off in place: same dot, no default button box */
+button.home-task-mark { display: inline-block; padding: 0; background: transparent; cursor: pointer; }
+button.home-task-mark:hover { background: color-mix(in srgb, var(--accent-strong) 25%, transparent); }
+button.home-task-mark.is-checked { background: var(--accent-strong); }
 .home-task-row.is-done .home-task-copy a:first-child { text-decoration: line-through; opacity: .7; }
-.home-task-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.home-task-priority { font-size: 8px; padding: 1px 4px; border-radius: 4px; font-weight: 600; text-transform: uppercase; letter-spacing: .02em; }
-.home-task-priority.priority-high { background: rgba(239, 68, 68, .16); color: #ef4444; }
-.home-task-priority.priority-medium { background: rgba(245, 158, 11, .16); color: #f59e0b; }
-.home-task-priority.priority-low { background: rgba(59, 130, 246, .16); color: #3b82f6; }
-.home-task-status { font-size: 8px; padding: 1px 4px; border-radius: 4px; color: var(--muted); background: var(--surface-2); }
-.home-task-status.status-completed { color: #10b981; }
-.home-date-focus-banner { display: inline-flex; align-items: center; gap: 10px; margin: 6px 0 10px; padding: 4px 12px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border-strong); font-size: 12px; color: var(--ink); }
-.home-date-focus-indicator strong { color: #10b981; font-weight: 600; }
-html[data-theme="light"] .home-date-focus-indicator strong { color: #059669; }
-.home-date-focus-clear { background: transparent; border: 1px solid var(--border-strong); border-radius: 999px; padding: 2px 10px; font-size: 11px; color: var(--ink); cursor: pointer; transition: background .15s ease, border-color .15s ease; font-weight: 500; }
-.home-date-focus-clear:hover { background: var(--surface-3, rgba(255, 255, 255, 0.08)); border-color: var(--ink); }
 .home-task-copy { display: grid; min-width: 0; flex: 1; gap: 2px; }
 .home-task-copy > a:first-child { overflow: hidden; color: var(--ink); font-size: 11px; font-weight: 520; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
-.home-task-copy > a:first-child:hover { color: #10b981; }
+.home-task-copy > a:first-child:hover { color: var(--accent-strong); }
 .home-task-source { color: var(--muted); font-size: 9px; text-decoration: none; }
-.home-task-source:hover { color: #10b981; }
+.home-task-source:hover { color: var(--accent-strong); }
 .home-task-date { flex: none; color: var(--muted); font-size: 9px; }
 .home-empty { margin: 0; padding: 8px 0; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .home-recent-row { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 9px 0; border-top: 1px solid var(--border); color: var(--ink); text-decoration: none; }
-.home-recent-row:hover .home-recent-copy b { color: #10b981; }
-.home-recent-type { display: grid; place-items: center; width: 29px; height: 29px; flex: none; border-radius: 9px; background: var(--surface-2); color: #10b981; font-size: 11px; }
+.home-recent-row:hover .home-recent-copy b { color: var(--accent-strong); }
+.home-recent-type { display: grid; place-items: center; width: 29px; height: 29px; flex: none; border-radius: 9px; background: var(--surface-2); color: var(--accent-strong); font-size: 11px; }
 .home-recent-copy { display: grid; min-width: 0; flex: 1; gap: 2px; }
 .home-recent-copy b { overflow: hidden; font-size: 10px; font-weight: 540; text-overflow: ellipsis; white-space: nowrap; }
 .home-recent-copy small { color: var(--muted); font-size: 9px; }
 .home-recent-arrow { color: var(--muted); font-size: 12px; }
-.home-insight-card { background: color-mix(in srgb, #10b981 5%, var(--surface)); }
+.home-insight-card { background: color-mix(in srgb, var(--accent-strong) 5%, var(--surface)); }
 .home-insight-text { margin: 0 0 12px; color: var(--ink); font-size: 12px; line-height: 1.7; }
-.home-insight-source { display: flex; justify-content: space-between; gap: 10px; padding-top: 11px; border-top: 1px solid var(--border); color: #10b981; font-size: 10px; text-decoration: none; }
+.home-insight-source { display: flex; justify-content: space-between; gap: 10px; padding-top: 11px; border-top: 1px solid var(--border); color: var(--accent-strong); font-size: 10px; text-decoration: none; }
 .home-insight-source span { flex: none; }
 
 @media (max-width: 1100px) {
@@ -2626,7 +2592,6 @@ html[data-theme="light"] .home-date-focus-indicator strong { color: #059669; }
 }
 @media (max-width: 640px) {
   .home-header { align-items: flex-start; flex-direction: column; gap: 14px; }
-  .home-header h1 { font-size: 30px; }
   .home-capture-cta { padding: 9px 12px; }
   .home-side, .home-content-grid { grid-template-columns: minmax(0, 1fr); }
   .home-topics-card { grid-column: auto; }
@@ -2771,148 +2736,61 @@ button.sp-item.is-on { color: var(--ink) !important; }
 
 /* ---- Wide navbar: fixed in place. It never shrinks or hides on scroll; logo and icons stay plain, with no capsule behind them ---- */
 @media (min-width: 821px) {
-  .sidebar, .sidebar.scrolled, .sidebar.is-hidden { top: 20px; width: min(1180px, calc(100vw - 48px)); padding: 9px 12px 9px 22px; transform: translateX(-50%); }
+  .sidebar, .sidebar.scrolled, .sidebar.is-hidden { top: 20px; width: min(var(--page-wide), calc(100vw - 48px)); padding: 9px 12px 9px 22px; transform: translateX(-50%); }
   .brand { padding: 6px 14px 6px 8px; margin-left: -8px; }
   .nav-tools { padding: 4px; }
 }
 
-/* Keep the dashboard rail geometry after the legacy wide-navbar rules above. */
+/* Overview grid (desktop): every card sits in one 3-column grid, rows share a height, no empty gaps. */
 @media (min-width: 961px) {
-  .shell > .sidebar,
-  .shell > .sidebar.scrolled,
-  .shell > .sidebar.is-hidden {
-    inset: 16px auto 16px 16px;
-    width: 176px;
-    min-width: 176px;
-    max-width: 176px;
-    height: auto;
-    transform: none;
+  html[data-view="overview"] .home-layout {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas:
+      "stats stats stats"
+      "focus focus capsule"
+      "quick coming capsule"
+      "topics coming parking"
+      "recent recent insight";
+    gap: 16px;
+    align-items: stretch;
+    align-content: start;
   }
-  .shell > .main { margin-left: 176px; }
+  html[data-view="overview"] .home-side,
+  html[data-view="overview"] .home-content,
+  html[data-view="overview"] .home-content-grid { display: contents; }
+  html[data-view="overview"] .home-stats { grid-area: stats; }
+  html[data-view="overview"] .home-content-grid > .home-task-card:first-child { grid-area: focus; }
+  html[data-view="overview"] .home-content-grid > .home-task-card:nth-child(2) { grid-area: coming; }
+  html[data-view="overview"] .home-quick-card { grid-area: quick; }
+  html[data-view="overview"] .home-calendar-card { grid-area: calendar; }
+  html[data-view="overview"] .home-topics-card { grid-area: topics; }
+  html[data-view="overview"] .parking-card { grid-area: parking; }
+  html[data-view="overview"] .focus-capsule-card { grid-area: capsule; }
+  html[data-view="overview"] .home-recent-card { grid-area: recent; }
+  html[data-view="overview"] .home-insight-card { grid-area: insight; }
+  html[data-view="overview"] .home-card { display: flex; flex-direction: column; }
+  html[data-view="overview"] .home-quick-card .home-capture-form { display: flex; flex-direction: column; flex: 1; }
+  html[data-view="overview"] .home-quick-card textarea { flex: 1; }
+  html[data-view="overview"] .home-calendar-card .home-calendar-hint { margin-top: auto; padding-top: 10px; }
+  html[data-view="overview"] .focus-capsule-card { justify-content: flex-start; }
 }
 
 /* Global button palettes are meant for actions, not calendar cells. */
 .home-view button.home-cal-day { background: transparent !important; box-shadow: none !important; }
 html[data-theme="light"] .home-view button.home-cal-day { color: var(--ink) !important; }
-.home-view button.home-cal-day.heat-1 { background: rgba(16, 185, 129, .14) !important; }
-.home-view button.home-cal-day.heat-2 { background: rgba(16, 185, 129, .24) !important; }
-.home-view button.home-cal-day.heat-3 { background: rgba(16, 185, 129, .38) !important; }
-.home-view button.home-cal-day.heat-4 { background: rgba(16, 185, 129, .56) !important; }
-html[data-theme="light"] .home-view button.home-cal-day.heat-4 { color: #052e22 !important; }
-.home-view button.home-cal-day.is-selected { outline: 2px solid #10b981 !important; outline-offset: -2px !important; box-shadow: inset 0 0 0 2px rgba(16, 185, 129, .45) !important; font-weight: 700 !important; }
-html[data-theme="light"] .home-view button.home-cal-day.is-selected { outline: 2px solid #059669 !important; outline-offset: -2px !important; box-shadow: inset 0 0 0 2px rgba(5, 150, 105, .35) !important; }
-
-/* The Home dashboard is a single desktop workspace; keep the page and rail still. */
-@media (min-width: 961px) and (min-height: 700px) {
-  html[data-view="home"], html[data-view="home"] body {
-    height: 100%;
-    overflow: hidden;
-    scrollbar-gutter: auto;
-  }
-  html[data-view="home"] .shell {
-    height: 100dvh;
-    min-height: 0;
-    overflow: hidden;
-  }
-  html[data-view="home"] .main {
-    height: 100dvh;
-    min-height: 0;
-    overflow: hidden;
-    padding-top: 30px;
-    padding-bottom: 18px;
-  }
-  html[data-view="home"] .home-view {
-    display: flex;
-    width: 100%;
-    max-width: none;
-    height: 100%;
-    min-height: 0;
-    flex-direction: column;
-  }
-  html[data-view="home"] .home-header { flex: none; margin-bottom: 16px; }
-  html[data-view="home"] .home-layout { flex: 1; min-height: 0; }
-  html[data-view="home"] .home-side { align-content: start; gap: 10px; }
-  html[data-view="home"] .home-card { padding: 14px; }
-  html[data-view="home"] .home-calendar-grid { gap: 2px; }
-  html[data-view="home"] .home-cal-day,
-  html[data-view="home"] .home-cal-blank { aspect-ratio: auto; height: 25px; }
-  html[data-view="home"] .home-topics-card .home-topic-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px 6px; }
-  html[data-view="home"] .home-topics-card .home-topic { min-height: 27px; }
-  html[data-view="home"] #nav { overflow: hidden; scrollbar-width: none; }
-  html[data-view="home"] #nav::-webkit-scrollbar { display: none; }
-  html[data-view="home"] #nav a { min-height: 45px; }
-}
-
-/* Desktop pages stay inside the app frame; long page content scrolls without a visible track. */
-@media (min-width: 961px) {
-  html, html body { overflow: hidden; }
-  html body, html body .shell { height: 100dvh; min-height: 0; }
-  html body .shell { overflow: hidden; }
-  html body .sidebar,
-  html body .sidebar.scrolled,
-  html body .sidebar.is-hidden {
-    left: 16px;
-    right: auto;
-    width: 176px;
-    min-width: 176px;
-    max-width: 176px;
-  }
-  html body .nav { width: 100%; overflow: hidden; scrollbar-width: none; }
-  html body .nav::-webkit-scrollbar { display: none; }
-  html body .nav a {
-    width: 100%;
-    min-width: 0;
-    min-height: 56px;
-    padding: 7px 2px;
-    overflow: visible;
-    white-space: nowrap;
-    font-size: 13.5px;
-    line-height: 1.2;
-  }
-  html body .nav a span { flex: 0 0 auto; width: auto; max-width: none; overflow: visible; text-overflow: clip; white-space: nowrap; }
-  html body .sidebar .account-pop {
-    top: auto;
-    right: auto;
-    bottom: 0;
-    left: calc(100% + 14px);
-    max-height: calc(100dvh - 32px);
-    overflow-y: auto;
-    scrollbar-width: none;
-    transform-origin: bottom left;
-  }
-  html body .sidebar .account-pop::-webkit-scrollbar { display: none; }
-  html body .sidebar .account-pop:not([hidden]) { animation-name: account-pop-up; }
-  @keyframes account-pop-up { from { opacity: 0; transform: translateY(8px) scale(0.96); } to { opacity: 1; transform: none; } }
-  html body .main {
-    height: 100dvh;
-    min-height: 0;
-    margin-left: 176px;
-    overflow: hidden;
-    padding-top: 34px;
-    padding-bottom: 20px;
-  }
-  html body .main > .view:not([hidden]) {
-    flex: 1 1 auto;
-    min-height: 0;
-    max-height: 100%;
-    margin: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: none;
-  }
-  html body .main > .view:not([hidden])::-webkit-scrollbar { display: none; }
-  /* Home can grow beyond one viewport when real tasks, captures, and insights
-     arrive.  It uses the same internal vertical scroller as every other page. */
-  html[data-view="home"] body .main > .home-view { overflow-y: auto; }
-}
+.home-view button.home-cal-day.heat-1 { background: color-mix(in srgb, var(--accent-strong) 14%, transparent) !important; }
+.home-view button.home-cal-day.heat-2 { background: color-mix(in srgb, var(--accent-strong) 24%, transparent) !important; }
+.home-view button.home-cal-day.heat-3 { background: color-mix(in srgb, var(--accent-strong) 38%, transparent) !important; }
+.home-view button.home-cal-day.heat-4 { background: color-mix(in srgb, var(--accent-strong) 56%, transparent) !important; }
+html[data-theme="light"] .home-view button.home-cal-day.heat-4 { color: #fff !important; }
 
 /* ---- Summaries on cards: a few quiet bullets in place of a long excerpt ---- */
 /* ---- Home dashboard refinement: readable actions, calmer metadata and a consistent workspace ---- */
 .home-layout { grid-template-columns: minmax(225px, 250px) minmax(0, 1fr); gap: 18px; }
 .home-side, .home-content { gap: 14px; }
 .home-header { margin-bottom: 22px; }
-.home-header h1 { letter-spacing: -.05em; }
+#homeDate:empty + .home-date-sep { display: none; }
 .home-header .home-capture-cta { background: var(--accent-strong); box-shadow: 0 8px 20px -12px color-mix(in srgb, var(--accent-strong) 72%, transparent); }
 .home-header .home-capture-cta:hover { background: var(--accent); }
 .home-card, .home-stat { border-radius: 20px; }
@@ -3030,14 +2908,14 @@ html[data-workspace-theme="cosmic"] {
   --shimmer-a: #b6a4ff;
   --shimmer-m: #f2f0ff;
   --shimmer-b: #73d9ee;
-  --font: "Geist", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
 }
 html[data-workspace-theme="cosmic"] body {
   background-color: var(--bg);
   background-image: radial-gradient(ellipse at 55% -20%, rgba(100, 79, 177, .24), transparent 48%),
     radial-gradient(ellipse at 100% 75%, rgba(29, 107, 142, .10), transparent 36%);
 }
-html[data-workspace-theme="cosmic"] :is(.sidebar, .account-pop, .bell-panel, .chat-menu, .pick-sheet, .ia-sheet, .note-sheet-panel, .home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster, .composer) {
+html[data-workspace-theme="cosmic"] :is(.account-pop, .bell-panel, .chat-menu, .pick-sheet, .ia-sheet, .note-sheet-panel, .home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster, .composer) {
   border-color: var(--border);
 }
 html[data-workspace-theme="cosmic"] :is(.home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster) {
@@ -3084,7 +2962,7 @@ html[data-workspace-theme="cutie"] {
   --shimmer-a: #8658b6;
   --shimmer-m: #c0649c;
   --shimmer-b: #55aebd;
-  --font: "Geist", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --radius: 22px;
 }
 html[data-workspace-theme="cutie"] body {
@@ -3093,10 +2971,10 @@ html[data-workspace-theme="cutie"] body {
     radial-gradient(ellipse at 0% 38%, rgba(207, 203, 255, .23), transparent 35%),
     radial-gradient(ellipse at 100% 100%, rgba(194, 234, 242, .28), transparent 34%);
 }
-html[data-workspace-theme="cutie"] :is(.sidebar, .account-pop, .bell-panel, .chat-menu, .pick-sheet, .ia-sheet, .note-sheet-panel, .home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster, .composer) {
+html[data-workspace-theme="cutie"] :is(.account-pop, .bell-panel, .chat-menu, .pick-sheet, .ia-sheet, .note-sheet-panel, .home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster, .composer) {
   border-color: var(--border-strong);
 }
-html[data-workspace-theme="cutie"] :is(.sidebar, .home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster, .composer) {
+html[data-workspace-theme="cutie"] :is(.home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster, .composer) {
   background-color: var(--surface);
   box-shadow: var(--shadow-sm);
 }
@@ -3104,7 +2982,6 @@ html[data-workspace-theme="cutie"] :is(.account-pop, .bell-panel, .chat-menu, .p
   background-color: var(--glass-strong);
 }
 html[data-workspace-theme="cutie"] :is(.home-card, .home-stat, .task, .focus-card, .cluster, .note, .panel, .set-card) { border-radius: 22px; }
-html[data-workspace-theme="cutie"] .home-header h1 { color: #49364f; }
 html[data-workspace-theme="cutie"] :is(.home-card-icon, .home-spark, .home-recent-type) { background: #f4e7fa; color: #875bb2; }
 html[data-workspace-theme="cutie"] .home-topic-dot { background: #59b99d; box-shadow: 0 0 0 3px rgba(89, 185, 157, .13); }
 html[data-workspace-theme="cutie"] .home-cal-day.heat-1,
@@ -3117,7 +2994,7 @@ html[data-workspace-theme="cutie"] :is(.btn-primary, .home-header .home-capture-
 html[data-workspace-theme="cutie"] .home-task-row { border-top-color: rgba(112, 73, 110, .1); }
 html[data-workspace-theme="cutie"] :is(input, textarea, select) { border-color: var(--border-strong); background-color: rgba(255, 255, 255, .82); color: var(--ink); }
 html[data-workspace-theme="cutie"] :is(.account-pop, .bell-panel, .chat-menu, .pick-sheet, .ia-sheet, .note-sheet-panel, .modal, .dialog) { color: var(--ink); }
-html[data-workspace-theme="cutie"] :is(.sidebar, .home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster) a { color: inherit; }
+html[data-workspace-theme="cutie"] :is(.home-card, .home-stat, .panel, .set-card, .task, .focus-card, .cluster) a { color: inherit; }
 html[data-workspace-theme="cutie"] .home-header .home-capture-cta:hover,
 html[data-workspace-theme="cutie"] .home-capture-foot button:hover { background: #7548a5; }
 @media (prefers-reduced-motion: reduce) {
@@ -3468,28 +3345,6 @@ button.tour-top:hover svg { transform: translateY(-3px); }
 .focus-controls button:disabled, .focus-task-select:disabled { opacity: .55; cursor: not-allowed; }
 html[data-theme="light"] .focus-task-select { background-color: #fff; }
 html[data-theme="light"] .focus-task-select option { color: #131316; background-color: #fff; }
-
-/* Keep dark sidebar labels on one line and give the rail room for full words. */
-@media (min-width: 961px) {
-  html:not([data-theme="light"]) body .nav a {
-    box-sizing: border-box;
-    align-items: center;
-    padding-inline: 8px;
-    overflow: visible;
-    font-size: 12px;
-    letter-spacing: 0;
-  }
-  html:not([data-theme="light"]) body .nav a span {
-    display: block;
-    flex: none;
-    width: auto;
-    max-width: none;
-    overflow: visible;
-    text-overflow: clip;
-    text-align: center;
-    white-space: nowrap;
-  }
-}
 
 
 
@@ -3978,7 +3833,7 @@ html[data-theme="light"] .ask-orb svg, html[data-theme="light"] .atr-ic { stroke
 html[data-view="ask"] .ask-dock { display: block; }
 
 /* ---- Ask: your chats on the left (new, search, open, rename, delete), the conversation on the right ---- */
-#view-ask { max-width: 1180px; }
+#view-ask { max-width: var(--page-wide); }
 .ask-layout { display: grid; grid-template-columns: 268px minmax(0, 1fr); gap: 44px; align-items: start; }
 .ask-main { min-width: 0; width: 100%; max-width: 780px; margin: 0 auto; }
 .ask-side {
@@ -4753,7 +4608,11 @@ html[data-theme="light"] .ask-name { background-image: linear-gradient(90deg, #5
   box-sizing: border-box; min-height: 72px; height: 72px;
 }
 #view-today .hu > summary.suggest-row { box-sizing: border-box; min-height: 70px; height: 70px; }
-#view-today .focus-card { align-items: center; padding: 12px 22px 12px 28px; }
+/* A card that has more to show (a person or topic chip under the details) grows to hold it, so its title
+   never rides up over the top border. Two-line cards stay at the even 72px. */
+/* (the extra id inside :is() only lifts this rule above the shared 72px rule, so the card's own height can win) */
+#view-today :is(.focus-card, #todayCardsSpecificity).focus-card { align-items: center; height: auto; padding: 14px 22px 14px 28px; }
+#view-today .focus-card .task-rel-chips { margin-top: 6px; }
 #view-today .focus-card .fc-body { min-width: 0; }
 #view-today :is(.fc-body h3, .parked-row .row-text, .hu-text, .rem-main .hu-text) {
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal;
@@ -5518,12 +5377,1152 @@ html[data-theme="light"] .capture-classification select option {background-color
 html[data-workspace-theme="cosmic"] :is(.note, .task, .focus-card, .cluster, .panel, .set-card, .home-card, .home-stat) { border-color: var(--border); background-color: var(--surface); }
 html[data-workspace-theme="cosmic"] :is(.bell-panel, .account-pop, .chat-menu, .pick-sheet, .ia-sheet, .note-sheet-panel, .modal, .dialog, .sp-menu) { color: var(--ink); background-color: var(--glass-strong); border-color: var(--border-strong); }
 html[data-workspace-theme="cosmic"] :is(input, textarea, select) { color: var(--ink); background-color: var(--surface); border-color: var(--border-strong); }
-html[data-workspace-theme="cosmic"] .nav a.is-active { background: linear-gradient(100deg, rgba(149, 129, 247, .2), rgba(77, 132, 176, .12)); }
 html[data-workspace-theme="cutie"] :is(.note, .task, .focus-card, .cluster, .panel, .set-card, .home-card, .home-stat) { border-color: var(--border-strong); background-color: var(--surface); }
 html[data-workspace-theme="cutie"] :is(.bell-panel, .account-pop, .chat-menu, .pick-sheet, .ia-sheet, .note-sheet-panel, .modal, .dialog, .sp-menu) { color: var(--ink); background-color: var(--glass-strong); border-color: var(--border-strong); }
 html[data-workspace-theme="cutie"] :is(input, textarea, select) { color: var(--ink); background-color: rgba(255,255,255,.9); border-color: var(--border-strong); }
-html[data-workspace-theme="cutie"] .nav a.is-active { background: linear-gradient(110deg, #eee2fb, #e6f5f7); color: #4e3a61; }
 html[data-workspace-theme="cosmic"] .appearance-theme-option:has(input:checked) { border-color: var(--accent); }
 html[data-workspace-theme="cutie"] .appearance-theme-option:has(input:checked) { border-color: var(--accent); }
 @media (max-width: 740px) { .appearance-theme-grid { grid-template-columns: 1fr; } .appearance-theme-heading { align-items: flex-start; flex-direction: column; gap: 7px; } .appearance-classic-mode { align-items: flex-start; flex-direction: column; } }
 @media (prefers-reduced-motion: reduce) { .appearance-theme-option { transition: none; } }
+/* ================= Overview: one type scale, the same as every other page =================
+   Title 56px and intro 18px come from .view-head. Card titles 17px, body 14.5px, small text 12.5px,
+   labels 11px caps: the sizes Today, Library and Tasks already use. */
+.home-view .home-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; margin-bottom: 36px; }
+.home-view .home-eyebrow { margin: 0 0 12px; font-size: 11.5px; font-weight: 600; letter-spacing: .12em; color: var(--muted); }
+.home-view .home-capture-cta { padding: 12px 18px; font-size: 14px; font-weight: 550; border-radius: 12px; }
+.home-view .home-card { padding: 22px 24px; border-radius: 20px; }
+.home-view .home-card-head { align-items: flex-start; margin-bottom: 16px; }
+.home-view .home-kicker { margin: 0 0 6px; font-size: 11px; font-weight: 600; letter-spacing: .1em; color: var(--muted); }
+.home-view .home-card-head h2 { margin: 0; font-size: 17px; font-weight: 560; letter-spacing: -0.02em; line-height: 1.3; }
+.home-view .home-small-link { font-size: 13px; padding-top: 2px; }
+.home-view .home-empty { padding: 4px 0; font-size: 14.5px; line-height: 1.6; }
+.home-view .home-card-icon, .home-view .home-spark { width: 36px; height: 36px; border-radius: 11px; font-size: 20px; }
+
+.home-view .home-stat { gap: 6px; padding: 18px 22px; border-radius: 20px; }
+.home-view .home-stat-label { font-size: 13px; }
+.home-view .home-stat strong { font-size: 32px; font-weight: 600; line-height: 1.15; letter-spacing: -0.04em; }
+.home-view .home-stat-foot { font-size: 12.5px; }
+.home-view .home-stat-foot i { font-size: 14px; }
+
+.home-view .home-task-row { gap: 12px; padding: 13px 0; }
+.home-view .home-task-mark { width: 10px; height: 10px; }
+.home-view .home-task-copy { gap: 3px; }
+.home-view .home-task-copy > a:first-child { font-size: 14.5px; font-weight: 500; line-height: 1.4; }
+.home-view .home-task-source, .home-view .home-task-date { font-size: 12.5px; }
+.home-view .focus-this-task { padding: 6px 12px; font-size: 12.5px; }
+
+.home-view .home-capture-form textarea { min-height: 110px; padding: 14px; font-size: 14.5px; line-height: 1.55; border-radius: 14px; }
+.home-view .home-capture-foot { margin-top: 12px; font-size: 12.5px; }
+.home-view .home-capture-foot button { padding: 9px 14px; font-size: 13px; border-radius: 10px; }
+
+.home-view .home-month-nav button { width: 30px; height: 30px; font-size: 18px; }
+.home-view .home-month-label { margin: 0 0 12px; font-size: 14.5px; font-weight: 550; }
+.home-view .home-calendar-week { margin-bottom: 6px; font-size: 11.5px; font-weight: 500; }
+.home-view .home-calendar-grid { gap: 4px; }
+/* Day number and task count stack inside a fixed cell, so nothing overlaps */
+.home-view .home-cal-day, .home-view .home-cal-blank {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  height: 40px; aspect-ratio: auto; padding: 0; border-radius: 10px; font-size: 13px; line-height: 1;
+}
+.home-view .home-cal-day i { position: static; display: block; font-size: 9px; font-weight: 600; line-height: 1; }
+.home-view .home-calendar-hint { min-height: 0; margin: 12px 0 0; font-size: 12.5px; line-height: 1.5; }
+
+/* Topics: rows keep their own height (no stretching), readable text */
+.home-view .home-topic-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; align-content: start; flex: none; }
+.home-view .home-topic { gap: 10px; min-height: 40px; padding: 8px 10px; border-radius: 10px; font-size: 14.5px; line-height: 1.3; }
+.home-view .home-topic-dot { width: 8px; height: 8px; }
+
+.home-view .home-recent-row { gap: 12px; padding: 12px 0; }
+.home-view .home-recent-type { width: 34px; height: 34px; border-radius: 10px; font-size: 12.5px; }
+.home-view .home-recent-copy { gap: 3px; }
+.home-view .home-recent-copy b { font-size: 14.5px; font-weight: 500; }
+.home-view .home-recent-copy small { font-size: 12.5px; }
+.home-view .home-recent-arrow { font-size: 14px; }
+.home-view .home-insight-text { margin: 0 0 14px; font-size: 14.5px; line-height: 1.65; }
+.home-view .home-insight-source { padding-top: 12px; font-size: 13px; }
+.home-view .parking-count { margin: -4px 0 8px; font-size: 13px; }
+
+.home-view .focus-label { margin: 0 0 8px; font-size: 13px; }
+.home-view .focus-general { padding: 11px 14px; font-size: 14.5px; }
+.home-view .focus-task-select { height: 44px; font-size: 14.5px; }
+.home-view .focus-controls span { min-width: 104px; font-size: 13.5px; }
+.home-view .focus-presets { gap: 8px; margin: 14px 0; }
+.home-view .focus-presets button { padding: 6px 12px; font-size: 12.5px; }
+.home-view .focus-session-actions button { padding: 9px 16px; font-size: 13.5px; }
+.home-view .focus-status, .home-view .focus-history { margin: 10px 0 0; font-size: 12.5px; line-height: 1.5; }
+
+/* ================= Focus timer: a ring that drains as the session runs =================
+   --frac (1 → 0) is set from JS once a second; the arc and its knob glide between values. */
+.focus-ring {
+  --frac: 1;
+  position: relative; isolation: isolate; display: grid; place-items: center;
+  width: min(232px, 100%); aspect-ratio: 1; margin: 22px auto 16px;
+}
+.focus-ring svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); overflow: visible; }
+.focus-ring circle { fill: none; }
+.fr-track { stroke: color-mix(in srgb, var(--ink) 9%, transparent); stroke-width: 7; }
+.fr-ticks { stroke: color-mix(in srgb, var(--ink) 20%, transparent); stroke-width: 4; stroke-dasharray: 0.3 1.7; transition: stroke 0.5s ease; }
+.fr-progress {
+  stroke: url(#focusRingGrad); stroke-width: 7; stroke-linecap: round;
+  stroke-dasharray: 100; stroke-dashoffset: calc(100 - var(--frac) * 100);
+  transition: stroke-dashoffset 1s linear, opacity 0.4s ease;
+  filter: drop-shadow(0 0 5px rgba(139, 92, 246, 0.45));
+}
+/* The bright tip that rides the end of the arc */
+.fr-knob { position: absolute; inset: 0; pointer-events: none; opacity: 0; transform: rotate(calc(var(--frac) * 360deg)); transition: transform 1s linear, opacity 0.4s ease; }
+.fr-knob i { position: absolute; left: 50%; top: 6%; width: 13px; height: 13px; margin: -6.5px 0 0 -6.5px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.35), 0 0 14px 3px rgba(129, 140, 248, 0.8); }
+.focus-ring[data-state="running"] .fr-knob, .focus-ring[data-state="paused"] .fr-knob { opacity: 1; }
+/* A thin highlight that circles the ring while a session runs */
+.focus-ring::after {
+  content: ""; position: absolute; inset: -7px; z-index: -1; border-radius: 50%; opacity: 0; pointer-events: none;
+  background: conic-gradient(from 0deg, transparent 0 74%, rgba(34, 211, 238, 0.6) 93%, transparent 100%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.5px));
+  transition: opacity 0.6s ease;
+}
+.fr-center { position: relative; display: grid; justify-items: center; gap: 8px; }
+.focus-ring .focus-timer {
+  display: flex; align-items: baseline; justify-content: center; margin: 0;
+  font-size: 48px; font-weight: 600; line-height: 1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; color: var(--ink);
+}
+.focus-ring .focus-timer span { display: inline-block; }
+.focus-ring .focus-timer i { position: relative; top: -0.07em; margin: 0 2px; font-style: normal; font-weight: 500; }
+.fr-state { font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--muted); transition: color 0.4s ease; }
+
+/* Running: colon blinks, seconds tick in, the tip pulses, a highlight orbits */
+.focus-ring[data-state="running"]::after { opacity: 1; animation: frOrbit 6s linear infinite; }
+.focus-ring[data-state="running"] .focus-timer i { animation: frBlink 1s ease-in-out infinite; }
+.focus-ring[data-state="running"] .focus-timer span:last-child { animation: frTick 0.35s var(--ease); }
+.focus-ring[data-state="running"] .fr-knob i { animation: frKnob 2s ease-in-out infinite; }
+.focus-ring[data-state="running"] .fr-state { color: var(--accent); }
+.focus-ring[data-state="running"] .fr-ticks { stroke: color-mix(in srgb, var(--accent) 45%, transparent); }
+/* Paused: the arc and the time breathe slowly */
+.focus-ring[data-state="paused"] .fr-progress, .focus-ring[data-state="paused"] .focus-timer { animation: frPause 2s ease-in-out infinite; }
+/* Done: the ring fills green and pops once */
+.focus-ring[data-state="completed"] .fr-progress { stroke: #34d399; filter: drop-shadow(0 0 7px rgba(52, 211, 153, 0.55)); }
+.focus-ring[data-state="completed"] .fr-state { color: #34d399; }
+.focus-ring[data-state="completed"] { animation: frDone 0.8s var(--ease); }
+/* Picking a new length gives the number a small pop */
+.focus-ring.bump .focus-timer { animation: frBump 0.4s var(--ease); }
+@keyframes frOrbit { to { transform: rotate(360deg); } }
+@keyframes frBlink { 0%, 45% { opacity: 1; } 55%, 100% { opacity: 0.25; } }
+@keyframes frTick { from { opacity: 0.35; transform: translateY(5px); } to { opacity: 1; transform: none; } }
+@keyframes frKnob { 0%, 100% { box-shadow: 0 0 0 3px rgba(167, 139, 250, 0.35), 0 0 14px 3px rgba(129, 140, 248, 0.8); } 50% { box-shadow: 0 0 0 6px rgba(167, 139, 250, 0.16), 0 0 20px 6px rgba(34, 211, 238, 0.7); } }
+@keyframes frPause { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+@keyframes frDone { 0% { transform: scale(1); } 40% { transform: scale(1.07); } 100% { transform: scale(1); } }
+@keyframes frBump { 0% { transform: scale(0.9); opacity: 0.5; } 100% { transform: scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .focus-ring, .focus-ring::after, .focus-ring *, .focus-ring.bump .focus-timer { animation: none !important; }
+  .fr-progress, .fr-knob { transition: none; }
+}
+
+/* ================= Focus controls, the Apple way: one clear primary action, everything else quiet =================
+   A segmented control picks the length, a slim stepper fine-tunes it, and Start is the only solid button. */
+.home-view .focus-capsule-card .focus-presets {
+  --idx: 1; position: relative; display: grid; grid-template-columns: repeat(5, 1fr); gap: 0;
+  width: 100%; margin: 6px 0 12px; padding: 3px; border-radius: 12px; background: var(--surface-2);
+}
+.home-view .focus-capsule-card .focus-presets[hidden] { display: none; }
+.home-view .focus-capsule-card .focus-presets::before {
+  content: ""; position: absolute; top: 3px; bottom: 3px; left: 3px; width: calc((100% - 6px) / 5); border-radius: 9px;
+  background: var(--raise); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28), inset 0 0 0 0.5px var(--border-strong);
+  transform: translateX(calc(var(--idx) * 100%)); opacity: 0;
+  transition: transform 0.4s var(--ease), opacity 0.25s ease;
+}
+.home-view .focus-capsule-card .focus-presets.has-thumb::before { opacity: 1; }
+.home-view .focus-capsule-card .focus-presets button {
+  position: relative; z-index: 1; padding: 7px 0 !important; border: 0 !important; border-radius: 9px;
+  background: transparent !important; box-shadow: none !important; color: var(--muted); font-size: 13.5px !important; font-weight: 500; opacity: 1;
+  transition: color 0.25s ease;
+}
+.home-view .focus-capsule-card .focus-presets button:hover { color: var(--ink); }
+.home-view .focus-capsule-card .focus-presets button.is-on { color: var(--ink); font-weight: 600; }
+
+/* Fine-tune: a quiet stepper, not three more purple buttons */
+.home-view .focus-capsule-card .focus-controls { gap: 14px; margin: 2px 0 14px; }
+.home-view .focus-capsule-card .focus-controls[hidden] { display: none; }
+.home-view .focus-capsule-card .focus-controls button {
+  width: 30px; height: 30px; padding: 0; border-radius: 50%; font-size: 17px; font-weight: 400; line-height: 1;
+  background: var(--surface-2) !important; color: var(--muted); box-shadow: none !important;
+}
+.home-view .focus-capsule-card .focus-controls button:not(:disabled):hover { color: var(--ink); background: var(--raise) !important; border-color: transparent; }
+.home-view .focus-capsule-card .focus-controls span { min-width: 84px; font-size: 13px; color: var(--muted); }
+
+/* Actions: the main button is a full-width pill; Finish / Reset are plain text beneath it */
+.home-view .focus-capsule-card .focus-session-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; margin-top: 2px; }
+.home-view .focus-capsule-card .focus-session-actions button { flex: 0 0 auto; border: 0; box-shadow: none !important; font-size: 14px; }
+.home-view .focus-capsule-card .focus-session-actions button[hidden] { display: none; }
+.home-view .focus-capsule-card #focusStart,
+.home-view .focus-capsule-card #focusResume,
+.home-view .focus-capsule-card #focusPause,
+.home-view .focus-capsule-card #focusCompleteTask {
+  flex: 1 1 100%; height: 46px; padding: 0 20px; border-radius: 14px; font-size: 15px; font-weight: 600; letter-spacing: -0.01em;
+}
+.home-view .focus-capsule-card #focusStart,
+.home-view .focus-capsule-card #focusResume { background: var(--accent-strong) !important; color: #fff; }
+.home-view .focus-capsule-card #focusStart:hover,
+.home-view .focus-capsule-card #focusResume:hover { background: color-mix(in srgb, var(--accent-strong) 88%, #fff) !important; opacity: 1; transform: none; }
+.home-view .focus-capsule-card #focusStart:active,
+.home-view .focus-capsule-card #focusResume:active { transform: scale(0.98); }
+.home-view .focus-capsule-card #focusPause { background: var(--surface-2) !important; color: var(--ink); }
+.home-view .focus-capsule-card #focusPause:hover { background: var(--raise) !important; opacity: 1; }
+.home-view .focus-capsule-card #focusCompleteTask { background: color-mix(in srgb, #34d399 18%, transparent) !important; color: #34d399; }
+.home-view .focus-capsule-card #focusFinish,
+.home-view .focus-capsule-card #focusCancel { height: 34px; padding: 0 14px; border-radius: 10px; background: transparent !important; color: var(--muted); font-weight: 500; }
+.home-view .focus-capsule-card #focusFinish:hover,
+.home-view .focus-capsule-card #focusCancel:hover { color: var(--ink); background: var(--surface-2) !important; opacity: 1; }
+.home-view .focus-capsule-card #focusCancel:hover { color: var(--danger); }
+
+
+/* ================= Overview: hover motion that matches Today, Library and Tasks =================
+   Same recipe those pages use: a slow, soft glide (0.5s) on lift and shadow, 0.4s on colour. Nothing snaps. */
+/* Big cards stay put (they hold controls); they only settle their border and background, slowly.
+   Only the clickable stat tiles rise, by a hair. */
+.home-view .home-card, .home-view .home-stat {
+  transition: transform 0.7s var(--glide), box-shadow 0.7s var(--glide), border-color 0.6s ease, background-color 0.6s ease;
+}
+.home-view .home-card:hover { border-color: color-mix(in srgb, var(--hover-border) 70%, var(--border)); background-color: color-mix(in srgb, var(--surface) 82%, var(--raise)); }
+.home-view .home-stat:hover { transform: translate3d(0, -2px, 0); border-color: var(--hover-border); background-color: color-mix(in srgb, var(--surface) 82%, var(--raise)); }
+.home-view .home-stat:hover .home-stat-foot i, .home-view .home-recent-row:hover .home-recent-arrow { transform: translate(2px, -2px); }
+.home-view .home-recent-row:hover .home-recent-arrow { transform: translateX(3px); }
+.home-view .home-stat-foot i, .home-view .home-recent-arrow { display: inline-block; transition: transform 0.45s var(--glide), color 0.35s ease; }
+
+/* Rows and small controls: colour and background ease in and out instead of flipping */
+.home-view .home-topic, .home-view .home-task-row, .home-view .home-recent-row, .home-view .home-cal-day,
+.home-view .home-small-link, .home-view .home-task-copy > a, .home-view .home-task-source,
+.home-view .home-recent-copy b, .home-view .home-recent-type, .home-view .home-topic-dot, .home-view .home-month-nav button,
+.home-view .home-capture-cta, .home-view .home-capture-foot button, .home-view .focus-this-task {
+  transition: background-color 0.4s var(--glide), color 0.35s ease, border-color 0.4s ease, box-shadow 0.45s var(--glide), transform 0.45s var(--glide), opacity 0.3s ease;
+}
+.home-view .home-topic:hover { background: var(--surface-2); transform: translateX(2px); }
+.home-view .home-topic:hover .home-topic-dot { transform: scale(1.35); box-shadow: 0 0 10px 1px color-mix(in srgb, var(--accent-strong) 55%, transparent); }
+.home-view .home-cal-day:hover { transform: translateY(-1px); }
+.home-view .home-recent-row:hover .home-recent-type { background: var(--raise); }
+.home-view .home-capture-cta:hover, .home-view .focus-this-task:hover { transform: translateY(-1px); }
+.home-view .home-capture-cta:active, .home-view .focus-this-task:active, .home-view .home-card .ghost:active { transform: scale(0.97); }
+
+/* Focus capsule controls follow the same easing */
+.home-view .focus-capsule-card button { transition: background-color 0.4s var(--glide), color 0.35s ease, transform 0.4s var(--glide), opacity 0.3s ease !important; }
+.home-view .focus-capsule-card .focus-presets::before { transition: transform 0.55s var(--glide), opacity 0.3s ease; }
+
+@media (prefers-reduced-motion: reduce) {
+  .home-view .home-stat:hover, .home-view .home-topic:hover, .home-view .home-cal-day:hover { transform: none; }
+}
+
+/* ================= Calendar: month row, selectable days, day panel ================= */
+.home-view .home-month-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px; min-height: 32px; }
+.home-view .home-month-row .home-month-label { margin: 0; font-size: 15px; font-weight: 560; letter-spacing: -0.01em; }
+.home-view .home-month-nav { display: flex; align-items: center; gap: 6px; }
+.home-view .home-month-nav button {
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 50%;
+  background: var(--surface-2) !important; color: var(--muted); box-shadow: none !important; font-size: 18px; line-height: 1; opacity: 1;
+}
+.home-view .home-month-nav button:not(:disabled):hover { background: var(--raise) !important; color: var(--ink); transform: none; }
+.home-view .home-month-nav button:not(:disabled):active { transform: scale(0.92); }
+.home-view .home-month-nav button:disabled { opacity: 0.35; }
+/* A chosen day: a soft filled tile; today keeps its thin ring */
+.home-view .home-cal-day.is-selected { background: color-mix(in srgb, var(--accent-strong) 24%, transparent) !important; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-strong) 70%, transparent) !important; color: var(--ink) !important; font-weight: 650; }
+.home-view .home-cal-day.is-selected i { color: var(--ink); }
+.home-view .home-cal-day:not(.is-selected):hover { background: var(--surface-2) !important; }
+.home-view .home-cal-day:active { transform: scale(0.94); }
+
+/* ================= Day popup: same glass sheet as the command menu ================= */
+.daysheet {
+  position: fixed; inset: 0; z-index: 61; display: flex; align-items: center; justify-content: center; padding: 24px 16px;
+  background: rgba(3, 3, 3, 0.45); backdrop-filter: blur(10px) saturate(120%); -webkit-backdrop-filter: blur(10px) saturate(120%);
+  opacity: 0; transition: opacity 0.35s var(--glide);
+}
+html[data-theme="light"] .daysheet { background: rgba(240, 238, 250, 0.55); }
+.daysheet[hidden] { display: none; }
+.daysheet.is-open { opacity: 1; }
+.daysheet-card {
+  position: relative; display: flex; flex-direction: column; width: min(460px, 100%); max-height: min(78vh, 620px); padding: 24px 24px 18px;
+  border-radius: 24px; background: var(--glass-strong); border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-md), 0 40px 90px -30px rgba(0, 0, 0, 0.7);
+  transform: translateY(14px) scale(0.965); opacity: 0;
+  transition: transform 0.5s var(--glide), opacity 0.35s var(--glide);
+}
+.daysheet.is-open .daysheet-card { transform: none; opacity: 1; }
+.daysheet-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
+.daysheet-head h2 { margin: 6px 0 0; font-size: 22px; font-weight: 600; letter-spacing: -0.025em; line-height: 1.2; }
+.daysheet-head .home-kicker { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .1em; color: var(--accent); }
+.daysheet-close, .daysheet-step button {
+  display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 50%; flex: none;
+  background: var(--surface-2) !important; color: var(--muted); box-shadow: none !important; opacity: 1;
+  transition: background-color 0.4s var(--glide), color 0.35s ease, transform 0.4s var(--glide);
+}
+.daysheet-close:hover, .daysheet-step button:hover { background: var(--raise) !important; color: var(--ink); opacity: 1; }
+.daysheet-close:active, .daysheet-step button:active { transform: scale(0.92); }
+.daysheet-close svg, .daysheet-step svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.daysheet-count { margin: 10px 0 14px; font-size: 14px; color: var(--muted); }
+.daysheet-body { display: grid; gap: 2px; align-content: start; min-height: 0; overflow-x: hidden; overflow-y: auto; margin: 0 -10px; padding: 0 10px; scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+.daysheet-body.swap { animation: daySheetSwap 0.45s var(--glide); }
+@keyframes daySheetSwap { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.daysheet-task {
+  display: flex; align-items: flex-start; gap: 12px; padding: 11px 12px; margin: 0 -12px; border-radius: 12px; color: var(--ink); text-decoration: none;
+  transition: background-color 0.4s var(--glide), transform 0.45s var(--glide);
+}
+.daysheet-task:hover { background: var(--surface-2); transform: translateX(2px); }
+.daysheet-task .home-task-mark { margin-top: 6px; }
+.daysheet-task-text { flex: 1; min-width: 0; font-size: 14.5px; line-height: 1.5; overflow-wrap: anywhere; }
+.daysheet-pill { flex: none; margin-top: 2px; padding: 2px 9px; border-radius: 999px; font-size: 12px; color: var(--muted); background: var(--surface-2); }
+.daysheet-empty { margin: 0; padding: 18px 0 22px; font-size: 14.5px; color: var(--muted); line-height: 1.6; }
+.daysheet-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--border); }
+.daysheet-step { display: flex; gap: 6px; }
+.daysheet-open { font-size: 13.5px; color: var(--muted); text-decoration: none; transition: color 0.35s ease; }
+.daysheet-open:hover { color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { .daysheet, .daysheet-card { transition: opacity 0.2s ease; } .daysheet-card { transform: none; } .daysheet-body.swap { animation: none; } }
+
+
+/* ================= Focus task picker: a real dropdown, not the system menu ================= */
+.focus-select-wrap { position: relative; }
+.focus-select-wrap .fs-native { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; pointer-events: none; }
+.focus-select-wrap .fs-trigger {
+  position: relative; display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; height: 46px; padding: 0 40px 0 14px;
+  border-radius: 12px; text-align: left; font-size: 14.5px; font-weight: 450; letter-spacing: -0.005em;
+  background: var(--surface-2) !important; color: var(--ink); box-shadow: inset 0 0 0 1px var(--border-strong) !important; opacity: 1;
+  transition: box-shadow 0.4s var(--glide), background-color 0.4s var(--glide), color 0.3s ease;
+}
+.focus-select-wrap .fs-trigger:hover:not(:disabled) { background: var(--raise) !important; box-shadow: inset 0 0 0 1px var(--hover-border) !important; }
+.focus-select-wrap .fs-trigger[aria-expanded="true"] { box-shadow: inset 0 0 0 1px var(--accent-strong), 0 0 0 4px var(--accent-soft) !important; }
+.focus-select-wrap .fs-trigger:focus-visible { box-shadow: inset 0 0 0 1px var(--accent-strong), 0 0 0 4px var(--accent-soft) !important; }
+.focus-select-wrap .fs-trigger:disabled { opacity: 0.55; cursor: not-allowed; }
+.fs-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fs-value.is-general { color: var(--muted); }
+.focus-select-wrap .focus-select-chevron { right: 14px; stroke: var(--muted); transition: transform 0.45s var(--glide), stroke 0.3s ease; }
+.focus-select-wrap .fs-trigger[aria-expanded="true"] .focus-select-chevron { transform: translateY(-50%) rotate(180deg); stroke: var(--ink); }
+
+.fs-menu {
+  position: absolute; top: calc(100% + 8px); left: 0; right: 0; z-index: 40; max-height: 288px; overflow-y: auto; padding: 6px;
+  border-radius: 16px; background: var(--glass-strong); border: 1px solid var(--border-strong);
+  backdrop-filter: blur(24px) saturate(160%); -webkit-backdrop-filter: blur(24px) saturate(160%);
+  box-shadow: var(--shadow-md), 0 30px 70px -28px rgba(0, 0, 0, 0.75);
+  scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent;
+  opacity: 0; transform: translateY(-6px) scale(0.98); transform-origin: top center;
+  transition: opacity 0.3s var(--glide), transform 0.45s var(--glide);
+}
+.fs-menu[hidden] { display: none; }
+.fs-menu.is-open { opacity: 1; transform: none; }
+.focus-select-wrap.opens-up .fs-menu { top: auto; bottom: calc(100% + 8px); transform-origin: bottom center; transform: translateY(6px) scale(0.98); }
+.focus-select-wrap.opens-up .fs-menu.is-open { transform: none; }
+.fs-item {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; cursor: pointer;
+  font-size: 14px; line-height: 1.4; color: var(--muted);
+  transition: background-color 0.25s var(--glide), color 0.25s ease;
+}
+.fs-item.is-active { background: var(--surface-2); color: var(--ink); }
+.fs-item.is-selected { color: var(--ink); }
+.fs-check { flex: none; width: 15px; height: 15px; fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; opacity: 0; transform: scale(0.6); transition: opacity 0.3s ease, transform 0.4s var(--glide); }
+.fs-item.is-selected .fs-check { opacity: 1; transform: none; }
+.fs-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.fs-item.is-general { padding-bottom: 12px; margin-bottom: 4px; border-bottom: 1px solid var(--border); border-radius: 10px 10px 0 0; }
+.fs-due { flex: none; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 500; color: var(--muted); background: var(--surface-2); white-space: nowrap; }
+.fs-due.is-late { color: #f87171; background: rgba(248, 113, 113, 0.12); }
+html[data-theme="light"] .fs-due.is-late { color: #dc2626; background: rgba(220, 38, 38, 0.08); }
+@media (prefers-reduced-motion: reduce) { .fs-menu { transition: opacity 0.2s ease; transform: none !important; } }
+
+/* ================= Spacing pass: nothing sits closer than it should =================
+   Rhythm used on Overview: 4px inside a text pair, 8px between related bits, 14px between a card's
+   parts, 24px around the big ring. Primary actions always have room above and below. */
+.home-view .home-stat { gap: 8px; }
+.home-view .home-task-copy, .home-view .home-recent-copy { gap: 4px; }
+.home-view .home-calendar-week { margin-bottom: 10px; }
+.home-view .home-calendar-grid { margin-top: 0; }
+.home-view .home-cal-day, .home-view .home-cal-blank { gap: 3px; }
+.home-view .parking-card .home-card-head .home-empty { margin-top: 8px; padding: 0; }
+.home-view .parking-count { margin: 0 0 12px; }
+.home-view .home-card-head { margin-bottom: 18px; }
+
+/* Focus Capsule: the ring, the main button and the quiet actions each get their own breathing room */
+.home-view .focus-capsule-card .focus-ring { margin: 26px auto 24px; }
+.home-view .focus-capsule-card .focus-presets { margin: 4px 0 16px; }
+.home-view .focus-capsule-card .focus-controls { margin: 0 0 18px; }
+.home-view .focus-capsule-card .focus-session-actions { gap: 14px 12px; margin-top: 0; }
+.home-view .focus-capsule-card #focusFinish, .home-view .focus-capsule-card #focusCancel { height: 38px; padding: 0 16px; }
+.home-view .focus-capsule-card .focus-status { margin-top: 18px; }
+.home-view .focus-capsule-card .focus-history { margin-top: 12px; padding-top: 14px; border-top: 1px solid var(--border); }
+.home-view .focus-capsule-card .focus-status:empty { display: none; }
+
+/* Day popup and focus dropdown */
+.daysheet-card { padding: 26px 26px 20px; }
+.daysheet-count { margin: 12px 0 18px; }
+.daysheet-foot { margin-top: 20px; padding-top: 16px; }
+.fs-menu { padding: 8px; }
+.fs-item { padding: 11px 12px; }
+.home-view .focus-label { margin-bottom: 10px; }
+
+/* ================= Overview: icons, entrance and small motion ================= */
+.home-view .hue-violet { --hc: #a78bfa; }
+.home-view .hue-sky { --hc: #4aa3f0; }
+.home-view .hue-pink { --hc: #f08aa8; }
+html[data-theme="light"] .home-view .hue-violet { --hc: #7c3aed; }
+html[data-theme="light"] .home-view .hue-sky { --hc: #2b7fd4; }
+html[data-theme="light"] .home-view .hue-pink { --hc: #d6507a; }
+
+.home-view .hc-ic, .home-view .hs-ic {
+  display: grid; place-items: center; flex: none; border-radius: 12px; color: var(--hc, var(--accent));
+  background: color-mix(in srgb, var(--hc, var(--accent)) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hc, var(--accent)) 22%, transparent);
+  transition: transform 0.6s var(--glide), background-color 0.5s ease, box-shadow 0.5s ease;
+}
+.home-view .hc-ic { width: 40px; height: 40px; }
+.home-view .hc-ic svg, .home-view .hs-ic svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.6s var(--glide); }
+.home-view .home-card-head { align-items: center; gap: 14px; }
+.home-view .hc-title { flex: 1; min-width: 0; }
+.home-view .home-card:hover .hc-ic, .home-view .home-stat:hover .hs-ic {
+  background: color-mix(in srgb, var(--hc, var(--accent)) 22%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hc, var(--accent)) 38%, transparent), 0 8px 22px -10px color-mix(in srgb, var(--hc, var(--accent)) 70%, transparent);
+  transform: translateY(-1px);
+}
+.home-view .home-card:hover .hc-ic svg, .home-view .home-stat:hover .hs-ic svg { transform: scale(1.1) rotate(-6deg); }
+
+/* Stat tiles carry their icon in the corner */
+.home-view .home-stat { position: relative; }
+.home-view .hs-ic { position: absolute; top: 16px; right: 18px; width: 36px; height: 36px; border-radius: 11px; }
+.home-view .hs-ic svg { width: 18px; height: 18px; }
+.home-view .home-stat strong { font-variant-numeric: tabular-nums; }
+
+/* A calmer, richer card surface: a faint wash from the icon's colour in the top corner */
+.home-view .home-card { background-image: radial-gradient(120% 90% at 0% 0%, color-mix(in srgb, var(--accent-strong) 5%, transparent), transparent 55%); }
+
+/* Entrance: header, stat tiles, then cards rise in one after another */
+@keyframes ovRise { from { opacity: 0; transform: translate3d(0, 16px, 0); } to { opacity: 1; transform: none; } }
+@keyframes ovRow { from { opacity: 0; transform: translate3d(-8px, 0, 0); } to { opacity: 1; transform: none; } }
+.home-view:not([hidden]) .home-header { animation: ovRise 0.8s var(--glide) backwards; }
+.home-view:not([hidden]) .home-stat, .home-view:not([hidden]) .home-card { animation: ovRise 0.9s var(--glide) backwards; }
+.home-view:not([hidden]) .home-stat:nth-child(1) { animation-delay: 0.06s; }
+.home-view:not([hidden]) .home-stat:nth-child(2) { animation-delay: 0.12s; }
+.home-view:not([hidden]) .home-stat:nth-child(3) { animation-delay: 0.18s; }
+.home-view:not([hidden]) .home-task-card:first-child { animation-delay: 0.22s; }
+.home-view:not([hidden]) .focus-capsule-card { animation-delay: 0.28s; }
+.home-view:not([hidden]) .home-quick-card { animation-delay: 0.32s; }
+.home-view:not([hidden]) .home-calendar-card { animation-delay: 0.36s; }
+.home-view:not([hidden]) .home-topics-card { animation-delay: 0.4s; }
+.home-view:not([hidden]) .home-task-card:nth-child(2) { animation-delay: 0.44s; }
+.home-view:not([hidden]) .parking-card { animation-delay: 0.48s; }
+.home-view:not([hidden]) .home-recent-card { animation-delay: 0.52s; }
+.home-view:not([hidden]) .home-insight-card { animation-delay: 0.56s; }
+/* Rows inside a card follow their card */
+.home-view:not([hidden]) .home-task-row, .home-view:not([hidden]) .home-recent-row, .home-view:not([hidden]) .home-topic { animation: ovRow 0.7s var(--glide) backwards; }
+.home-view .home-task-row:nth-child(1), .home-view .home-recent-row:nth-child(1), .home-view .home-topic:nth-child(1) { animation-delay: 0.42s; }
+.home-view .home-task-row:nth-child(2), .home-view .home-recent-row:nth-child(2), .home-view .home-topic:nth-child(2) { animation-delay: 0.48s; }
+.home-view .home-task-row:nth-child(3), .home-view .home-recent-row:nth-child(3), .home-view .home-topic:nth-child(3) { animation-delay: 0.54s; }
+.home-view .home-task-row:nth-child(4), .home-view .home-recent-row:nth-child(4), .home-view .home-topic:nth-child(4) { animation-delay: 0.6s; }
+.home-view .home-recent-row:nth-child(5), .home-view .home-topic:nth-child(5) { animation-delay: 0.66s; }
+.home-view .home-topic:nth-child(6) { animation-delay: 0.72s; }
+
+/* Small ambient touches */
+@keyframes ovTwinkle { 0%, 100% { transform: scale(1) rotate(0); opacity: 1; } 50% { transform: scale(0.88) rotate(12deg); opacity: 0.7; } }
+.home-view .hc-ic.is-sparkle svg { animation: ovTwinkle 3.6s ease-in-out infinite; }
+.home-view .home-card:hover .hc-ic.is-sparkle svg { animation-play-state: paused; }
+@keyframes ovPulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent-strong) 45%, transparent); } 60% { box-shadow: 0 0 0 7px transparent; } }
+.home-view .home-cal-day.is-today { animation: ovPulse 3s ease-out infinite; }
+.home-view .home-cal-day.is-today:hover { animation: none; }
+@keyframes calSlidePrev { from { opacity: 0; transform: translateX(-16px); } to { opacity: 1; transform: none; } }
+@keyframes calSlideNext { from { opacity: 0; transform: translateX(16px); } to { opacity: 1; transform: none; } }
+.home-view .home-calendar-grid.slide-prev { animation: calSlidePrev 0.55s var(--glide); }
+.home-view .home-calendar-grid.slide-next { animation: calSlideNext 0.55s var(--glide); }
+.home-view .home-month-label.swap { animation: homeLabelSwap 0.5s var(--glide); }
+@keyframes homeLabelSwap { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .home-view .home-header, .home-view .home-stat, .home-view .home-card, .home-view .home-task-row, .home-view .home-recent-row, .home-view .home-topic,
+  .home-view .hc-ic svg, .home-view .home-cal-day.is-today, .home-view .home-calendar-grid, .home-view .home-month-label { animation: none !important; }
+}
+
+
+/* Everything on a page appears at once: no staggered rise, no typed headline */
+.rise { animation: none !important; }
+.home-view:not([hidden]) :is(.home-header, .home-stat, .home-card, .home-task-row, .home-recent-row, .home-topic) { animation: none !important; }
+.view.enter { animation: none !important; }
+.mode-panel.is-active { animation: none !important; }
+
+/* Account menu: the one-click account switch marks the account you are in */
+.account-pop .acct-switch.is-current { background: var(--surface-2); }
+.account-pop .acct-switch.is-current .acct-hint { color: var(--accent); }
+.account-pop .acct-switch.is-current .acct-hint::before { content: "✓ "; }
+.account-pop .acct-switch:disabled { opacity: 0.6; cursor: progress; }
+#quickAccountStatus:empty { display: none; }
+
+/* Ask: fold the chats sidebar away (wide screens) and bring it back, smoothly */
+.ask-layout { position: relative; }
+.ask-side-toggle { display: inline-grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 10px; cursor: pointer; color: var(--muted); background: none; box-shadow: none; transition: background-color 0.2s ease, color 0.2s ease, opacity 0.3s ease; }
+.ask-side-toggle:hover { color: var(--ink); background: var(--surface-2); transform: none; }
+.ask-side-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ask-side-toggle svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.ask-side-close { align-self: flex-end; margin-bottom: -2px; }
+.ask-side-open { position: absolute; top: 0; left: 0; z-index: 5; box-shadow: inset 0 0 0 1px var(--border); background: var(--surface); opacity: 0; pointer-events: none; }
+#view-ask.ask-side-closed .ask-side-open { opacity: 1; pointer-events: auto; transition-delay: 0.15s; }
+@media (min-width: 961px) {
+  .ask-layout { --ask-side-w: 220px; grid-template-columns: var(--ask-side-w) minmax(0, 1fr); transition: grid-template-columns 0.4s cubic-bezier(0.22, 1, 0.36, 1), column-gap 0.4s cubic-bezier(0.22, 1, 0.36, 1); }
+  .ask-side { width: var(--ask-side-w); min-width: 0; overflow: hidden; transition: opacity 0.22s ease, transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s; }
+  #view-ask.ask-side-closed .ask-layout { grid-template-columns: 0px minmax(0, 1fr); column-gap: 0; }
+  #view-ask.ask-side-closed .ask-side { opacity: 0; transform: translateX(-28px); pointer-events: none; visibility: hidden; transition: opacity 0.18s ease, transform 0.4s cubic-bezier(0.22, 1, 0.36, 1), visibility 0s 0.4s; }
+}
+@media (max-width: 960px) { .ask-side-toggle { display: none; } }
+@media (prefers-reduced-motion: reduce) { .ask-layout, .ask-side, .ask-side-toggle { transition: none !important; } }
+
+/* Home headline: words that swap (see hero_words.js) */
+.swap-line { display: inline-flex; flex-wrap: wrap; justify-content: center; column-gap: 0.28em; }
+.swap-pair { display: inline-flex; align-items: baseline; white-space: nowrap; }
+.swap-slot { position: relative; display: inline-flex; justify-content: flex-end; overflow: hidden; padding-bottom: 0.14em; margin-bottom: -0.14em; transition: width 0.38s cubic-bezier(0.22, 1, 0.36, 1); }
+.swap-size { visibility: hidden; flex: none; white-space: nowrap; }
+.swap-word { position: absolute; inset: 0 0 auto auto; white-space: nowrap; transition: transform 0.38s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease; }
+.swap-word.is-in { transform: translateY(70%); opacity: 0; }
+.swap-word.is-out { transform: translateY(-70%); opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .swap-word, .swap-slot { transition: none; } }
+
+/* ---- Home: a compact, premium capture section (small headline, slim pill switch, medium box, small pill row) ---- */
+#view-capture { max-width: 880px; }
+#view-capture .view-head { margin-bottom: 26px; }
+#view-capture .view-head h1 { font-size: clamp(30px, 3.2vw, 44px); font-weight: 600; letter-spacing: -0.035em; line-height: 1.1; margin-bottom: 10px; }
+#view-capture .view-head p { font-size: 15.5px; max-width: 50ch; }
+#view-capture .composer { padding: 12px 16px 12px; border-radius: 24px; }
+#view-capture .composer .mode-panel { padding: 4px 4px 6px; }
+#view-capture .composer .mode-panel.is-active { min-height: var(--mode-h, 196px); }
+#view-capture .composer textarea { font-size: 16px; min-height: 84px; padding: 10px 4px; }
+#view-capture .note-title-input { font-size: 18px; padding: 8px 4px 10px; }
+#view-capture .composer .drop-zone { padding: 14px; }
+#view-capture .composer-foot { margin-top: 8px; }
+#view-capture .shortcuts { width: fit-content; margin: 18px auto 0; padding: 8px 20px; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--border); font-size: 12.5px; gap: 8px 24px; }
+@media (max-width: 720px) {
+    #view-capture .composer { padding: 10px 12px; border-radius: 22px; }
+}
+
+/* Home: the shortcuts are a quiet line of text */
+#view-capture .shortcuts { background: none; box-shadow: none; padding: 0; margin-top: 20px; }
+/* Home: every capture type (Note, Link, PDF, Image, Voice) has the same box, so switching never moves the page */
+#view-capture .composer .mode-panel.is-active { min-height: 256px; }
+#view-capture .composer .mode-panel .composer-foot { margin-top: auto; }
+
+/* Home background: one calm violet-indigo glow (no pink or amber patches behind the headline and box) */
+#view-capture::after { display: none; }
+html:not([data-theme="light"]) #view-capture::before { background: radial-gradient(closest-side, rgba(112, 92, 232, 0.2), rgba(84, 108, 232, 0.07) 62%, transparent); }
+html[data-theme="light"] #view-capture::before { background: radial-gradient(closest-side, rgba(139, 120, 240, 0.26), rgba(110, 140, 235, 0.1) 62%, transparent); }
+#view-capture .hero-aurora i:nth-child(1) { background: #7c6cf0; }
+#view-capture .hero-aurora i:nth-child(2) { background: #5b7cf0; }
+#view-capture .hero-aurora i:nth-child(3) { background: #8a73f2; }
+html:not([data-theme="light"]) #view-capture .hero-aurora i { --o: 0.26; }
+html[data-theme="light"] #view-capture .hero-aurora i { --o: 0.2; }
+
+/* Page headers: one medium size everywhere (like Superdesign's "design.md library"), not a billboard */
+.view-head h1, .org-head h1, #view-capture .view-head h1 { font-size: clamp(28px, 2.5vw, 36px); font-weight: 600; letter-spacing: -0.03em; line-height: 1.12; margin-bottom: 8px; }
+.ask-hi, .ask-hello .ask-hi { font-size: clamp(28px, 2.5vw, 36px); font-weight: 600; letter-spacing: -0.03em; line-height: 1.12; }
+.view-head p, .org-head p { font-size: 15.5px; }
+.view-head { margin-bottom: 26px; }
+@media (max-width: 720px) { .view-head h1, .org-head h1, #view-capture .view-head h1, .ask-hi, .ask-hello .ask-hi { font-size: 28px; } }
+
+/* ---- Home background, premium pass (Classic theme): a spotlight from above, a fine dot grid that fades out
+   toward the edges, and a glass composer sitting in a soft violet glow. Cosmic and Cutie keep their own looks. ---- */
+html:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before,
+html:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after {
+  display: block; content: ""; position: absolute; z-index: -1; pointer-events: none; border-radius: 0; filter: none; animation: none;
+  left: 50%; top: -150px; width: min(1560px, 100vw); height: 760px; margin: 0; translate: -50% 0;
+}
+html:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before {
+  background:
+    radial-gradient(ellipse 50% 44% at 50% 0%, rgba(128, 112, 244, 0.34), rgba(90, 106, 238, 0.12) 56%, transparent 80%),
+    radial-gradient(ellipse 36% 28% at 50% 64%, rgba(112, 94, 232, 0.17), transparent 72%);
+}
+html:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.13) 1px, transparent 1.4px); background-size: 28px 28px;
+  -webkit-mask-image: radial-gradient(ellipse 48% 54% at 50% 32%, #000 8%, transparent 74%);
+  mask-image: radial-gradient(ellipse 48% 54% at 50% 32%, #000 8%, transparent 74%);
+}
+html[data-theme="light"]:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before {
+  background:
+    radial-gradient(ellipse 50% 44% at 50% 0%, rgba(139, 120, 240, 0.3), rgba(110, 140, 235, 0.1) 56%, transparent 80%),
+    radial-gradient(ellipse 36% 28% at 50% 64%, rgba(139, 120, 240, 0.13), transparent 72%);
+}
+html[data-theme="light"]:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after {
+  background-image: radial-gradient(rgba(60, 50, 140, 0.16) 1px, transparent 1.4px);
+}
+/* the composer: a pane of glass with a bright top edge and a violet glow under it */
+html:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]):not([data-theme="light"]) #view-capture .composer {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0.016) 60%);
+  border-color: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 0 0 1px rgba(255, 255, 255, 0.03), 0 54px 110px -54px rgba(112, 92, 240, 0.6), 0 24px 44px -28px rgba(0, 0, 0, 0.7);
+}
+html:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]):not([data-theme="light"]) #view-capture .composer:focus-within {
+  border-color: rgba(168, 150, 255, 0.4);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 0 0 1px rgba(150, 130, 255, 0.16), 0 54px 110px -48px rgba(124, 104, 250, 0.75), 0 24px 44px -28px rgba(0, 0, 0, 0.7);
+}
+
+/* ======================================================================
+   Light theme, richer: a lavender-tinted paper instead of near-white, a mesh of soft colour behind the page,
+   stronger ink, and cards that have real depth. (Cosmic and Cutie have their own looks in themes.css.)
+   ====================================================================== */
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) {
+  --bg: #efecfa;
+  --ink: #14102b; --muted: #54506b;
+  --surface: rgba(255, 255, 255, 0.84); --glass: rgba(255, 255, 255, 0.8); --glass-strong: rgba(255, 255, 255, 0.95);
+  --border: rgba(76, 58, 160, 0.13); --border-strong: rgba(76, 58, 160, 0.22); --hover-border: rgba(76, 58, 160, 0.34);
+  --shadow-sm: 0 1px 2px rgba(50, 36, 130, 0.07), 0 16px 34px -18px rgba(76, 52, 190, 0.3);
+  --shadow-md: 0 28px 56px -26px rgba(76, 52, 190, 0.38), 0 0 0 1px rgba(76, 58, 160, 0.1);
+  --accent: #6a3df0; --accent-strong: #6a3df0; --accent-soft: rgba(106, 61, 240, 0.11);
+}
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) body {
+  background:
+    radial-gradient(1200px 640px at 50% -10%, rgba(150, 120, 255, 0.34), transparent 70%),
+    radial-gradient(820px 560px at -4% 40%, rgba(96, 160, 255, 0.17), transparent 70%),
+    radial-gradient(780px 560px at 104% 64%, rgba(255, 140, 200, 0.15), transparent 70%),
+    var(--bg);
+  background-attachment: fixed;
+}
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) .orb { opacity: 0.55; }
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) #view-capture .hero-aurora i { --o: 0.3; }
+html[data-theme="light"]:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before {
+  background:
+    radial-gradient(ellipse 50% 44% at 50% 0%, rgba(140, 112, 250, 0.4), rgba(104, 140, 240, 0.14) 56%, transparent 80%),
+    radial-gradient(ellipse 36% 28% at 50% 64%, rgba(140, 112, 250, 0.18), transparent 72%);
+}
+html[data-theme="light"]:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture .composer {
+  background: linear-gradient(180deg, #ffffff, #fbfaff 70%); border-color: rgba(106, 61, 240, 0.18);
+  box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(106, 61, 240, 0.05), 0 56px 100px -52px rgba(106, 61, 240, 0.5), 0 20px 38px -26px rgba(40, 28, 110, 0.28);
+}
+html[data-theme="light"]:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture .composer:focus-within {
+  border-color: rgba(106, 61, 240, 0.5); box-shadow: inset 0 1px 0 #fff, 0 0 0 3px rgba(106, 61, 240, 0.12), 0 56px 100px -48px rgba(106, 61, 240, 0.62), 0 20px 38px -26px rgba(40, 28, 110, 0.28);
+}
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) .nav { background: rgba(255, 255, 255, 0.78); box-shadow: inset 0 0 0 1px var(--border-strong), 0 14px 34px -16px rgba(76, 52, 190, 0.4); }
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) .nav-indicator { background: linear-gradient(180deg, #ffffff, #f1ecff); box-shadow: 0 6px 16px -8px rgba(106, 61, 240, 0.55), inset 0 0 0 1px rgba(106, 61, 240, 0.22); }
+
+/* ======================================================================
+   Light theme, clean white: no tint and no colour behind the page. The only colour is in the type (the flowing
+   gradient in headings) and small accents. Premium comes from crisp hairlines, layered soft shadows and deep ink.
+   ====================================================================== */
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) {
+  --bg: #ffffff; --surface: #ffffff; --surface-2: rgba(16, 16, 32, 0.04); --raise: #ffffff;
+  --glass: rgba(255, 255, 255, 0.88); --glass-strong: rgba(255, 255, 255, 0.97);
+  --ink: #0c0c14; --muted: #62626f;
+  --border: rgba(16, 16, 32, 0.09); --border-strong: rgba(16, 16, 32, 0.16); --hover-border: rgba(16, 16, 32, 0.3);
+  --shadow-sm: 0 1px 2px rgba(16, 16, 32, 0.05), 0 10px 26px -16px rgba(16, 16, 32, 0.16);
+  --shadow-md: 0 1px 2px rgba(16, 16, 32, 0.06), 0 26px 50px -26px rgba(16, 16, 32, 0.26), 0 0 0 1px rgba(16, 16, 32, 0.05);
+  --ticker-bg: #ffffff;
+}
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) body { background: linear-gradient(180deg, #ffffff 0%, #fbfbfd 100%); background-attachment: fixed; }
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) .orb, html[data-theme="light"]:not([data-workspace-theme="cutie"]) .orbs { display: none; }
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) #view-capture .hero-aurora { display: none; }
+html[data-theme="light"]:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before,
+html[data-theme="light"]:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after { display: none; }
+/* the writing box: a pure white pane with a fine edge and layered shadow; violet only appears when you focus it */
+html[data-theme="light"]:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture .composer {
+  background: #ffffff; border-color: rgba(16, 16, 32, 0.1);
+  box-shadow: 0 0 0 1px rgba(16, 16, 32, 0.02), 0 1px 2px rgba(16, 16, 32, 0.05), 0 8px 20px -10px rgba(16, 16, 32, 0.12), 0 36px 70px -36px rgba(16, 16, 32, 0.26);
+}
+html[data-theme="light"]:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture .composer:focus-within {
+  border-color: rgba(106, 61, 240, 0.55); box-shadow: 0 0 0 4px rgba(106, 61, 240, 0.1), 0 1px 2px rgba(16, 16, 32, 0.05), 0 8px 20px -10px rgba(16, 16, 32, 0.12), 0 36px 70px -36px rgba(16, 16, 32, 0.28);
+}
+/* nav: a white pill with a hairline; the open page is a soft grey tile, not a coloured one */
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) .nav { background: rgba(255, 255, 255, 0.92); box-shadow: inset 0 0 0 1px var(--border-strong), 0 10px 28px -14px rgba(16, 16, 32, 0.22); }
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) .nav-indicator { background: #f1f1f5; box-shadow: inset 0 0 0 1px rgba(16, 16, 32, 0.1), 0 1px 2px rgba(16, 16, 32, 0.06); }
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) .nav a.is-active { color: var(--ink); font-weight: 520; }
+/* the colour flow stays in the type: a little richer, violet into blue into rose */
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) { --shimmer-a: #6a3df0; --shimmer-m: #4a56e8; --shimmer-b: #d0488f; }
+
+/* Light theme: still a white page, with just a whisper of violet: a soft light from above, a faint tint on edges,
+   shadows and the open tab. Enough to feel designed, never enough to read as a coloured background. */
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) body {
+  background:
+    radial-gradient(1100px 520px at 50% -14%, rgba(124, 92, 255, 0.12), transparent 70%),
+    linear-gradient(180deg, #ffffff 0%, #fbfaff 100%);
+  background-attachment: fixed;
+}
+html[data-theme="light"]:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before {
+  display: block; background: radial-gradient(ellipse 46% 40% at 50% 0%, rgba(124, 92, 255, 0.14), rgba(124, 92, 255, 0.04) 58%, transparent 80%);
+}
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) {
+  --border: rgba(76, 58, 160, 0.11); --border-strong: rgba(76, 58, 160, 0.19); --hover-border: rgba(76, 58, 160, 0.32);
+  --shadow-sm: 0 1px 2px rgba(40, 28, 120, 0.05), 0 12px 28px -16px rgba(88, 60, 210, 0.2);
+  --shadow-md: 0 1px 2px rgba(40, 28, 120, 0.06), 0 26px 50px -26px rgba(88, 60, 210, 0.32), 0 0 0 1px rgba(76, 58, 160, 0.07);
+}
+html[data-theme="light"]:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture .composer {
+  border-color: rgba(106, 61, 240, 0.15);
+  box-shadow: 0 0 0 1px rgba(106, 61, 240, 0.03), 0 1px 2px rgba(40, 28, 120, 0.05), 0 8px 20px -10px rgba(40, 28, 120, 0.12), 0 40px 76px -40px rgba(106, 61, 240, 0.3);
+}
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) .nav { box-shadow: inset 0 0 0 1px var(--border-strong), 0 10px 28px -14px rgba(88, 60, 210, 0.3); }
+html[data-theme="light"]:not([data-workspace-theme="cutie"]) .nav-indicator { background: #f4f0ff; box-shadow: inset 0 0 0 1px rgba(106, 61, 240, 0.2), 0 1px 2px rgba(60, 40, 160, 0.08); }
+
+/* ======================================================================
+   Home writing box: slightly raised, in every theme. A bright top edge and a darker bottom edge (a bevel), layered
+   shadows that lift it off the page, a raised key for the open tab, a raised Save button and real keycaps.
+   Each theme only supplies its own glow colour and light/dark tint.
+   ====================================================================== */
+:root { --r-hi: rgba(255, 255, 255, 0.13); --r-lo: rgba(0, 0, 0, 0.35); --r-near: rgba(0, 0, 0, 0.4); --r-mid: rgba(0, 0, 0, 0.55); --r-far: rgba(0, 0, 0, 0.6); --r-glow: rgba(112, 92, 240, 0.55); --r-glow-on: rgba(140, 120, 255, 0.8); --r-ring: rgba(150, 130, 255, 0.3); --r-key: rgba(255, 255, 255, 0.07); --r-btn: rgba(0, 0, 0, 0.55); }
+html[data-workspace-theme="cosmic"] { --r-glow: rgba(86, 112, 255, 0.68); --r-glow-on: rgba(110, 190, 255, 0.85); --r-ring: rgba(120, 210, 255, 0.34); }
+html[data-theme="light"] { --r-hi: #ffffff; --r-lo: rgba(16, 16, 32, 0.07); --r-near: rgba(16, 16, 32, 0.07); --r-mid: rgba(16, 16, 32, 0.16); --r-far: rgba(16, 16, 32, 0.24); --r-glow: rgba(106, 61, 240, 0.3); --r-glow-on: rgba(106, 61, 240, 0.5); --r-ring: rgba(106, 61, 240, 0.4); --r-key: rgba(16, 16, 32, 0.12); --r-btn: rgba(76, 52, 190, 0.45); }
+html[data-workspace-theme="cutie"] { --r-glow: rgba(255, 110, 175, 0.42); --r-glow-on: rgba(255, 100, 170, 0.62); --r-ring: rgba(255, 110, 175, 0.5); --r-key: rgba(190, 80, 140, 0.18); --r-btn: rgba(220, 70, 140, 0.45); --r-near: rgba(190, 80, 140, 0.08); --r-mid: rgba(190, 80, 140, 0.16); --r-far: rgba(160, 60, 120, 0.2); }
+
+#view-capture .composer {
+  box-shadow: inset 0 1px 0 var(--r-hi), inset 0 -1px 0 var(--r-lo), 0 2px 3px var(--r-near), 0 14px 26px -12px var(--r-mid), 0 40px 70px -34px var(--r-far), 0 56px 100px -56px var(--r-glow) !important;
+}
+#view-capture .composer:focus-within {
+  box-shadow: inset 0 1px 0 var(--r-hi), inset 0 -1px 0 var(--r-lo), 0 0 0 1px var(--r-ring), 0 3px 4px var(--r-near), 0 18px 32px -12px var(--r-mid), 0 48px 80px -34px var(--r-far), 0 64px 110px -50px var(--r-glow-on) !important;
+}
+/* the open tab is a raised key */
+#view-capture .composer .mode.is-active { box-shadow: inset 0 1px 0 var(--r-hi), 0 2px 5px var(--r-mid); }
+/* Save: lifted off the box */
+#view-capture .composer button.btn-shiny { box-shadow: inset 0 1px 0 var(--r-hi), 0 10px 18px -10px var(--r-btn); }
+#view-capture .composer button.btn-shiny:hover { box-shadow: inset 0 1px 0 var(--r-hi), 0 14px 24px -10px var(--r-btn), 0 0 26px -8px var(--r-glow-on); }
+#view-capture .composer button.btn-shiny:active { box-shadow: inset 0 1px 0 var(--r-hi), 0 4px 8px -6px var(--r-btn); }
+/* the shortcuts underneath are keycaps with a visible edge */
+#view-capture .shortcuts kbd { border-bottom-width: 2px; box-shadow: 0 2px 0 var(--r-key), inset 0 1px 0 var(--r-hi); }
+
+/* Raised, without the light: the lift now comes from a solid lower edge (the box has thickness) and crisp shadows.
+   The coloured glow under the box is almost gone, and so is the light patch behind its lower half. */
+:root { --r-glow: rgba(112, 92, 240, 0.1); --r-glow-on: rgba(140, 120, 255, 0.2); --r-edge: rgba(0, 0, 0, 0.5); }
+html[data-workspace-theme="cosmic"] { --r-glow: rgba(86, 112, 255, 0.12); --r-glow-on: rgba(110, 190, 255, 0.24); }
+html[data-theme="light"] { --r-glow: rgba(106, 61, 240, 0.07); --r-glow-on: rgba(106, 61, 240, 0.16); --r-edge: rgba(16, 16, 32, 0.12); }
+html[data-workspace-theme="cutie"] { --r-glow: rgba(255, 110, 175, 0.12); --r-glow-on: rgba(255, 100, 170, 0.24); --r-edge: rgba(190, 80, 140, 0.22); }
+#view-capture .composer {
+  box-shadow: inset 0 1px 0 var(--r-hi), inset 0 -1px 0 var(--r-lo), 0 3px 0 var(--r-edge), 0 14px 22px -10px var(--r-mid), 0 34px 54px -30px var(--r-far), 0 50px 90px -56px var(--r-glow) !important;
+}
+#view-capture .composer:focus-within {
+  box-shadow: inset 0 1px 0 var(--r-hi), inset 0 -1px 0 var(--r-lo), 0 0 0 1px var(--r-ring), 0 4px 0 var(--r-edge), 0 18px 28px -10px var(--r-mid), 0 40px 62px -30px var(--r-far), 0 56px 100px -52px var(--r-glow-on) !important;
+}
+html:not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]):not([data-theme="light"]) #view-capture::before {
+  background: radial-gradient(ellipse 50% 44% at 50% 0%, rgba(128, 112, 244, 0.32), rgba(90, 106, 238, 0.11) 56%, transparent 80%);
+}
+
+/* ======================================================================
+   Classic dark, Home only: the site itself (page background, nav, panels) is left exactly as it was. Only the
+   stage at the start changes: soft rays of light and an aurora from above, a quieter dot grid that stops before
+   the box, and (the writing box keeps its original neutral dark glass).
+   ====================================================================== */
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) {
+  --r-glow: rgba(120, 96, 245, 0.16); --r-glow-on: rgba(150, 126, 255, 0.3);
+}
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before {
+  background:
+    conic-gradient(from 148deg at 50% -8%, transparent 0deg, rgba(176, 156, 255, 0.15) 7deg, transparent 14deg, transparent 19deg, rgba(156, 176, 255, 0.17) 26deg, transparent 34deg, rgba(196, 156, 255, 0.13) 43deg, transparent 51deg, rgba(166, 156, 255, 0.16) 57deg, transparent 64deg, transparent 360deg),
+    radial-gradient(ellipse 50% 44% at 50% 0%, rgba(140, 118, 254, 0.38), rgba(90, 106, 238, 0.13) 56%, transparent 80%),
+    radial-gradient(ellipse 26% 22% at 18% 58%, rgba(70, 110, 255, 0.13), transparent 70%),
+    radial-gradient(ellipse 26% 22% at 84% 50%, rgba(184, 96, 255, 0.15), transparent 70%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 20%, transparent 40%); mask-image: linear-gradient(to bottom, #000 0, #000 20%, transparent 40%);
+  animation: nebulaDrift 30s ease-in-out infinite alternate;
+}
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after {
+  display: block; opacity: 1; transition: opacity 0.6s ease;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.1) 1px, transparent 1.3px); background-size: 40px 40px;
+  -webkit-mask-image: radial-gradient(ellipse 46% 60% at 50% 18%, #000 10%, transparent 76%), linear-gradient(to bottom, #000 0, #000 110px, transparent 230px);
+  -webkit-mask-composite: source-in;
+  mask-image: radial-gradient(ellipse 46% 60% at 50% 18%, #000 10%, transparent 76%), linear-gradient(to bottom, #000 0, #000 110px, transparent 230px);
+  mask-composite: intersect;
+}
+
+/* A soft halo of light all the way around the writing box (not only underneath), so it reads as a raised object
+   with light falling on its edges. Each theme supplies its own colour. */
+:root { --r-halo: rgba(146, 124, 255, 0.3); --r-halo2: rgba(120, 96, 245, 0.2); --r-halo-on: rgba(166, 146, 255, 0.5); --r-halo2-on: rgba(130, 108, 250, 0.3); }
+html[data-workspace-theme="cosmic"] { --r-halo: rgba(104, 160, 255, 0.32); --r-halo2: rgba(86, 112, 255, 0.22); --r-halo-on: rgba(120, 210, 255, 0.52); --r-halo2-on: rgba(90, 150, 255, 0.32); }
+html[data-theme="light"] { --r-halo: rgba(106, 61, 240, 0.2); --r-halo2: rgba(106, 61, 240, 0.12); --r-halo-on: rgba(106, 61, 240, 0.34); --r-halo2-on: rgba(106, 61, 240, 0.2); }
+html[data-workspace-theme="cutie"] { --r-halo: rgba(255, 120, 180, 0.3); --r-halo2: rgba(255, 140, 190, 0.2); --r-halo-on: rgba(255, 100, 170, 0.5); --r-halo2-on: rgba(255, 120, 180, 0.3); }
+#view-capture .composer {
+  box-shadow: inset 0 1px 0 var(--r-hi), inset 0 -1px 0 var(--r-lo), 0 3px 0 var(--r-edge), 0 14px 22px -10px var(--r-mid), 0 34px 54px -30px var(--r-far), 0 0 34px -6px var(--r-halo), 0 0 100px -32px var(--r-halo2) !important;
+}
+#view-capture .composer:focus-within {
+  box-shadow: inset 0 1px 0 var(--r-hi), inset 0 -1px 0 var(--r-lo), 0 0 0 1px var(--r-ring), 0 4px 0 var(--r-edge), 0 18px 28px -10px var(--r-mid), 0 40px 62px -30px var(--r-far), 0 0 40px -6px var(--r-halo-on), 0 0 110px -30px var(--r-halo2-on) !important;
+}
+
+/* Classic dark only: the writing box stands clearly above the page. It has real thickness (a stacked edge that
+   darkens toward the bottom), a brighter lit top edge, and a deep shadow beneath it, with the halo around it. */
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture .composer {
+  box-shadow:
+    inset 0 1px 0 rgba(222, 212, 255, 0.3), inset 0 0 0 1px rgba(255, 255, 255, 0.045), inset 0 22px 26px -22px rgba(196, 182, 255, 0.14), inset 0 -1px 0 rgba(0, 0, 0, 0.5),
+    0 2px 0 rgb(30, 27, 56), 0 4px 0 rgb(18, 16, 36), 0 6px 0 rgb(9, 9, 19),
+    0 16px 22px -8px rgba(0, 0, 0, 0.75), 0 36px 48px -20px rgba(0, 0, 0, 0.85),
+    0 0 34px -6px var(--r-halo), 0 0 100px -32px var(--r-halo2) !important;
+}
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture .composer:focus-within {
+  box-shadow:
+    inset 0 1px 0 rgba(230, 222, 255, 0.4), inset 0 0 0 1px rgba(176, 158, 255, 0.2), inset 0 22px 26px -22px rgba(196, 182, 255, 0.18), inset 0 -1px 0 rgba(0, 0, 0, 0.5),
+    0 3px 0 rgb(34, 30, 64), 0 6px 0 rgb(20, 18, 40), 0 8px 0 rgb(9, 9, 19),
+    0 20px 26px -8px rgba(0, 0, 0, 0.78), 0 42px 56px -20px rgba(0, 0, 0, 0.88),
+    0 0 40px -6px var(--r-halo-on), 0 0 110px -30px var(--r-halo2-on) !important;
+}
+
+/* Demo Workspace menu: quiet list rows with an icon and a short hint (not four big solid buttons); Remove is the only red one */
+#demoWorkspaceMenu .acct-item { width: 100%; }
+#demoWorkspaceMenu .acct-item.acct-danger:hover { color: var(--danger); }
+#demoWorkspaceMenu .acct-item.acct-danger:hover .acct-ic { color: var(--danger); }
+#demoWorkspaceStatus:empty { display: none; }
+#demoWorkspaceMenu .acct-item { justify-content: flex-start; text-align: left; }
+#demoWorkspaceMenu .acct-item .acct-item-text { flex: 1; text-align: left; }
+
+/* ---- Profile: a centred popup over a dimmed, blurred page (instead of a dropdown that ran off the screen) ---- */
+.account-backdrop { position: fixed; inset: 0; z-index: 90; background: rgba(6, 6, 16, 0.5); backdrop-filter: blur(7px); -webkit-backdrop-filter: blur(7px); animation: acctFade 0.25s ease both; }
+.account-backdrop[hidden] { display: none; }
+html[data-theme="light"] .account-backdrop { background: rgba(30, 24, 60, 0.28); }
+@keyframes acctFade { from { opacity: 0; } to { opacity: 1; } }
+body > .account-pop {
+  position: fixed; top: 50%; left: 50%; right: auto; bottom: auto; translate: -50% -50%; transform-origin: center;
+  z-index: 100; width: min(460px, calc(100vw - 32px)); max-height: min(82vh, 780px); overflow-y: auto; overscroll-behavior: contain;
+  padding: 26px 24px 22px; border-radius: 28px; scrollbar-width: thin;
+  box-shadow: 0 40px 100px -24px rgba(0, 0, 0, 0.7), 0 0 0 1px var(--border-strong);
+  animation: acctIn 0.4s var(--ease) both; outline: none;
+}
+body > .account-pop[hidden] { display: none; }
+@keyframes acctIn { from { opacity: 0; transform: translateY(16px) scale(0.97); } to { opacity: 1; transform: none; } }
+.acct-close { position: absolute; top: 14px; right: 14px; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 50%; color: var(--muted); background: none; box-shadow: none; z-index: 1; }
+.acct-close:hover { color: var(--ink); background: var(--surface-2); transform: none; }
+.acct-close svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+body > .account-pop .pop-id { padding-right: 40px; }
+body > .account-pop .acct-section { margin-top: 14px; }
+@media (prefers-reduced-motion: reduce) { .account-backdrop, body > .account-pop { animation: none; } }
+body > .account-pop .acct-item { justify-content: flex-start; text-align: left; }
+body > .account-pop .acct-item .acct-item-text { flex: 1; text-align: left; }
+
+/* ======================================================================
+   Overview buttons: soft tinted glass in each theme's own accent, not solid accent fills. A quiet tint, a fine ring in
+   the accent, and the accent as the label. Hover brightens the tint; the bright colour stays for the completed state.
+   (!important because the app's generic button styles are very specific, and they paint a solid gradient.)
+   ====================================================================== */
+html :is(.home-capture-cta, .focus-this-task, .home-capture-foot button, .focus-session-actions .home-capture-cta) {
+  background: color-mix(in srgb, var(--accent-strong) 15%, transparent) !important; background-image: none !important;
+  color: var(--accent) !important; border: 0 !important; text-shadow: none !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-strong) 38%, transparent) !important;
+  transition: background-color 0.25s ease, box-shadow 0.25s ease, transform 0.25s var(--ease), color 0.25s ease;
+}
+html :is(.home-capture-cta, .focus-this-task, .home-capture-foot button, .focus-session-actions .home-capture-cta):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-strong) 26%, transparent) !important; transform: translateY(-1px); opacity: 1 !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-strong) 62%, transparent), 0 10px 22px -14px var(--accent-strong) !important;
+}
+html :is(.home-capture-cta, .focus-this-task, .home-capture-foot button, .focus-session-actions .home-capture-cta):active:not(:disabled) { transform: none; }
+html :is(.home-header .home-capture-cta, .focus-session-actions .home-capture-cta) {
+  background: color-mix(in srgb, var(--accent-strong) 21%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-strong) 48%, transparent) !important;
+}
+html[data-theme="light"] :is(.home-capture-cta, .focus-this-task, .home-capture-foot button, .focus-session-actions .home-capture-cta) { color: color-mix(in srgb, var(--accent-strong) 82%, #000) !important; }
+html button.home-task-mark:not(.is-checked) { background: transparent !important; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent-strong) 70%, transparent) !important; border-color: transparent !important; }
+html button.home-task-mark:not(.is-checked):hover { background: color-mix(in srgb, var(--accent-strong) 25%, transparent) !important; }
+
+/* the focus timer's Start / Resume: the same soft tint, a touch stronger (it is the main action of that card) */
+html .home-view .focus-capsule-card :is(#focusStart, #focusResume) {
+  background: color-mix(in srgb, var(--accent-strong) 22%, transparent) !important; background-image: none !important;
+  color: var(--accent) !important; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-strong) 48%, transparent) !important;
+}
+html .home-view .focus-capsule-card :is(#focusStart, #focusResume):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-strong) 34%, transparent) !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-strong) 70%, transparent), 0 12px 24px -14px var(--accent-strong) !important;
+}
+html[data-theme="light"] .home-view .focus-capsule-card :is(#focusStart, #focusResume) { color: color-mix(in srgb, var(--accent-strong) 82%, #000) !important; }
+
+/* ======================================================================
+   Overview task cards ("Today's focus", "Coming up"): one clear type hierarchy.
+   Title in full ink and a little heavier, a quiet small-caps kicker, badges and the date on one shared size and baseline,
+   and enough room between rows. Uses the theme's own colours, so it holds in every theme.
+   ====================================================================== */
+html .home-view .home-card-head h2 { margin: 0; color: var(--ink); font-size: 17px; font-weight: 600; letter-spacing: -0.015em; line-height: 1.25; }
+html .home-view .home-card-head .home-kicker { margin: 0 0 4px; color: var(--muted); font-size: 10.5px; font-weight: 650; letter-spacing: 0.14em; line-height: 1.2; }
+html .home-view .home-task-row { align-items: flex-start; gap: 14px; padding: 14px 0; }
+html .home-view .home-task-row .home-task-mark { margin-top: 5px !important; flex: none; }
+html .home-view .home-task-copy { display: grid; gap: 7px; min-width: 0; }
+html .home-view .home-task-copy > a.home-task-title { color: var(--ink); font-size: 14.5px; font-weight: 560; letter-spacing: -0.005em; line-height: 1.35; }
+html .home-view .home-task-meta { gap: 7px; align-items: center; }
+html .home-view .home-task-status, html .home-view .home-task-priority {
+  min-height: 22px; padding: 0 9px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.01em; line-height: 22px; text-transform: none;
+}
+html .home-view .home-task-date { font-size: 12px; font-weight: 500; line-height: 22px; letter-spacing: 0; font-variant-numeric: tabular-nums; color: var(--muted); }
+html .home-view .home-task-row.is-overdue .home-task-date { color: color-mix(in srgb, var(--danger) 82%, var(--ink)); }
+html .home-view .home-task-source { font-size: 11.5px; }
+html .home-view .home-task-row .focus-this-task { align-self: center; font-size: 12px; font-weight: 600; padding: 7px 13px; border-radius: 10px; }
+
+/* ======================================================================
+   Classic dark, Home stage v2: no rays. A soft aurora (violet, blue, rose, a breath of cyan) that drifts very slowly, and
+   no arc and no rays: just soft colour, quieter than a spotlight.
+   ====================================================================== */
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before {
+  background-image:
+    radial-gradient(ellipse 46% 34% at 28% 4%, rgba(92, 112, 255, 0.46), transparent 70%),
+    radial-gradient(ellipse 44% 32% at 74% 2%, rgba(182, 94, 255, 0.4), transparent 70%),
+    radial-gradient(ellipse 36% 24% at 50% 0%, rgba(124, 206, 255, 0.22), transparent 72%),
+    radial-gradient(ellipse 60% 24% at 50% 30%, rgba(112, 92, 238, 0.12), transparent 76%);
+  background-size: 150% 100%, 150% 100%, 130% 100%, 100% 100%;
+  background-repeat: no-repeat;
+  background-position: 30% 0, 70% 0, 50% 0, 50% 0;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 22%, transparent 42%); mask-image: linear-gradient(to bottom, #000 0, #000 22%, transparent 42%);
+  animation: auroraShift 26s ease-in-out infinite alternate;
+}
+@keyframes auroraShift {
+  from { background-position: 22% 0, 78% 0, 40% 0, 50% 0; }
+  to   { background-position: 40% 0, 60% 0, 60% 6%, 50% 0; }
+}
+@media (prefers-reduced-motion: reduce) { html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before { animation: none; } }
+
+/* ======================================================================
+   Classic dark, Home stage v3: the box stands on a surface. The light overhead is turned way down (a faint aurora at the
+   very top), and under the box a perspective grid recedes toward a soft horizon, so the raised box has something to sit on.
+   ====================================================================== */
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before {
+  background-image:
+    radial-gradient(ellipse 46% 30% at 28% 0%, rgba(92, 112, 255, 0.24), transparent 70%),
+    radial-gradient(ellipse 44% 28% at 74% 0%, rgba(182, 94, 255, 0.2), transparent 70%),
+    radial-gradient(ellipse 34% 20% at 50% 0%, rgba(124, 206, 255, 0.1), transparent 72%);
+  background-size: 150% 100%, 150% 100%, 130% 100%;
+  background-position: 30% 0, 70% 0, 50% 0;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 12%, transparent 30%); mask-image: linear-gradient(to bottom, #000 0, #000 12%, transparent 30%);
+  animation: none;
+}
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after {
+  display: block; opacity: 1; transition: opacity 0.6s ease;
+  top: 470px; height: 640px; width: min(1700px, 140vw);
+  background-image:
+    linear-gradient(rgba(168, 148, 255, 0.34) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(168, 148, 255, 0.3) 1px, transparent 1px);
+  background-size: 72px 72px; background-position: center top;
+  transform-origin: 50% 0; transform: perspective(560px) rotateX(74deg);
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0,0,0,0.9) 0, rgba(0,0,0,0.55) 30%, transparent 78%), radial-gradient(ellipse 50% 100% at 50% 0%, #000 30%, transparent 78%);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to bottom, rgba(0,0,0,0.9) 0, rgba(0,0,0,0.55) 30%, transparent 78%), radial-gradient(ellipse 50% 100% at 50% 0%, #000 30%, transparent 78%);
+  mask-composite: intersect;
+}
+
+/* v3b: the horizon sits right under the box, with a soft glow along it */
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after {
+  top: 408px;
+  background-image:
+    radial-gradient(ellipse 52% 9% at 50% 0%, rgba(150, 128, 255, 0.5), rgba(120, 100, 240, 0.12) 60%, transparent 100%),
+    linear-gradient(rgba(168, 148, 255, 0.34) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(168, 148, 255, 0.3) 1px, transparent 1px);
+  background-size: 100% 100%, 72px 72px, 72px 72px;
+  background-position: 0 0, center top, center top;
+  background-repeat: no-repeat, repeat, repeat;
+}
+
+/* v3c: colour in the corners (no flat black sides) and a floor that rises out of the dark without a seam */
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before {
+  background-image:
+    radial-gradient(ellipse 46% 26% at 28% 0%, rgba(92, 112, 255, 0.24), transparent 70%),
+    radial-gradient(ellipse 44% 24% at 74% 0%, rgba(182, 94, 255, 0.2), transparent 70%),
+    radial-gradient(ellipse 34% 18% at 50% 0%, rgba(124, 206, 255, 0.1), transparent 72%),
+    radial-gradient(ellipse 30% 46% at 0% 46%, rgba(70, 104, 255, 0.2), transparent 72%),
+    radial-gradient(ellipse 30% 46% at 100% 52%, rgba(176, 90, 255, 0.2), transparent 72%),
+    radial-gradient(ellipse 46% 9% at 50% 78%, rgba(130, 108, 250, 0.2), transparent 80%);
+  background-size: 150% 100%, 150% 100%, 130% 100%, 100% 100%, 100% 100%, 100% 100%;
+  background-position: 30% 0, 70% 0, 50% 0, 0 0, 0 0, 0 0;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 66%, transparent 94%); mask-image: linear-gradient(to bottom, #000 0, #000 66%, transparent 94%);
+}
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after {
+  top: 436px;
+  background-image:
+    linear-gradient(rgba(168, 148, 255, 0.28) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(168, 148, 255, 0.24) 1px, transparent 1px);
+  background-size: 72px 72px, 72px 72px; background-position: center top, center top; background-repeat: repeat, repeat;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgba(0,0,0,0.6) 16%, rgba(0,0,0,0.5) 40%, transparent 86%), radial-gradient(ellipse 50% 100% at 50% 0%, #000 30%, transparent 80%);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to bottom, transparent 0, rgba(0,0,0,0.6) 16%, rgba(0,0,0,0.5) 40%, transparent 86%), radial-gradient(ellipse 50% 100% at 50% 0%, #000 30%, transparent 80%);
+  mask-composite: intersect;
+}
+
+/* v3d: the colour covers the full width of the screen and fades out toward both edges (no box edge, no black strips) */
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before {
+  width: 100vw; left: 50%; translate: -50% 0;
+  background-image:
+    radial-gradient(ellipse 46% 26% at 28% 0%, rgba(92, 112, 255, 0.24), transparent 70%),
+    radial-gradient(ellipse 44% 24% at 74% 0%, rgba(182, 94, 255, 0.2), transparent 70%),
+    radial-gradient(ellipse 34% 18% at 50% 0%, rgba(124, 206, 255, 0.1), transparent 72%),
+    radial-gradient(ellipse 30% 50% at 11% 46%, rgba(70, 104, 255, 0.26), transparent 74%),
+    radial-gradient(ellipse 30% 50% at 89% 52%, rgba(176, 90, 255, 0.26), transparent 74%),
+    radial-gradient(ellipse 46% 9% at 50% 78%, rgba(130, 108, 250, 0.2), transparent 80%);
+  background-size: 150% 100%, 150% 100%, 130% 100%, 100% 100%, 100% 100%, 100% 100%;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 66%, transparent 94%), linear-gradient(to right, transparent 0, rgba(0,0,0,0.85) 14%, #000 30%, #000 70%, rgba(0,0,0,0.85) 86%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to bottom, #000 0, #000 66%, transparent 94%), linear-gradient(to right, transparent 0, rgba(0,0,0,0.85) 14%, #000 30%, #000 70%, rgba(0,0,0,0.85) 86%, transparent 100%);
+  mask-composite: intersect;
+}
+
+/* ======================================================================
+   Home headline, buttery: a longer, softer glide (a spring-like ease), a shorter travel, the outgoing word gone before the new one
+   has settled, and the slot's width easing in step. No blur, no scale.
+   ====================================================================== */
+/* Snappy swap: the new word is readable within ~0.2s and both words change together, so nothing lags. */
+/* The headline re-lays out only itself while a word swaps, and each word gets its own GPU layer. */
+#t-capture.swap-hero { contain: layout; }
+.swap-word { backface-visibility: hidden; }
+.swap-slot { transition: width 0.3s cubic-bezier(0.22, 1, 0.36, 1); }
+.swap-word { will-change: transform, opacity; transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease-out; }
+.swap-word.is-in { transform: translateY(32%); opacity: 0; }
+.swap-word.is-out { transform: translateY(-32%); opacity: 0; transition-duration: 0.22s, 0.12s; }
+
+/* ======================================================================
+   Classic dark Home: colour turned down about a third so the type stands out, and the text itself a little brighter.
+   ====================================================================== */
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) { --r-halo: rgba(146, 124, 255, 0.2); --r-halo2: rgba(120, 96, 245, 0.12); --r-halo-on: rgba(166, 146, 255, 0.34); --r-halo2-on: rgba(130, 108, 250, 0.2); }
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before {
+  background-image:
+    radial-gradient(ellipse 46% 26% at 28% 0%, rgba(92, 112, 255, 0.15), transparent 70%),
+    radial-gradient(ellipse 44% 24% at 74% 0%, rgba(182, 94, 255, 0.13), transparent 70%),
+    radial-gradient(ellipse 34% 18% at 50% 0%, rgba(124, 206, 255, 0.06), transparent 72%),
+    radial-gradient(ellipse 30% 50% at 11% 46%, rgba(70, 104, 255, 0.17), transparent 74%),
+    radial-gradient(ellipse 30% 50% at 89% 52%, rgba(176, 90, 255, 0.17), transparent 74%),
+    radial-gradient(ellipse 46% 9% at 50% 78%, rgba(130, 108, 250, 0.13), transparent 80%);
+}
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after {
+  background-image:
+    linear-gradient(rgba(168, 148, 255, 0.2) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(168, 148, 255, 0.17) 1px, transparent 1px);
+}
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture .view-head p { color: color-mix(in srgb, var(--ink) 70%, transparent); }
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture .composer ::placeholder { color: color-mix(in srgb, var(--ink) 50%, transparent); }
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture .composer .mode:not(.is-active) { color: color-mix(in srgb, var(--ink) 66%, transparent); }
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture .assure { color: color-mix(in srgb, var(--ink) 64%, transparent); }
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture .shortcuts { color: color-mix(in srgb, var(--ink) 62%, transparent); }
+
+/* ======================================================================
+   Profile popup, tidied: no scrollbar (it still scrolls on small screens), anything marked hidden really is hidden, and the
+   Settings / Engineering / Sign in / Sign out rows share the same shape and alignment as the other rows.
+   ====================================================================== */
+body > .account-pop { scrollbar-width: none; -ms-overflow-style: none; }
+body > .account-pop::-webkit-scrollbar { display: none; width: 0; height: 0; }
+body > .account-pop [hidden] { display: none !important; }
+body > .account-pop .account-actions { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); display: grid; gap: 4px; }
+body > .account-pop .account-actions :is(a, button) {
+  display: flex; align-items: center; justify-content: flex-start; gap: 12px; width: 100%; box-sizing: border-box;
+  padding: 10px 12px; border-radius: 12px; font-size: 14px; font-weight: 450; text-align: left; line-height: 1.3;
+  color: var(--ink); background: none !important; box-shadow: none !important; border: 0; text-decoration: none;
+}
+body > .account-pop .account-actions :is(a, button):hover { background: var(--surface-2) !important; transform: none; }
+body > .account-pop .account-actions :is(a, button)::before { flex: none; width: 18px; height: 18px; margin: 0 !important; display: inline-block; vertical-align: middle; }
+body > .account-pop #signOutButton { color: var(--danger); }
+body > .account-pop #signOutButton:hover { background: color-mix(in srgb, var(--danger) 12%, transparent) !important; }
+/* the actions block shows whenever at least one row in it is visible (Settings always is) */
+body > .account-pop .account-actions:has(> :not([hidden])) { display: grid !important; }
+body > .account-pop .account-actions:not(:has(> :not([hidden]))) { display: none !important; }
+
+/* A touch less haze where the glow meets the top of the writing box: the old blobs behind the headline fade out before the box
+   starts, and the glass is a hair darker. Same look, just no bleed into the tabs. */
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture .hero-aurora {
+  opacity: 0.45;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 42%, transparent 78%), radial-gradient(closest-side, #000 35%, transparent 100%);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to bottom, #000 0, #000 42%, transparent 78%), radial-gradient(closest-side, #000 35%, transparent 100%);
+  mask-composite: intersect;
+}
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture .composer { background-color: rgba(7, 7, 13, 0.34); }
+
+/* a little more colour at the top and along both sides (the middle, where the type sits, stays quiet) */
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before {
+  background-image:
+    radial-gradient(ellipse 48% 28% at 28% 0%, rgba(92, 112, 255, 0.25), transparent 70%),
+    radial-gradient(ellipse 46% 26% at 74% 0%, rgba(182, 94, 255, 0.22), transparent 70%),
+    radial-gradient(ellipse 36% 20% at 50% 0%, rgba(124, 206, 255, 0.1), transparent 72%),
+    radial-gradient(ellipse 32% 54% at 11% 46%, rgba(70, 104, 255, 0.28), transparent 74%),
+    radial-gradient(ellipse 32% 54% at 89% 52%, rgba(176, 90, 255, 0.28), transparent 74%),
+    radial-gradient(ellipse 46% 9% at 50% 78%, rgba(130, 108, 250, 0.13), transparent 80%);
+}
+
+/* the floor grid, a little more visible: slightly brighter lines, and it fades out a bit further down */
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after {
+  background-image:
+    linear-gradient(rgba(176, 156, 255, 0.34) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(176, 156, 255, 0.3) 1px, transparent 1px);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgba(0,0,0,0.75) 14%, rgba(0,0,0,0.65) 42%, transparent 90%), radial-gradient(ellipse 54% 100% at 50% 0%, #000 34%, transparent 82%);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to bottom, transparent 0, rgba(0,0,0,0.75) 14%, rgba(0,0,0,0.65) 42%, transparent 90%), radial-gradient(ellipse 54% 100% at 50% 0%, #000 34%, transparent 82%);
+  mask-composite: intersect;
+}
+
+/* The stats strip sits in front of the floor grid: it is (almost) opaque in the middle, so the grid runs behind it and never
+   crosses its text, and it melts into the page toward both ends like before. */
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture .ticker {
+  background-image: linear-gradient(90deg, transparent, rgba(3, 3, 8, 0.97) 13%, rgba(3, 3, 8, 0.97) 87%, transparent);
+  position: relative; z-index: 1;
+}
+
+/* The grid comes out from behind the box: it starts exactly at the box's lower edge (slab included), so nothing is drawn over
+   the box. It is brightest there and fades downward until it has vanished. (The stats strip sits in front of it, see above.) */
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after {
+  top: 422px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgba(0,0,0,0.72) 5%, rgba(0,0,0,0.6) 16%, rgba(0,0,0,0.3) 44%, transparent 78%), radial-gradient(ellipse 56% 100% at 50% 0%, #000 36%, transparent 84%);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to bottom, transparent 0, rgba(0,0,0,0.72) 5%, rgba(0,0,0,0.6) 16%, rgba(0,0,0,0.3) 44%, transparent 78%), radial-gradient(ellipse 56% 100% at 50% 0%, #000 36%, transparent 84%);
+  mask-composite: intersect;
+}
+
+/* The grid carries on a little further toward you and its near end fades away softly too, so it is never cut off:
+   it rises out from under the box, runs behind the stats strip, and dissolves at the front. */
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after {
+  height: 820px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgba(0,0,0,0.72) 4%, rgba(0,0,0,0.6) 12%, rgba(0,0,0,0.42) 36%, rgba(0,0,0,0.2) 62%, transparent 92%), radial-gradient(ellipse 58% 100% at 50% 0%, #000 38%, transparent 86%);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to bottom, transparent 0, rgba(0,0,0,0.72) 4%, rgba(0,0,0,0.6) 12%, rgba(0,0,0,0.42) 36%, rgba(0,0,0,0.2) 62%, transparent 92%), radial-gradient(ellipse 58% 100% at 50% 0%, #000 38%, transparent 86%);
+  mask-composite: intersect;
+}
+
+/* The grid belongs to the front page only. Its near end is very light, and as you scroll down it fades out completely (by
+   about 360px of scrolling), so it never shows behind the sections underneath. */
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after {
+  height: 660px;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, rgba(0,0,0,0.7) 4%, rgba(0,0,0,0.58) 12%, rgba(0,0,0,0.28) 34%, rgba(0,0,0,0.1) 56%, transparent 80%), radial-gradient(ellipse 58% 100% at 50% 0%, #000 38%, transparent 86%);
+  -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to bottom, transparent 0, rgba(0,0,0,0.7) 4%, rgba(0,0,0,0.58) 12%, rgba(0,0,0,0.28) 34%, rgba(0,0,0,0.1) 56%, transparent 80%), radial-gradient(ellipse 58% 100% at 50% 0%, #000 38%, transparent 86%);
+  mask-composite: intersect;
+}
+@keyframes heroGridOut { to { opacity: 0; } }
+@supports (animation-timeline: scroll()) {
+  html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after, html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before { animation: heroGridOut linear both; animation-timeline: scroll(root block); animation-range: 0 380px; }
+}
+
+/* grid lines: just a touch brighter (same single thin lines) */
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after {
+  background-image:
+    linear-gradient(rgba(176, 156, 255, 0.42) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(176, 156, 255, 0.37) 1px, transparent 1px);
+}
+
+/* ======================================================================
+   Copilot: a quick bar by default. One line to write or say something (and a mic), a few suggestions made from your own day,
+   and the latest answer right above it. The full conversation is one tap away (the small arrow in the bar).
+   ====================================================================== */
+.cop-panel:not(.is-expanded) { width: min(460px, calc(100vw - 32px)); height: auto; max-height: none; padding: 8px; border-radius: 28px; gap: 8px; }
+.cop-panel:not(.is-expanded) :is(.cop-head, .cop-hello, .cop-foot) { display: none; }
+.cop-panel:not(.is-expanded) .cop-body { padding: 4px 8px 0; max-height: min(320px, 48vh); }
+.cop-panel:not(.is-expanded) .cop-body:not(:has(.cop-turn)) { display: none; }
+.cop-panel:not(.is-expanded) .cop-log { padding-top: 2px; }
+.cop-panel:not(.is-expanded) .cop-log > .cop-turn:not(:nth-last-child(-n+2)) { display: none; }
+.cop-panel:not(.is-expanded) :is(.cop-form, .cop-live) { margin: 0; }
+.cop-panel:not(.is-expanded) .cop-form { border-radius: 20px; padding: 6px 6px 6px 8px; }
+.cop-panel:not(.is-expanded) .cop-live { border-radius: 20px; }
+.cop-panel:not(.is-expanded).is-listening .cop-live, .cop-panel:not(.is-expanded).is-understanding .cop-live { margin-bottom: 0; }
+.cop-quick { display: none; }
+.cop-panel:not(.is-expanded):not(.has-turns):not(.is-listening):not(.is-understanding) .cop-quick { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 4px 0; }
+.cop-quick .cop-chip { font-size: 12.5px; padding: 6px 12px; border-radius: 999px; }
+.cop-expand { display: grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border-radius: 50%; color: var(--muted); background: none !important; box-shadow: none !important; }
+.cop-expand:hover { color: var(--ink); background: var(--surface-2) !important; transform: none; }
+.cop-expand svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; transition: transform 0.3s var(--ease); }
+.cop-expand[aria-pressed="true"] svg { transform: rotate(180deg); }
+.cop-quick .cop-chip { width: auto; max-width: 100%; text-align: left; }
+/* a list in an answer ("1. … 2. …") keeps its line breaks */
+.cop-reply .cop-text { white-space: pre-line; }
+
+/* ======================================================================
+   Home: a bigger headline and a smaller writing box. The floor grid and its horizon glow now follow the bottom of the box
+   (hero_words.js measures it into --hp-floor), so they stay attached whatever the box size.
+   ====================================================================== */
+#view-capture { max-width: 760px; }
+#view-capture .view-head { margin-bottom: 30px; }
+#view-capture .view-head h1 { font-size: clamp(40px, 4.2vw, 64px); font-weight: 650; letter-spacing: -0.04em; line-height: 1.06; margin-bottom: 14px; }
+#view-capture .view-head p { font-size: 16px; }
+#view-capture .composer { padding: 10px 14px 10px; border-radius: 22px; }
+#view-capture .composer .mode-panel.is-active { min-height: 218px; }
+#view-capture .composer textarea { min-height: 62px; font-size: 15.5px; }
+#view-capture .note-title-input { font-size: 17px; padding: 6px 4px 8px; }
+#view-capture .composer-foot { margin-top: 6px; }
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::after { top: var(--hp-floor, 380px); }
+html:not([data-theme="light"]):not([data-workspace-theme="cosmic"]):not([data-workspace-theme="cutie"]) #view-capture::before {
+  background-image:
+    radial-gradient(ellipse 48% 28% at 28% 0%, rgba(92, 112, 255, 0.25), transparent 70%),
+    radial-gradient(ellipse 46% 26% at 74% 0%, rgba(182, 94, 255, 0.22), transparent 70%),
+    radial-gradient(ellipse 36% 20% at 50% 0%, rgba(124, 206, 255, 0.1), transparent 72%),
+    radial-gradient(ellipse 32% 54% at 11% 46%, rgba(70, 104, 255, 0.28), transparent 74%),
+    radial-gradient(ellipse 32% 54% at 89% 52%, rgba(176, 90, 255, 0.28), transparent 74%),
+    radial-gradient(ellipse 46% 60px at 50% calc(var(--hp-floor, 380px) + 150px), rgba(130, 108, 250, 0.13), transparent 80%);
+}
+@media (max-width: 720px) { #view-capture { max-width: none; } #view-capture .view-head h1 { font-size: 36px; } }
+/* The drop areas (PDF, image) are a little slimmer, so every capture type fits the same smaller box */
+#view-capture .composer .drop-zone:not(.dz-link):not(.dz-compact) { padding: 6px 12px; gap: 2px; }
+#view-capture .composer .drop-zone:not(.dz-link):not(.dz-compact) .dz-icon { width: 32px; height: 32px; border-radius: 10px; margin-bottom: 0; }
+#view-capture .composer .mode-panel.is-active { min-height: 222px; }
+/* the line under the headline, a little smaller */
+#view-capture .view-head p { font-size: 14px; }
+
+/* Library processing bar (kept from this branch) */
+.intelligence-progress { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:10px 0 0; padding:8px 10px; border:1px solid var(--border); border-radius:10px; color:var(--muted); font-size:12px; background:var(--surface-2); }
+.intelligence-progress button { flex:none; padding:5px 10px; font-size:12px; }

@@ -93,6 +93,11 @@ from app.database import (
     list_notes_from_db,
     list_relations_from_db,
     list_tasks_from_db,
+    list_calendar_tasks,
+    create_scheduled_task,
+    update_scheduled_task,
+    delete_task_from_db,
+    CALENDAR_MAX_DAYS,
     list_topics_from_db,
     mark_item_processing,
     save_calendar_receipt,
@@ -171,6 +176,8 @@ from app.schemas import (
     Task,
     TaskListStatus,
     TaskReminderRequest,
+    TaskCreateRequest,
+    TaskUpdateRequest,
     CaptureTaskRequest,
     ProposalDecision,
     AlertsRead,
@@ -488,17 +495,17 @@ def demo_workspace_walkthrough(request: Request):
 
 
 @app.post("/api/demo-workspace/load")
-def load_demo_workspace_route(request: Request):
+def load_demo_workspace_route(request: Request, size: Literal["full", "lite"] = Query("full")):
     user = _demo_user(request)
     authorize_demo_user(user, request, mutate=True)
-    return load_demo_workspace(user["id"])
+    return load_demo_workspace(user["id"], lite=size == "lite")
 
 
 @app.post("/api/demo-workspace/refresh")
-def refresh_demo_workspace_route(request: Request):
+def refresh_demo_workspace_route(request: Request, size: Literal["full", "lite"] = Query("full")):
     user = _demo_user(request)
     authorize_demo_user(user, request, mutate=True)
-    return load_demo_workspace(user["id"], refresh=True)
+    return load_demo_workspace(user["id"], refresh=True, lite=size == "lite")
 
 
 @app.delete("/api/demo-workspace")
@@ -534,26 +541,36 @@ def auth_dev_login(payload: dict, response: Response):
 
 @app.post("/api/auth/register")
 def auth_register(payload: dict, request: Request, response: Response):
-    from app.auth import enforce_auth_rate_limit, register_user, set_session_cookie
+    from app.auth import enforce_auth_rate_limit, note_auth_result, register_user, set_session_cookie
 
     email = str(payload.get("email", ""))
     enforce_auth_rate_limit(request, email)
-    user = register_user(
-        email,
-        str(payload.get("password", "")),
-        payload.get("display_name") if isinstance(payload.get("display_name"), str) else None,
-    )
+    try:
+        user = register_user(
+            email,
+            str(payload.get("password", "")),
+            payload.get("display_name") if isinstance(payload.get("display_name"), str) else None,
+        )
+    except HTTPException:
+        note_auth_result(request, email, succeeded=False)
+        raise
+    note_auth_result(request, email, succeeded=True)
     set_session_cookie(response, user["id"])
     return user
 
 
 @app.post("/api/auth/login")
 def auth_login(payload: dict, request: Request, response: Response):
-    from app.auth import enforce_auth_rate_limit, login_user, set_session_cookie
+    from app.auth import enforce_auth_rate_limit, login_user, note_auth_result, set_session_cookie
 
     email = str(payload.get("email", ""))
     enforce_auth_rate_limit(request, email)
-    user = login_user(email, str(payload.get("password", "")))
+    try:
+        user = login_user(email, str(payload.get("password", "")))
+    except HTTPException:
+        note_auth_result(request, email, succeeded=False)
+        raise
+    note_auth_result(request, email, succeeded=True)
     set_session_cookie(response, user["id"])
     return user
 
@@ -2062,6 +2079,43 @@ def get_tasks(
         ) from exc
 
 
+@app.get("/api/tasks/calendar")
+def get_calendar_tasks(start: str = Query(...), end: str = Query(...)):
+    """The owner's dated tasks that touch [start, end]: the same rows as /api/tasks, for the Calendar."""
+    try:
+        first, last = date.fromisoformat(start), date.fromisoformat(end)
+    except ValueError:
+        raise HTTPException(status_code=422, detail="Use dates such as 2030-01-31.")
+    if last < first:
+        raise HTTPException(status_code=422, detail="The end of the range is before its start.")
+    if (last - first).days > CALENDAR_MAX_DAYS:
+        raise HTTPException(status_code=422, detail=f"Ask for at most {CALENDAR_MAX_DAYS} days at a time.")
+    return list_calendar_tasks(first.isoformat(), last.isoformat())
+
+
+@app.post("/api/tasks", response_model=Task, status_code=status.HTTP_201_CREATED)
+def create_task(payload: TaskCreateRequest):
+    return create_scheduled_task(**payload.model_dump())
+
+
+@app.patch("/api/tasks/{task_id}", response_model=Task)
+def update_task(task_id: int, payload: TaskUpdateRequest):
+    try:
+        task = update_scheduled_task(task_id, payload.changes())
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found.")
+    return task
+
+
+@app.delete("/api/tasks/{task_id}")
+def delete_one_task(task_id: int):
+    if not delete_task_from_db(task_id):
+        raise HTTPException(status_code=404, detail="Task not found.")
+    return {"deleted": task_id}
+
+
 @app.delete("/api/tasks")
 def delete_all_tasks():
     """Permanently remove every task owned by the current person."""
@@ -3293,7 +3347,7 @@ def privacy_overview():
 
 @app.post("/api/ai/gemini/connect", dependencies=[Depends(cost_limit("ask"))])
 def connect_gemini(payload: GeminiConnectRequest):
-    """Check a Gemini key, then keep it only in memory for this owner and server run."""
+    """Check a Gemini key, then keep it for this owner: in memory and saved encrypted, so it survives restarts."""
     from app import llm
 
     owner_id = require_owner_id()
@@ -3338,13 +3392,16 @@ def connect_gemini(payload: GeminiConnectRequest):
             status_code=502,
             detail=detail,
         ) from None
+    from app.database import save_ai_key
+
+    save_ai_key("gemini", key, model)
     llm.set_gemini_key(owner_id, key)
     llm.set_gemini_model(owner_id, model)
     return {
         "connected": True,
         "provider": "gemini",
         "model": model,
-        "key_persists": False,
+        "key_persists": True,
     }
 
 
@@ -3368,15 +3425,20 @@ def update_gemini_model(payload: GeminiModelUpdate):
         raise HTTPException(status_code=502, detail=exc.public_message) from None
     except llm.GeminiNoTextError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from None
+    from app.database import set_ai_key_model
+
+    set_ai_key_model("gemini", model)
     llm.set_gemini_model(owner_id, model)
     return {"provider": "gemini", "model": model}
 
 
 @app.delete("/api/ai/gemini/connect")
 def disconnect_gemini():
-    """Forget the signed-in owner's Gemini key from this process's memory."""
+    """Forget the signed-in owner's Gemini key: from memory and from the saved copy."""
     from app import llm
+    from app.database import delete_ai_key
 
+    delete_ai_key("gemini")
     llm.clear_gemini_key(require_owner_id())
     return {"connected": False, "provider": llm.provider()}
 

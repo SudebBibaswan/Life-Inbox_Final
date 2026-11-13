@@ -195,6 +195,47 @@ def test_memory_question_answers_with_sources_and_a_route(client):
     assert reply["template"] == {"name": "memory_answer", "version": 5}
 
 
+CHAIOS_NOTE = (
+    "I want to build a startup called ChaiOS. It will deliver personalised chai to people based on their mood. "
+    "Angry people get extra-strong ginger chai, sleepy people get elaichi chai, and heartbroken people get "
+    "cutting chai. My goal is to launch a working prototype within 30 days."
+)
+
+
+@pytest.mark.parametrize("question", [
+    "5. What is ChaiOS?",
+    "What is ChaiOS?",
+    "what is chaios?",
+    "Explain ChaiOS",
+    "What is ChaiOS and who is it for?",
+])
+def test_a_question_about_something_in_the_notes_is_answered_from_the_notes(client, question):
+    client.post("/api/items", json={"raw_text": CHAIOS_NOTE})
+    reply = say(client, question)
+    assert reply["intent"]["kind"] == "memory_question", reply["intent"]
+    assert reply["mode"] == "answer" and reply["answer"]["citations"]
+    answer = reply["answer"]["answer"].casefold()
+    assert "chaios" in answer and "mood" in answer  # the note's description, not just its first line
+    assert reply["answer"]["citations"][0]["excerpt"].startswith("I want to build a startup called ChaiOS")
+
+
+def test_general_knowledge_stays_general_when_the_notes_do_not_mention_it(client):
+    client.post("/api/items", json={"raw_text": CHAIOS_NOTE})
+    assert say(client, "What is photosynthesis?")["intent"]["kind"] == "general_knowledge"
+
+
+def test_notes_first_check_never_reads_another_owners_notes(client):
+    from app import database as db
+
+    client.post("/api/items", json={"raw_text": CHAIOS_NOTE})
+    token = db._current_owner_id.set(None)
+    try:
+        with pytest.raises(db.OwnerRequiredError):
+            db.owner_notes_mention(["chaios"])
+    finally:
+        db._current_owner_id.reset(token)
+
+
 def _mock_openai(monkeypatch, replies, seen=None):
     import openai
 

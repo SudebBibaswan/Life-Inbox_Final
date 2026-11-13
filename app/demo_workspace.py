@@ -167,6 +167,30 @@ def _task_specs(today):
     return labels
 
 
+# "lite" keeps every feature visible with far less data: 3 notes per topic and one task in
+# every state the app shows (overdue, due today, upcoming, no date, completed, dismissed).
+_LITE_NOTES_PER_TOPIC = 3
+_LITE_TASKS = (0, 1, 4, 6, 10, 11, 15, 19, 22, 23, 24, 25, 27)
+
+
+def _sized_items(today, lite: bool):
+    rows = _item_specs(today)
+    if not lite:
+        return rows
+    kept, seen = [], {}
+    for row in rows:
+        seen[row["topic"]] = seen.get(row["topic"], 0) + 1
+        if seen[row["topic"]] <= _LITE_NOTES_PER_TOPIC:
+            kept.append(row)
+    return kept
+
+
+def _sized_tasks(today, lite: bool):
+    """(original index, spec) pairs; the original index keeps reminders on the same tasks."""
+    rows = list(enumerate(_task_specs(today)))
+    return [rows[i] for i in _LITE_TASKS] if lite else rows
+
+
 def _remove(session, run):
     manifest = json.loads(run.manifest_json)
     ids = manifest.get("ids", {})
@@ -189,7 +213,7 @@ def _remove(session, run):
     session.delete(run)
 
 
-def load(owner_id: int, *, refresh: bool = False) -> dict:
+def load(owner_id: int, *, refresh: bool = False, lite: bool = False) -> dict:
     now = datetime.now(_IST)
     today = now.date()
     stamp = now.astimezone(timezone.utc).isoformat()
@@ -216,7 +240,8 @@ def load(owner_id: int, *, refresh: bool = False) -> dict:
             topic_rows.append(row)
         session.flush(); topic_by_name = {t.name: t for t in topic_rows}
         items = []
-        for index, spec in enumerate(_item_specs(today)):
+        item_specs = _sized_items(today, lite)
+        for index, spec in enumerate(item_specs):
             item_type = "url" if index in {2, 30, 39} else "text"
             text = spec["text"] + "\n\n[DEMO DATA · Synthetic India workspace]"
             item = InboxItemRecord(item_type=item_type, title=spec["title"], raw_text=text,
@@ -231,7 +256,6 @@ def load(owner_id: int, *, refresh: bool = False) -> dict:
         analysis = AnalysisRunRecord(started_at=stamp, completed_at=stamp, status="succeeded", mode="demo_seed",
             result_json=json.dumps({"provenance": "Deterministic demo topic assignments; no model was called."}), owner_user_id=owner_id)
         session.add(analysis); session.flush()
-        item_specs = _item_specs(today)
         for index, item in enumerate(items[:42]):
             topic = topic_by_name[item_specs[index]["topic"]]
             session.add(ItemInsightRecord(item_id=item.id, analysis_run_id=analysis.id, category="reference",
@@ -261,7 +285,7 @@ def load(owner_id: int, *, refresh: bool = False) -> dict:
             "mode": "fallback_no_api_call", "inbox_fingerprint": __import__("app.database", fromlist=["compute_inbox_fingerprint"]).compute_inbox_fingerprint(session),
         })
         tasks = []
-        for index, (text, offset, priority, status) in enumerate(_task_specs(today)):
+        for index, (text, offset, priority, status) in _sized_tasks(today, lite):
             due = (today + timedelta(days=offset)).isoformat() if offset is not None else None
             task = TaskRecord(text=text, priority=priority, timing_text=(due if due else None), ai_timing_text=None,
                 timing_confirmed=1 if due else 0, due_on=due, due_confidence="high" if due else None,
@@ -271,11 +295,11 @@ def load(owner_id: int, *, refresh: bool = False) -> dict:
         session.flush()
         for index, task in enumerate(tasks): session.add(TaskSourceItemRecord(task_id=task.id, item_id=items[index % len(items)].id))
         relations = []
-        for index in range(15):
+        for index in range(min(15, len(items) - 1) if not lite else 8):
             relation = ItemRelationRecord(item_id_a=items[index].id, item_id_b=items[(index + 1) % len(items)].id, relation_type="related", score="0.91", created_at=stamp, dismissed=0)
             session.add(relation); relations.append(relation)
         focus = []
-        for index, minutes in enumerate((25, 40, 30, 50, 35, 25, 45)):
+        for index, minutes in enumerate((25, 40, 30, 50, 35, 25, 45)[: 4 if lite else 7]):
             completed = (now - timedelta(hours=index + 1)).astimezone(timezone.utc).isoformat()
             row = FocusSessionRecord(owner_user_id=owner_id, task_id=tasks[index].id, planned_duration_seconds=minutes * 60,
                 elapsed_seconds=minutes * 60, status="completed", segment_started_at=None, created_at=completed, completed_at=completed)

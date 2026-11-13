@@ -306,13 +306,6 @@ html[data-workspace-theme="cosmic"] .orb.o3 {
   text-shadow: 0 0 12px rgba(253, 230, 138, 0.75);
 }
 
-html[data-workspace-theme="cosmic"] #homeDate::after {
-  content: "  ✦ ✧";
-  color: #d6ccff;
-  margin-left: 6px;
-  opacity: 0.88;
-}
-
 /* Intro banner moment when activating Cosmic Stardust */
 .cosmic-intro-toast {
   background: linear-gradient(135deg, rgba(16, 24, 58, 0.96), rgba(35, 26, 74, 0.96)) !important;
@@ -321,51 +314,7 @@ html[data-workspace-theme="cosmic"] #homeDate::after {
 }
 
 /* Sidebar cosmic glow & subtle stars */
-html[data-workspace-theme="cosmic"] .sidebar {
-  background-color: rgba(7, 12, 30, 0.84);
-  background-image:
-    radial-gradient(circle at 22% 14%, rgba(255, 255, 255, 0.12) 0 1px, transparent 1.4px),
-    radial-gradient(circle at 76% 32%, rgba(197, 182, 255, 0.22) 0 1.2px, transparent 1.6px),
-    radial-gradient(circle at 38% 72%, rgba(125, 226, 244, 0.18) 0 1px, transparent 1.4px),
-    radial-gradient(circle at 82% 84%, rgba(255, 255, 255, 0.14) 0 1px, transparent 1.4px),
-    linear-gradient(180deg, rgba(22, 31, 68, 0.42), rgba(7, 11, 28, 0.5));
-  border-color: rgba(182, 192, 252, 0.22);
-  box-shadow:
-    inset 0 1px 0 rgba(228, 225, 255, 0.1),
-    0 20px 54px -20px rgba(0, 0, 0, 0.85),
-    0 0 42px -18px rgba(147, 126, 249, 0.45);
-}
-html[data-workspace-theme="cosmic"] .nav-indicator {
-  background: linear-gradient(115deg, rgba(147, 126, 249, 0.28), rgba(125, 226, 244, 0.14));
-  box-shadow:
-    inset 0 0 0 1px rgba(203, 189, 255, 0.34),
-    0 0 24px -5px rgba(147, 126, 249, 0.65);
-}
-html[data-workspace-theme="cosmic"] .nav a.is-active {
-  color: #f6f3ff;
-  background: linear-gradient(105deg, rgba(147, 126, 249, 0.24), rgba(88, 134, 214, 0.16));
-  box-shadow: inset 0 0 0 1px rgba(197, 182, 255, 0.28), 0 0 22px -6px rgba(147, 126, 249, 0.55);
-}
-html[data-workspace-theme="cosmic"] .nav a.is-active::after {
-  content: "✦";
-  margin-left: auto;
-  font-size: 9px;
-  color: #d6c8ff;
-  opacity: 0.9;
-  text-shadow: 0 0 8px rgba(197, 182, 255, 0.8);
-}
-
 /* Home cards, stats, calendar celestial details */
-html[data-workspace-theme="cosmic"] .home-header h1 {
-  color: #f5f6ff;
-  text-shadow: 0 0 32px rgba(167, 139, 250, 0.22);
-}
-html[data-workspace-theme="cosmic"] #homeName {
-  background: linear-gradient(95deg, #f3f0ff 0%, #cfc1ff 55%, #8ee8f8 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
 html[data-workspace-theme="cosmic"] :is(.home-card, .home-stat, .panel, .set-card, .cluster, .ins-card, .insight, .source) {
   background-color: rgba(13, 21, 46, 0.78);
   background-image: linear-gradient(160deg, rgba(38, 49, 98, 0.22), rgba(9, 14, 34, 0.16) 65%);
@@ -834,27 +783,6 @@ html[data-workspace-theme="cutie"] .scroll-progress {
 }
 
 /* Sidebar & Nav Pills in Cutie Patootie */
-html[data-workspace-theme="cutie"] .sidebar {
-  background: linear-gradient(180deg, rgba(255, 250, 253, 0.94), rgba(251, 244, 255, 0.92));
-  border-color: rgba(198, 138, 182, 0.25);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.9), 0 16px 38px -20px rgba(176, 108, 158, 0.28);
-}
-html[data-workspace-theme="cutie"] .nav-indicator {
-  background: linear-gradient(120deg, #ffeaf3, #eee5ff);
-  box-shadow: 0 6px 16px -8px rgba(182, 102, 178, 0.42), inset 0 0 0 1px rgba(216, 130, 184, 0.3);
-}
-html[data-workspace-theme="cutie"] .nav a.is-active {
-  background: linear-gradient(110deg, #ffe6f2, #ede3ff 62%, #e3f5fc);
-  color: #4f2f60;
-  box-shadow: inset 0 0 0 1px rgba(208, 136, 188, 0.32), 0 6px 14px -8px rgba(184, 114, 172, 0.35);
-}
-html[data-workspace-theme="cutie"] .avatar {
-  background: linear-gradient(135deg, #f48fb1, #a678d6 55%, #6ecde0);
-}
-html[data-workspace-theme="cutie"] .account-chip {
-  box-shadow: 0 0 0 2px #fff7fb, 0 0 0 3px rgba(228, 136, 186, 0.48);
-}
-
 /* Companion Asset Containers (Teddy, Doraemon Slot, Shinchan Slot) */
 .cutie-companion {
   display: inline-flex;
@@ -969,13 +897,6 @@ html[data-workspace-theme="cutie"] .account-chip {
 }
 
 /* Home, Cards, Stats & Calendar in Cutie Patootie */
-html[data-workspace-theme="cutie"] .home-header h1 { color: #43284b; }
-html[data-workspace-theme="cutie"] #homeName {
-  background: linear-gradient(95deg, #b84a89, #8d55ba 55%, #419cb8);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
 html[data-workspace-theme="cutie"] :is(.home-card, .home-stat, .panel, .set-card, .cluster, .ins-card, .insight, .source, .task, .focus-card, .note, .composer) {
   background-color: rgba(255, 252, 254, 0.94) !important;
   border-color: rgba(196, 138, 178, 0.22) !important;
@@ -1399,3 +1320,657 @@ html[data-workspace-theme="cutie"] .bp-empty-ic svg { stroke: #b84a89; }
     display: none !important;
   }
 }
+
+/* ==========================================================================
+   3. CALM & READABLE PASS — Cosmic Stardust and Cutie Patootie
+   One accent colour per theme, solid panels behind every piece of text,
+   and a much quieter backdrop. Text colours pass WCAG AA (4.5:1) on their panels.
+   Loaded last on purpose: it overrides the busier rules above.
+   ========================================================================== */
+
+/* ---------- Cosmic Stardust: calm midnight, one periwinkle accent ---------- */
+html[data-workspace-theme="cosmic"] {
+  --bg: #0a0e1a;
+  --surface: rgba(18, 24, 41, 0.95);
+  --surface-2: rgba(150, 165, 215, 0.08);
+  --raise: rgba(150, 165, 215, 0.14);
+  --glass: rgba(12, 17, 31, 0.92);
+  --glass-strong: rgba(12, 17, 31, 0.98);
+  --border: rgba(160, 174, 220, 0.16);
+  --border-strong: rgba(170, 184, 230, 0.28);
+  --hover-border: rgba(169, 180, 255, 0.45);
+  --ink: #edf0fa;
+  --muted: #aeb7d0;
+  --accent: #a9b4ff;
+  --accent-2: #8fd0e3;
+  --accent-strong: #7f8af0;
+  --accent-soft: rgba(127, 138, 240, 0.16);
+  --ok: #7fd8c4;
+  --danger: #ff9db3;
+  --warn-bg: rgba(255, 217, 160, 0.12);
+  --warn-ink: #ffd9a0;
+  --medium: #ffd9a0;
+  --shadow-sm: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 10px 28px -18px rgba(0, 0, 0, 0.7);
+  --shadow-md: 0 24px 56px -26px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(170, 184, 230, 0.1);
+  --shiny-fill: #121829;
+  --ticker-bg: rgba(12, 17, 31, 0.88);
+  --shimmer-a: #b9c1ff;
+  --shimmer-m: #eef0ff;
+  --shimmer-b: #9ad5e6;
+  --btn-bg: #5964d8;
+  --btn-ink: #ffffff;
+  --spot: rgba(169, 180, 255, 0.05);
+  scrollbar-color: rgba(150, 165, 215, 0.35) transparent;
+}
+html[data-workspace-theme="cosmic"] body {
+  background-color: #0a0e1a;
+  background-image:
+    radial-gradient(ellipse 80% 55% at 15% -10%, rgba(80, 92, 200, 0.18), transparent 60%),
+    linear-gradient(180deg, #0a0e1a 0%, #0b1020 60%, #0c1224 100%);
+}
+/* Backdrop: a few faint stars, no shooting stars, no constellation lines */
+html[data-workspace-theme="cosmic"] .orbs { opacity: 0.35; }
+html[data-workspace-theme="cosmic"] .cosmic-nebula { opacity: 0.3; }
+/* Constellations: three small shapes in the corners. Hairline links draw in once, stars twinkle slowly. */
+html[data-workspace-theme="cosmic"] .cosmic-shooting-star { display: none; }
+html[data-workspace-theme="cosmic"] #view-capture .hero-aurora { opacity: 0.35; }
+
+/* Panels: solid, flat, readable */
+html[data-workspace-theme="cosmic"] :is(.home-card, .home-stat, .panel, .set-card, .cluster, .ins-card, .insight, .source, .home-insight-card, .home-quick-card, .parking-card) {
+  background-color: #121829;
+  background-image: none;
+  border-color: var(--border);
+  box-shadow: var(--shadow-sm);
+}
+html[data-workspace-theme="cosmic"] .focus-capsule-card {
+  background-color: #121829;
+  background-image: none;
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-sm);
+}
+html[data-workspace-theme="cosmic"] .cosmic-capsule-stars { display: none; }
+/* Navigation: a quiet highlight, no glow, no star */
+/* Calendar: one hue that gets stronger with more tasks */
+html[data-workspace-theme="cosmic"] .home-cal-day.is-today:not(.is-selected) {
+  outline: 1.5px solid #a9b4ff;
+  box-shadow: none;
+  background: rgba(127, 138, 240, 0.14) !important;
+}
+html[data-workspace-theme="cosmic"] .home-cal-day.is-selected {
+  outline-color: #a9b4ff !important;
+  box-shadow: inset 0 0 0 2px rgba(169, 180, 255, 0.4) !important;
+}
+html[data-workspace-theme="cosmic"] .home-cal-day.heat-1 { background: rgba(127, 138, 240, 0.12) !important; color: var(--ink) !important; }
+html[data-workspace-theme="cosmic"] .home-cal-day.heat-2 { background: rgba(127, 138, 240, 0.22) !important; color: var(--ink) !important; }
+html[data-workspace-theme="cosmic"] .home-cal-day.heat-3 { background: rgba(127, 138, 240, 0.34) !important; color: var(--ink) !important; }
+html[data-workspace-theme="cosmic"] .home-cal-day.heat-4 { background: rgba(127, 138, 240, 0.5) !important; color: #ffffff !important; }
+html[data-workspace-theme="cosmic"] .home-cal-day i { color: var(--warn-ink); text-shadow: none; }
+html[data-workspace-theme="cosmic"] .home-topic-dot { background: var(--accent); box-shadow: none; }
+html[data-workspace-theme="cosmic"] :is(.home-small-link, .home-insight-source, .home-stat-foot i) { color: var(--accent); }
+
+/* Primary buttons: solid periwinkle with white text (5:1) */
+html[data-workspace-theme="cosmic"] :is(.btn.primary, .btn-primary, .home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta) {
+  background: #5964d8;
+  color: #ffffff;
+  box-shadow: 0 8px 20px -12px rgba(89, 100, 216, 0.7);
+}
+html[data-workspace-theme="cosmic"] :is(.btn.primary, .btn-primary, .home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta):hover:not(:disabled) {
+  background: #4f5ac8;
+}
+
+/* ---------- Cutie Patootie: warm paper, one rose accent ---------- */
+html[data-workspace-theme="cutie"] {
+  --bg: #fbf7f9;
+  --surface: rgba(255, 255, 255, 0.97);
+  --surface-2: rgba(244, 232, 238, 0.55);
+  --raise: #ffffff;
+  --glass: rgba(255, 255, 255, 0.92);
+  --glass-strong: rgba(255, 255, 255, 0.99);
+  --border: rgba(104, 76, 96, 0.14);
+  --border-strong: rgba(104, 76, 96, 0.24);
+  --hover-border: rgba(168, 70, 122, 0.4);
+  --ink: #2a1f2e;
+  --muted: #655868;
+  --accent: #a8467a;
+  --accent-2: #4f7ea0;
+  --accent-strong: #9c3f70;
+  --accent-soft: rgba(168, 70, 122, 0.1);
+  --ok: #2f7d68;
+  --danger: #b4325a;
+  --warn-bg: #fff4d6;
+  --warn-ink: #8a5a00;
+  --medium: #8a5a00;
+  --shadow-sm: 0 1px 2px rgba(60, 35, 55, 0.05), 0 10px 24px -16px rgba(90, 50, 80, 0.18);
+  --shadow-md: 0 18px 40px -20px rgba(90, 50, 80, 0.22), 0 0 0 1px rgba(104, 76, 96, 0.06);
+  --shiny-fill: #fffafc;
+  --ticker-bg: rgba(255, 255, 255, 0.9);
+  --shimmer-a: #a8467a;
+  --shimmer-m: #7c3f86;
+  --shimmer-b: #a8467a;
+  --btn-bg: #a8467a;
+  --btn-ink: #ffffff;
+  --btn-shadow: 0 8px 18px -10px rgba(168, 70, 122, 0.5);
+  --radius: 20px;
+  --ring: rgba(168, 70, 122, 0.35);
+  scrollbar-color: rgba(168, 70, 122, 0.3) transparent;
+}
+html[data-workspace-theme="cutie"] body {
+  background-color: #fbf7f9;
+  background-image:
+    radial-gradient(ellipse 70% 40% at 90% -5%, rgba(246, 214, 228, 0.45), transparent 60%),
+    linear-gradient(180deg, #fbf7f9 0%, #faf6f8 100%);
+}
+/* Backdrop: no clouds, no sparkles, barely-there blush */
+html[data-workspace-theme="cutie"] .cutie-cloud,
+html[data-workspace-theme="cutie"] .cutie-pastel-sparkles { display: none; }
+html[data-workspace-theme="cutie"] .orbs { opacity: 0.4; }
+html[data-workspace-theme="cutie"] .orb.o1 { background: rgba(246, 200, 222, 0.35); }
+html[data-workspace-theme="cutie"] .orb.o2 { background: rgba(226, 214, 240, 0.3); }
+html[data-workspace-theme="cutie"] .orb.o3 { background: rgba(250, 225, 210, 0.3); }
+html[data-workspace-theme="cutie"] #view-capture .hero-aurora { opacity: 0.35; }
+
+/* Panels: white, with the same soft border everywhere (no per-card tints) */
+html[data-workspace-theme="cutie"] :is(.home-card, .home-stat, .panel, .set-card, .cluster, .ins-card, .insight, .source, .task, .focus-card, .note, .composer, .home-quick-card, .home-calendar-card, .home-topics-card, .home-insight-card, .parking-card, .focus-capsule-card) {
+  background-color: #ffffff !important;
+  background-image: none !important;
+  border-color: var(--border) !important;
+  border-radius: 20px;
+  box-shadow: var(--shadow-sm);
+}
+html[data-workspace-theme="cutie"] .home-stat:hover { border-color: var(--hover-border) !important; transform: none; }
+html[data-workspace-theme="cutie"] :is(.home-card-icon, .home-spark, .home-recent-type) {
+  background: #f7ebf1;
+  color: #9c3f70;
+}
+html[data-workspace-theme="cutie"] :is(.home-small-link, .home-insight-source, .home-stat-foot i) { color: #9c3f70; }
+html[data-workspace-theme="cutie"] .home-small-link:hover,
+html[data-workspace-theme="cutie"] .home-task-copy > a.home-task-title:hover { color: #7c2f58; }
+html[data-workspace-theme="cutie"] .home-topic-dot { background: #c58aa9; box-shadow: none; }
+
+/* Navigation, avatar, progress: rose and plum only */
+html[data-workspace-theme="cutie"] .scroll-progress { background: linear-gradient(90deg, #b24d82, #7c3f86); }
+
+/* Calendar: one rose hue that gets stronger with more tasks */
+html[data-workspace-theme="cutie"] .home-view button.home-cal-day.is-today:not(.is-selected) {
+  outline: 2px solid #a8467a !important;
+  background: rgba(168, 70, 122, 0.1) !important;
+}
+html[data-workspace-theme="cutie"] .home-view button.home-cal-day.is-selected {
+  outline: 2px solid #7c3f86 !important;
+  box-shadow: inset 0 0 0 2px rgba(124, 63, 134, 0.22) !important;
+  background: rgba(124, 63, 134, 0.1) !important;
+}
+html[data-workspace-theme="cutie"] .home-view button.home-cal-day.heat-1 { background: rgba(168, 70, 122, 0.09) !important; }
+html[data-workspace-theme="cutie"] .home-view button.home-cal-day.heat-2 { background: rgba(168, 70, 122, 0.16) !important; }
+html[data-workspace-theme="cutie"] .home-view button.home-cal-day.heat-3 { background: rgba(168, 70, 122, 0.26) !important; }
+html[data-workspace-theme="cutie"] .home-view button.home-cal-day.heat-4 { background: rgba(168, 70, 122, 0.38) !important; color: var(--ink) !important; }
+html[data-workspace-theme="cutie"] .home-cal-day i { color: #a8467a; }
+
+/* Buttons: solid rose with white text (5.5:1) */
+html[data-workspace-theme="cutie"] :is(.btn.primary, .btn-primary, .home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta, .bulk-bar button[data-bulk="complete"]) {
+  background: linear-gradient(135deg, #b24d82, #9c3f70);
+  color: #ffffff;
+  box-shadow: var(--btn-shadow);
+}
+html[data-workspace-theme="cutie"] :is(.btn.primary, .btn-primary, .home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta, .bulk-bar button[data-bulk="complete"]):hover:not(:disabled) {
+  background: linear-gradient(135deg, #a8467a, #8a3763);
+}
+html[data-workspace-theme="cutie"] button.btn-shiny::before {
+  background: conic-gradient(from var(--shiny-a), #b24d82, #7c3f86, #b24d82) !important;
+}
+html[data-workspace-theme="cutie"] button.btn-shiny { background: #fffafc; color: #6d2f52; }
+
+/* Small labels: never below 10.5px in these two themes */
+html[data-workspace-theme="cosmic"] :is(.home-task-status, .home-task-priority),
+html[data-workspace-theme="cutie"] :is(.home-task-status, .home-task-priority) {
+  font-size: 10.5px;
+  letter-spacing: 0.03em;
+}
+
+/* ---------- Ask page polish (both themes) ---------- */
+/* No tinted rectangle behind the conversation: it left a visible edge and a pale strip under the composer */
+html[data-workspace-theme="cosmic"] #view-ask .ask-main,
+html[data-workspace-theme="cutie"] #view-ask .ask-main { background: none; }
+html[data-workspace-theme="cosmic"] .ask-dock,
+html[data-workspace-theme="cutie"] .ask-dock,
+html[data-workspace-theme="cosmic"][data-view="ask"] .ask-dock,
+html[data-workspace-theme="cutie"][data-view="ask"] .ask-dock { padding: 18px 0 8px; }
+html[data-workspace-theme="cosmic"] .ask-foot,
+html[data-workspace-theme="cutie"] .ask-foot { margin-top: 8px; }
+
+/* "Search chats": one clean field, not a white pill inside a grey box */
+html[data-workspace-theme="cosmic"] .ask-side-search,
+html[data-workspace-theme="cutie"] .ask-side-search {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: none;
+}
+html[data-workspace-theme="cosmic"] .ask-side-search:focus-within,
+html[data-workspace-theme="cutie"] .ask-side-search:focus-within {
+  background: var(--surface);
+  border-color: var(--hover-border);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+html[data-workspace-theme="cosmic"] .ask-side-search input,
+html[data-workspace-theme="cutie"] .ask-side-search input {
+  background: transparent !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+}
+
+/* Conversation: same single accent, flat bubbles */
+html[data-workspace-theme="cutie"] .ask-orb {
+  background: #f8e9f0;
+  border: 1px solid rgba(168, 70, 122, 0.25);
+  box-shadow: none;
+}
+html[data-workspace-theme="cutie"] .ask-name { background-image: linear-gradient(90deg, #a8467a, #7c3f86) !important; }
+html[data-workspace-theme="cutie"] .chat-turn .chat-you {
+  background: #f8e9f0 !important;
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px rgba(168, 70, 122, 0.2);
+}
+html[data-workspace-theme="cutie"] .chat-turn .answer-text {
+  background: #ffffff;
+  border: 1px solid var(--border);
+}
+html[data-workspace-theme="cosmic"] .ask-orb {
+  background: rgba(127, 138, 240, 0.18);
+  border: 1px solid rgba(169, 180, 255, 0.35);
+  box-shadow: none;
+}
+html[data-workspace-theme="cosmic"] .chat-turn .chat-you {
+  background: rgba(127, 138, 240, 0.18);
+  box-shadow: inset 0 0 0 1px rgba(169, 180, 255, 0.26);
+}
+html[data-workspace-theme="cosmic"] .chat-turn .answer-text { border-left: 2px solid rgba(169, 180, 255, 0.35); }
+
+/* ---------- Make the single accent win over the generic button and tint rules ---------- */
+html[data-workspace-theme="cutie"] :is(.btn.primary, .btn-primary, .home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta, .bulk-bar button[data-bulk="complete"], #homeCaptureButton, .home-quick-card button[type="submit"]) {
+  background: linear-gradient(135deg, #b24d82, #9c3f70) !important;
+  color: #ffffff !important;
+}
+html[data-workspace-theme="cutie"] :is(.btn.primary, .btn-primary, .home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta, .bulk-bar button[data-bulk="complete"], #homeCaptureButton, .home-quick-card button[type="submit"]):hover:not(:disabled) {
+  background: linear-gradient(135deg, #a8467a, #8a3763) !important;
+}
+html[data-workspace-theme="cosmic"] :is(.btn.primary, .btn-primary, .home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta, #homeCaptureButton, .home-quick-card button[type="submit"]) {
+  background: #5964d8 !important;
+  color: #ffffff !important;
+}
+html[data-workspace-theme="cosmic"] :is(.btn.primary, .btn-primary, .home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta, #homeCaptureButton, .home-quick-card button[type="submit"]):hover:not(:disabled) {
+  background: #4f5ac8 !important;
+}
+
+/* Stat tiles: same white panel, no pink / lavender / mint wash */
+html[data-workspace-theme="cutie"] .home-stat:nth-child(n),
+html[data-workspace-theme="cutie"] .home-card:nth-child(n) {
+  background-image: none !important;
+  background-color: #ffffff !important;
+}
+
+/* Icon tiles: one hue per theme instead of violet, sky and pink */
+html[data-workspace-theme="cutie"] .home-view :is(.hue-violet, .hue-sky, .hue-pink, .hue-green, .hue-amber, .hue-mint) { --hc: #9c3f70; }
+html[data-workspace-theme="cosmic"] .home-view :is(.hue-violet, .hue-sky, .hue-pink, .hue-green, .hue-amber, .hue-mint) { --hc: #a9b4ff; }
+
+/* Focus ring: one accent, not violet to cyan */
+html[data-workspace-theme="cutie"] #focusRingGrad stop { stop-color: #b24d82 !important; }
+html[data-workspace-theme="cutie"] #focusRingGrad stop:last-child { stop-color: #7c3f86 !important; }
+html[data-workspace-theme="cosmic"] #focusRingGrad stop { stop-color: #a9b4ff !important; }
+html[data-workspace-theme="cosmic"] #focusRingGrad stop:last-child { stop-color: #7f8af0 !important; }
+
+/* ---------- Row controls: quiet "Focus" buttons and outlined task dots ---------- */
+html[data-workspace-theme="cutie"] .focus-this-task {
+  background: #f8e9f0 !important;
+  color: #6d2f52 !important;
+  box-shadow: inset 0 0 0 1px rgba(168, 70, 122, 0.25) !important;
+}
+html[data-workspace-theme="cutie"] .focus-this-task:hover:not(:disabled) { background: #f3dbe7 !important; }
+html[data-workspace-theme="cosmic"] .focus-this-task {
+  background: rgba(127, 138, 240, 0.16) !important;
+  color: #e3e7ff !important;
+  box-shadow: inset 0 0 0 1px rgba(169, 180, 255, 0.28) !important;
+}
+html[data-workspace-theme="cosmic"] .focus-this-task:hover:not(:disabled) { background: rgba(127, 138, 240, 0.26) !important; }
+html[data-workspace-theme="cutie"] .home-view button.home-task-mark {
+  background: transparent !important;
+  border: 1.5px solid #a8467a !important;
+  box-shadow: none !important;
+}
+html[data-workspace-theme="cutie"] .home-view button.home-task-mark.is-checked,
+html[data-workspace-theme="cutie"] .home-view button.home-task-mark:hover { background: #a8467a !important; }
+html[data-workspace-theme="cosmic"] .home-view button.home-task-mark {
+  background: transparent !important;
+  border: 1.5px solid #a9b4ff !important;
+  box-shadow: none !important;
+}
+html[data-workspace-theme="cosmic"] .home-view button.home-task-mark.is-checked,
+html[data-workspace-theme="cosmic"] .home-view button.home-task-mark:hover { background: #a9b4ff !important; }
+
+/* ---------- Highlighted word in page titles: same accent, no rainbow ---------- */
+html[data-workspace-theme="cutie"] :is(h1, h2) .shimmer,
+html[data-workspace-theme="cutie"] .shimmer {
+  background-image: linear-gradient(100deg, #7c3f86 0%, #a8467a 45%, #d46a92 100%) !important;
+  background-size: 100% 100% !important;
+  animation: none !important;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+html[data-workspace-theme="cosmic"] :is(h1, h2) .shimmer,
+html[data-workspace-theme="cosmic"] .shimmer {
+  background-image: linear-gradient(100deg, #aab4ff 0%, #c4b8ff 50%, #a3d6ee 100%) !important;
+  background-size: 100% 100% !important;
+  animation: none !important;
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+/* Capture page: no coloured glow behind the headline in these two themes */
+html[data-workspace-theme="cosmic"] #view-capture .hero-aurora,
+html[data-workspace-theme="cutie"] #view-capture .hero-aurora { display: none; }
+
+/* Cosmic backdrop: only a soft blue haze, no pink or brown glow */
+html[data-workspace-theme="cosmic"] .orbs { display: none; }
+html[data-workspace-theme="cosmic"] .cosmic-nebula { opacity: 0.7; }
+html[data-workspace-theme="cosmic"] .cosmic-nebula-1 {
+  background:
+    radial-gradient(ellipse 46% 34% at 24% 28%, rgba(90, 110, 220, 0.12), transparent 68%),
+    radial-gradient(ellipse 38% 30% at 76% 68%, rgba(70, 150, 200, 0.08), transparent 68%);
+}
+html[data-workspace-theme="cosmic"] .cosmic-nebula-2 {
+  background:
+    radial-gradient(ellipse 40% 28% at 72% 18%, rgba(110, 125, 230, 0.1), transparent 70%),
+    radial-gradient(ellipse 42% 32% at 32% 82%, rgba(80, 100, 210, 0.09), transparent 72%);
+}
+
+/* ---------- No box inside a box: fields that sit in a bar or composer are flat ---------- */
+html[data-workspace-theme="cosmic"] :is(#itemSearch, .searchbar input, #noteTitle, .note-title-input, #noteText, .composer textarea, #askQuestion, .ask-composer textarea, .ask-composer input, #copText, .cop-form input),
+html[data-workspace-theme="cutie"] :is(#itemSearch, .searchbar input, #noteTitle, .note-title-input, #noteText, .composer textarea, #askQuestion, .ask-composer textarea, .ask-composer input, #copText, .cop-form input) {
+  background: transparent !important;
+  border-radius: 0;
+  box-shadow: none;
+}
+html[data-workspace-theme="cosmic"] :is(#itemSearch, .searchbar input, #noteTitle, #noteText, #askQuestion, #copText):focus,
+html[data-workspace-theme="cutie"] :is(#itemSearch, .searchbar input, #noteTitle, #noteText, #askQuestion, #copText):focus {
+  box-shadow: none;
+  outline: none;
+}
+
+/* Cosmic cards that hold your own text are solid, so no star or line shows through them */
+html[data-workspace-theme="cosmic"] :is(.note, .note.note-tile, .task, .focus-card, .composer, .empty-card) {
+  background-color: #121829;
+  background-image: none;
+  border-color: var(--border);
+}
+
+/* ---------- Ask composer looks like the Library search bar; no panel behind it ---------- */
+html[data-workspace-theme="cosmic"] .ask-dock,
+html[data-workspace-theme="cutie"] .ask-dock,
+html[data-workspace-theme="cosmic"][data-view="ask"] .ask-dock,
+html[data-workspace-theme="cutie"][data-view="ask"] .ask-dock { background: none; }
+html[data-workspace-theme="cosmic"] .ask-composer {
+  background: rgba(12, 17, 31, 0.92);
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  box-shadow: none;
+}
+html[data-workspace-theme="cutie"] .ask-composer {
+  background: #ffffff;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  box-shadow: var(--shadow-sm);
+}
+html[data-workspace-theme="cosmic"] .ask-composer:focus-within,
+html[data-workspace-theme="cutie"] .ask-composer:focus-within {
+  border-color: var(--hover-border);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* The soft purple / pink glow that appears behind each page title: off in these two themes */
+html[data-workspace-theme="cosmic"] .view.enter::before,
+html[data-workspace-theme="cosmic"] .view.enter::after,
+html[data-workspace-theme="cutie"] .view.enter::before,
+html[data-workspace-theme="cutie"] .view.enter::after { display: none; }
+
+/* Focus capsule "Start": same solid accent as the other primary buttons (white text 5:1) */
+html[data-workspace-theme="cosmic"] :is(#focusStart, .focus-capsule-card .home-capture-cta) {
+  background: #5964d8 !important;
+  color: #ffffff !important;
+}
+html[data-workspace-theme="cutie"] :is(#focusStart, .focus-capsule-card .home-capture-cta) {
+  background: linear-gradient(135deg, #b24d82, #9c3f70) !important;
+  color: #ffffff !important;
+}
+
+/* Focus length picker in Cutie: dark text on the light pill (it was white on white) */
+html[data-workspace-theme="cutie"] #focusPresets button { color: var(--muted) !important; }
+html[data-workspace-theme="cutie"] #focusPresets button.is-on { color: var(--ink) !important; }
+html[data-workspace-theme="cutie"] #focusPresets button:hover:not(.is-on) { color: var(--ink) !important; }
+html[data-workspace-theme="cutie"] #focusPresets::before { box-shadow: 0 1px 3px rgba(60, 35, 55, 0.14), inset 0 0 0 1px rgba(168, 70, 122, 0.18); }
+
+/* ---------- Cutie: one small cluster of cute clouds beside the Capture headline (Capture page only, still) ---------- */
+html[data-workspace-theme="cutie"] .cutie-clouds {
+  display: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+html[data-workspace-theme="cutie"][data-view="capture"] .cutie-clouds { display: block; }
+html[data-workspace-theme="cutie"] .cutie-clouds .cl-eye { fill: #4a3550; }
+html[data-workspace-theme="cutie"] .cutie-clouds .cl-shine { fill: #ffffff; }
+html[data-workspace-theme="cutie"] .cutie-clouds .cl-face { fill: none; stroke: #4a3550; stroke-width: 1.5; stroke-linecap: round; }
+html[data-workspace-theme="cutie"] .cutie-clouds .cl-blush { fill: #f2a0bd; opacity: 0.55; }
+html[data-workspace-theme="cutie"] .cutie-clouds .cl-heart { fill: #e58aaf; opacity: 0.9; }
+html[data-workspace-theme="cutie"] .cutie-clouds .cl-sparkle { fill: #d8c4f2; opacity: 0.95; }
+
+/* ---------- Cosmic: one shooting star every 6.5 s, left to right, always the same spot (Capture page only) ---------- */
+html[data-workspace-theme="cosmic"] .cosmic-meteor { display: none; }
+html[data-workspace-theme="cosmic"][data-view="capture"] .cosmic-meteor {
+  display: block;
+  position: absolute;
+  left: var(--sx, 83%);
+  top: var(--sy, 26%);
+  width: 0;
+  height: 0;
+  opacity: 0;
+  pointer-events: none;
+  animation: ccMeteor 6.5s linear -3.2s infinite;
+}
+/* The head is the element itself; a long, tapered tail trails behind it. */
+html[data-workspace-theme="cosmic"][data-view="capture"] .cosmic-meteor::before {
+  content: "";
+  position: absolute;
+  right: 0;
+  top: -1.5px;
+  width: 220px;
+  height: 3px;
+  background: linear-gradient(90deg, transparent 0%, rgba(169, 180, 255, 0.22) 35%, rgba(214, 222, 255, 0.7) 80%, #ffffff 100%);
+  clip-path: polygon(0 50%, 100% 0, 100% 100%);
+  filter: drop-shadow(0 0 4px rgba(169, 180, 255, 0.7));
+  transform-origin: 100% 50%;
+  transform: rotate(var(--ang, 15deg));
+}
+/* a small bright glow at the head */
+html[data-workspace-theme="cosmic"][data-view="capture"] .cosmic-meteor::after {
+  content: "";
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 0 8px 2px rgba(190, 200, 255, 0.75);
+}
+@keyframes ccMeteor {
+  0%, 70% { opacity: 0; transform: translate3d(0, 0, 0); }
+  73% { opacity: 1; transform: translate3d(calc(var(--dx, 600px) * 0.06), calc(var(--dy, 240px) * 0.06), 0); }
+  96% { opacity: 0.9; transform: translate3d(calc(var(--dx, 600px) * 0.9), calc(var(--dy, 240px) * 0.9), 0); }
+  100% { opacity: 0; transform: translate3d(var(--dx, 600px), var(--dy, 240px), 0); }
+}
+
+/* Clouds and the shooting star stay with the top of the front page: gone once you scroll */
+html[data-workspace-theme="cutie"] .cutie-clouds { transition: opacity 0.25s ease; }
+html.decor-scrolled[data-workspace-theme="cutie"] .cutie-clouds { opacity: 0; }
+html.decor-scrolled[data-workspace-theme="cosmic"] .cosmic-meteor { visibility: hidden; }
+
+/* ---------- Calm and cheap: the Cosmic backdrop no longer animates or blends (less GPU work, steadier scrolling) ---------- */
+html[data-workspace-theme="cosmic"] .cosmic-nebula { animation: none; mix-blend-mode: normal; }
+
+/* ---------- Cosmic: stars that twinkle softly ---------- */
+/* Three star layers pulse at different speeds and phases, so some stars brighten while others dim:
+   the field shimmers like a real sky instead of looking like static dots. Opacity only: cheap to draw. */
+html[data-workspace-theme="cosmic"] .cosmic-stars-far { opacity: 0.45; animation: ccTwinkleA 9s ease-in-out infinite; will-change: opacity; }
+html[data-workspace-theme="cosmic"] .cosmic-stars-mid { opacity: 0.8; animation: ccTwinkleB 6s ease-in-out -2s infinite; will-change: opacity; }
+html[data-workspace-theme="cosmic"] .cosmic-stars-near { opacity: 0.9; animation: ccTwinkleC 4.4s ease-in-out -1s infinite; will-change: opacity; }
+@keyframes ccTwinkleA { 0%, 100% { opacity: 0.28; } 50% { opacity: 0.66; } }
+@keyframes ccTwinkleB { 0%, 100% { opacity: 0.35; } 40% { opacity: 0.95; } 70% { opacity: 0.55; } }
+@keyframes ccTwinkleC { 0%, 100% { opacity: 0.95; } 35% { opacity: 0.3; } 65% { opacity: 0.85; } }
+@media (prefers-reduced-motion: reduce) {
+  html[data-workspace-theme="cosmic"] :is(.cosmic-stars-far, .cosmic-stars-mid, .cosmic-stars-near) { animation: none; }
+}
+/* while the page is moving, the stars hold still so every frame goes to scrolling */
+html.is-scrolling[data-workspace-theme="cosmic"] :is(.cosmic-stars-far, .cosmic-stars-mid, .cosmic-stars-near) { animation-play-state: paused; }
+
+/* ======================================================================
+   Home, matched to the Classic design: a light from above, a glass composer sitting in a glow.
+   Cosmic gets a drifting nebula; Cutie gets a pink-peach glow with twinkling sparkles.
+   ====================================================================== */
+html[data-workspace-theme="cosmic"] #view-capture::before, html[data-workspace-theme="cutie"] #view-capture::before,
+html[data-workspace-theme="cosmic"] #view-capture::after, html[data-workspace-theme="cutie"] #view-capture::after {
+  content: ""; display: block; position: absolute; z-index: -1; pointer-events: none; border-radius: 0; filter: none; margin: 0; right: auto;
+  left: 50%; top: -150px; width: min(1560px, 100vw); height: 760px; translate: -50% 0;
+}
+/* ---- Cosmic: nebula ---- */
+html[data-workspace-theme="cosmic"] #view-capture::before {
+  background:
+    radial-gradient(ellipse 50% 44% at 50% 0%, rgba(108, 130, 255, 0.36), rgba(70, 118, 240, 0.12) 56%, transparent 80%),
+    radial-gradient(ellipse 30% 26% at 22% 54%, rgba(40, 200, 255, 0.14), transparent 70%),
+    radial-gradient(ellipse 30% 26% at 80% 44%, rgba(176, 100, 255, 0.16), transparent 70%);
+  animation: nebulaDrift 28s ease-in-out infinite alternate;
+}
+html[data-workspace-theme="cosmic"] #view-capture::after { display: none; }
+@keyframes nebulaDrift { from { transform: translate3d(-28px, 0, 0) scale(1); } to { transform: translate3d(28px, 10px, 0) scale(1.05); } }
+html[data-workspace-theme="cosmic"] #view-capture { position: relative; isolation: isolate; }
+html[data-workspace-theme="cosmic"] #view-capture .composer {
+  background: linear-gradient(180deg, rgba(140, 160, 255, 0.09), rgba(120, 140, 255, 0.025) 62%); border-color: rgba(170, 182, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 0 0 1px rgba(255, 255, 255, 0.03), 0 54px 110px -54px rgba(86, 112, 255, 0.72), 0 24px 44px -28px rgba(0, 0, 0, 0.7);
+}
+html[data-workspace-theme="cosmic"] #view-capture .composer:focus-within {
+  border-color: rgba(120, 220, 255, 0.5);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 0 0 1px rgba(120, 210, 255, 0.2), 0 54px 110px -48px rgba(70, 170, 255, 0.78), 0 24px 44px -28px rgba(0, 0, 0, 0.7);
+}
+/* ---- Cutie: pink-peach glow + sparkles ---- */
+html[data-workspace-theme="cutie"] #view-capture { position: relative; isolation: isolate; }
+html[data-workspace-theme="cutie"] #view-capture::before {
+  background:
+    radial-gradient(ellipse 50% 44% at 50% 0%, rgba(255, 150, 200, 0.42), rgba(255, 190, 150, 0.16) 56%, transparent 80%),
+    radial-gradient(ellipse 28% 24% at 20% 56%, rgba(150, 205, 255, 0.24), transparent 70%),
+    radial-gradient(ellipse 28% 24% at 82% 46%, rgba(255, 215, 150, 0.26), transparent 70%);
+}
+html[data-workspace-theme="cutie"] #view-capture::after {
+  background-image:
+    radial-gradient(circle at 14% 22%, #ff9fcb 0 2.4px, transparent 3.4px), radial-gradient(circle at 30% 12%, #ffd98a 0 2px, transparent 3px),
+    radial-gradient(circle at 70% 16%, #9fd0ff 0 2.4px, transparent 3.4px), radial-gradient(circle at 86% 28%, #ff9fcb 0 2px, transparent 3px),
+    radial-gradient(circle at 8% 40%, #c9b3ff 0 1.8px, transparent 2.8px), radial-gradient(circle at 93% 12%, #ffd98a 0 2.2px, transparent 3.2px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 45%, transparent 62%); mask-image: linear-gradient(to bottom, #000 0, #000 45%, transparent 62%);
+  animation: sparkle 3.6s ease-in-out infinite alternate;
+}
+@keyframes sparkle { from { opacity: 0.25; } to { opacity: 0.95; } }
+html[data-workspace-theme="cutie"] #view-capture .composer {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(255, 249, 252, 0.9)); border-color: rgba(255, 138, 190, 0.4);
+  box-shadow: inset 0 1px 0 #fff, 0 0 0 1px rgba(255, 138, 190, 0.1), 0 52px 96px -50px rgba(255, 110, 175, 0.55), 0 20px 36px -26px rgba(180, 70, 130, 0.25);
+}
+html[data-workspace-theme="cutie"] #view-capture .composer:focus-within {
+  border-color: rgba(255, 110, 175, 0.7); box-shadow: inset 0 1px 0 #fff, 0 0 0 3px rgba(255, 110, 175, 0.16), 0 52px 96px -46px rgba(255, 100, 170, 0.68), 0 20px 36px -26px rgba(180, 70, 130, 0.25);
+}
+@media (prefers-reduced-motion: reduce) { html[data-workspace-theme="cosmic"] #view-capture::before, html[data-workspace-theme="cutie"] #view-capture::after { animation: none; } }
+
+/* ======================================================================
+   Whole-site richness for Cosmic and Cutie (these sit on top of the earlier calm passes)
+   ====================================================================== */
+/* ---- Cosmic: deep space with colour in it, glass panels, a rim of light on the nav ---- */
+html[data-workspace-theme="cosmic"] body {
+  background-color: #060b1d;
+  background-image:
+    radial-gradient(ellipse 100% 70% at 50% -14%, rgba(98, 112, 255, 0.3), transparent 62%),
+    radial-gradient(ellipse 70% 56% at 0% 40%, rgba(34, 190, 255, 0.12), transparent 64%),
+    radial-gradient(ellipse 70% 56% at 104% 62%, rgba(170, 96, 255, 0.17), transparent 64%),
+    radial-gradient(ellipse 84% 60% at 50% 114%, rgba(70, 50, 170, 0.28), transparent 60%),
+    linear-gradient(180deg, #050a1a 0%, #070d24 58%, #0a1130 100%);
+  background-attachment: fixed;
+}
+html[data-workspace-theme="cosmic"] :is(.home-card, .home-stat, .panel, .set-card, .cluster, .ins-card, .insight, .source, .home-insight-card, .home-quick-card, .parking-card, .note, .task, .topic) {
+  background-color: #0e1426;
+  background-image: linear-gradient(180deg, rgba(150, 166, 255, 0.075), rgba(120, 140, 255, 0.015) 70%);
+  border-color: rgba(170, 182, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 18px 40px -26px rgba(60, 90, 255, 0.45), 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+html[data-workspace-theme="cosmic"] .nav { background: linear-gradient(180deg, rgba(150, 166, 255, 0.1), rgba(120, 140, 255, 0.03)); box-shadow: inset 0 0 0 1px rgba(170, 182, 255, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 16px 40px -18px rgba(70, 110, 255, 0.55); }
+html[data-workspace-theme="cosmic"] .nav-indicator { background: linear-gradient(180deg, rgba(130, 150, 255, 0.32), rgba(100, 120, 255, 0.14)); box-shadow: inset 0 0 0 1px rgba(150, 200, 255, 0.34), 0 8px 22px -10px rgba(90, 140, 255, 0.7); }
+/* ---- Cutie: a blush-and-sky mesh, white glass panels with a pink glow ---- */
+html[data-workspace-theme="cutie"] body {
+  background-color: #fff3f8;
+  background-image:
+    radial-gradient(ellipse 90% 56% at 50% -10%, rgba(255, 160, 205, 0.4), transparent 62%),
+    radial-gradient(ellipse 60% 50% at 0% 36%, rgba(190, 205, 255, 0.4), transparent 62%),
+    radial-gradient(ellipse 60% 50% at 104% 58%, rgba(255, 215, 170, 0.38), transparent 62%),
+    radial-gradient(ellipse 70% 50% at 50% 112%, rgba(255, 180, 215, 0.3), transparent 60%),
+    linear-gradient(180deg, #fff3f8 0%, #fff8f4 55%, #f6f1ff 100%);
+  background-attachment: fixed;
+}
+html[data-workspace-theme="cutie"] :is(.home-card, .home-stat, .panel, .set-card, .cluster, .ins-card, .insight, .source, .home-insight-card, .home-quick-card, .parking-card, .note, .task, .topic) {
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(255, 248, 252, 0.9));
+  border-color: rgba(255, 138, 190, 0.28);
+  box-shadow: inset 0 1px 0 #fff, 0 20px 38px -24px rgba(255, 110, 175, 0.5), 0 2px 6px rgba(190, 80, 140, 0.08);
+}
+html[data-workspace-theme="cutie"] .nav { background: rgba(255, 255, 255, 0.82); box-shadow: inset 0 0 0 1px rgba(255, 138, 190, 0.3), 0 16px 36px -16px rgba(255, 110, 175, 0.55); }
+html[data-workspace-theme="cutie"] .nav-indicator { background: linear-gradient(180deg, #ffffff, #ffe9f3); box-shadow: 0 6px 16px -8px rgba(255, 100, 170, 0.6), inset 0 0 0 1px rgba(255, 120, 180, 0.34); }
+
+/* ======================================================================
+   Cutie, lighter: the page itself is near-white. Pink lives in the details (edges, small glows, type, mascots),
+   not across the whole background.
+   ====================================================================== */
+html[data-workspace-theme="cutie"] body {
+  background-color: #fffcfd;
+  background-image:
+    radial-gradient(ellipse 70% 40% at 50% -12%, rgba(255, 190, 222, 0.2), transparent 64%),
+    linear-gradient(180deg, #fffcfd 0%, #fffdfc 55%, #fcfbff 100%);
+  background-attachment: fixed;
+}
+html[data-workspace-theme="cutie"] #view-capture::before {
+  background: radial-gradient(ellipse 46% 36% at 50% 0%, rgba(255, 170, 210, 0.2), rgba(255, 200, 170, 0.07) 58%, transparent 80%);
+}
+html[data-workspace-theme="cutie"] #view-capture::after { opacity: 0.8; }
+html[data-workspace-theme="cutie"] #view-capture .composer {
+  border-color: rgba(255, 138, 190, 0.26);
+  box-shadow: inset 0 1px 0 #fff, 0 1px 2px rgba(190, 80, 140, 0.06), 0 30px 64px -38px rgba(255, 110, 175, 0.34), 0 14px 28px -22px rgba(180, 70, 130, 0.16);
+}
+html[data-workspace-theme="cutie"] :is(.home-card, .home-stat, .panel, .set-card, .cluster, .ins-card, .insight, .source, .home-insight-card, .home-quick-card, .parking-card, .note, .task, .topic) {
+  border-color: rgba(255, 138, 190, 0.2);
+  box-shadow: inset 0 1px 0 #fff, 0 12px 28px -20px rgba(255, 110, 175, 0.32), 0 1px 3px rgba(190, 80, 140, 0.06);
+}
+html[data-workspace-theme="cutie"] .nav { box-shadow: inset 0 0 0 1px rgba(255, 138, 190, 0.22), 0 12px 28px -16px rgba(255, 110, 175, 0.34); }
+html[data-workspace-theme="cutie"] .orbs { opacity: 0.12; }
+
+/* ======================================================================
+   Overview buttons in Cosmic and Cutie: the same soft tinted glass as the other themes, in their own accent.
+   (These themes had their own solid fills, so this repeats their selectors, later, with !important.)
+   ====================================================================== */
+html[data-workspace-theme="cosmic"] :is(.home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta, #homeCaptureButton, .home-quick-card button[type="submit"], #focusStart, .focus-capsule-card .home-capture-cta, .focus-this-task),
+html[data-workspace-theme="cutie"] :is(.home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta, #homeCaptureButton, .home-quick-card button[type="submit"], #focusStart, .focus-capsule-card .home-capture-cta, .focus-this-task) {
+  background: color-mix(in srgb, var(--accent-strong) 16%, transparent) !important; background-image: none !important;
+  color: var(--accent) !important; border: 0 !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-strong) 40%, transparent) !important;
+}
+html[data-workspace-theme="cosmic"] :is(.home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta, #homeCaptureButton, .home-quick-card button[type="submit"], #focusStart, .focus-capsule-card .home-capture-cta, .focus-this-task):hover:not(:disabled),
+html[data-workspace-theme="cutie"] :is(.home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta, #homeCaptureButton, .home-quick-card button[type="submit"], #focusStart, .focus-capsule-card .home-capture-cta, .focus-this-task):hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-strong) 28%, transparent) !important; background-image: none !important;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-strong) 64%, transparent), 0 10px 22px -14px var(--accent-strong) !important;
+}
+html[data-workspace-theme="cutie"] :is(.home-header .home-capture-cta, .home-capture-foot button, .focus-session-actions .home-capture-cta, #homeCaptureButton, .home-quick-card button[type="submit"], #focusStart, .focus-capsule-card .home-capture-cta, .focus-this-task) { color: color-mix(in srgb, var(--accent-strong) 85%, #000) !important; }

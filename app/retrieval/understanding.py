@@ -33,9 +33,64 @@ _CONTEXTUAL_SUBJECT = re.compile(
 )
 
 
+# "5. What is X?", "5) ...", "- ...", "Q5: ..." : list numbering pasted in front of a question
+# is not part of the question and must not change how it is routed.
+_LIST_MARKER = re.compile(r"^\s*(?:(?:q(?:uestion)?\s*)?\d{1,3}\s*[.):\-]|\(\d{1,3}\)|[-*•·])\s+", re.I)
+
+
+def strip_list_marker(text: str) -> str:
+    return _LIST_MARKER.sub("", text or "", count=1)
+
+
+_WORD = re.compile(r"[A-Za-z][A-Za-z0-9'_-]{2,60}")
+_QUESTION_WORDS = frozenset({
+    "what", "whats", "which", "who", "whom", "whose", "when", "where", "why", "how", "tell", "explain",
+    "about", "describe", "define", "meaning", "mean", "means", "does", "did", "the", "and", "for", "with",
+})
+_ENGLISH: frozenset[str] | None = None
+
+
+def _english_words() -> frozenset[str]:
+    """Common English words (the app's own autocorrect list). Loaded once; empty if missing."""
+    global _ENGLISH
+    if _ENGLISH is None:
+        from pathlib import Path
+
+        words: set[str] = set()
+        try:
+            path = Path(__file__).resolve().parent.parent / "static" / "words-en.txt"
+            for line in path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line and not line.startswith(("#", "@")):
+                    words.add(line.casefold())
+        except OSError:
+            pass
+        _ENGLISH = frozenset(words)
+    return _ENGLISH
+
+
+def distinctive_terms(question: str) -> list[str]:
+    """Words in a question that name something specific: a made-up or uncommon word ("ChaiOS"),
+    or a capitalised name that is not the first word. Ordinary English words are left out, so
+    "what is photosynthesis?" has none. Used only to decide whether to look in the notes first."""
+    text = strip_list_marker(question or "").strip()
+    english = _english_words()
+    terms: list[str] = []
+    for index, match in enumerate(_WORD.finditer(text)):
+        word = match.group(0).strip("'-_")
+        folded = word.casefold()
+        if len(folded) < 3 or folded in _QUESTION_WORDS:
+            continue
+        uncommon = bool(english) and folded not in english and folded.rstrip("s") not in english
+        named = index > 0 and word[:1].isupper()
+        if (uncommon or named) and folded not in terms:
+            terms.append(folded)
+    return terms[:6]
+
+
 def classify_chat_intent(question: str, history: list[dict] | None = None) -> str:
     """Pick a chat route without reusing capture/organizer categories."""
-    text = (question or "").strip()
+    text = strip_list_marker(question or "").strip()
     if not text:
         return "AMBIGUOUS_QUERY"
     if _SOCIAL_QUERY.match(text):
@@ -134,7 +189,10 @@ def interpret(question: str, history: list[dict] | None = None) -> dict:
     elif re.search(r"\b(?:my|our)\s+goal\b", combined):
         intent, relationship, categories = "goal_lookup", "goal_progress", ["goals", "actions", "blockers"]
         retrieval_terms = ["want", "goal", "aim", "launch", "prototype"]
-    elif re.search(r"\b(?:[Ww]hat(?:'s| is)|[Tt]ell me about)\s+[A-Z][\w-]{1,80}\b", search_query):
+    elif re.search(r"\b(?:[Ww]hat(?:'s| is)|[Tt]ell me about|[Ee]xplain|[Dd]escribe)\s+[A-Z][\w-]{1,80}\b", search_query) or (
+        (named := re.search(r"\b(?:what(?:'s| is)|tell me about|explain|describe)\s+([a-z][\w-]{1,80})\b", search_query, re.I))
+        and named.group(1).casefold() in distinctive_terms(search_query)
+    ):
         intent, relationship, categories = "entity_definition", "entity_description", ["projects", "products", "information"]
         retrieval_terms = ["is", "want", "build", "startup", "product", "service"]
     elif re.search(r"\b(?:feedback|reaction|responses?)\b", combined):

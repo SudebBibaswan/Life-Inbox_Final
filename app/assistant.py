@@ -199,9 +199,27 @@ def _count_from(text: str) -> Optional[int]:
     return int(token) if token.isdigit() else _WORDS[token]
 
 
+def _notes_mention_subject(message: str) -> bool:
+    """Does the owner's Library mention the specific thing this question names?"""
+    from app.retrieval.understanding import distinctive_terms
+
+    terms = distinctive_terms(message)
+    if not terms:
+        return False
+    try:
+        from app import database as db
+
+        return db.owner_notes_mention(terms)
+    except Exception:
+        logger.warning("Notes-first check failed; using the general route", exc_info=True)
+        return False
+
+
 def detect_intent(message: str, history: Optional[list[dict]] = None) -> Optional[str]:
     """Rules first. None means "can't tell", and a small model may be asked."""
-    m = message.strip()
+    from app.retrieval.understanding import strip_list_marker
+
+    m = strip_list_marker(message).strip() or message.strip()
     if _GREETING.match(m) or _SOCIAL.match(m) or _HELP_REQUEST.match(m) or _CASUAL_GREETING.match(m):
         return "greeting"
     if _ALREADY.search(m) and not _QUESTION.search(m):
@@ -250,6 +268,10 @@ def detect_intent(message: str, history: Optional[list[dict]] = None) -> Optiona
     if chat_intent == "GREETING":
         return "greeting"
     if chat_intent in {"MEMORY_RECALL", "PERSON_QUERY", "FOLLOW_UP"}:
+        return "memory_question"
+    # Notes first: a question that names something the owner has written about ("What is ChaiOS?")
+    # is answered from those notes, never from the model's general knowledge.
+    if (chat_intent == "GENERAL_KNOWLEDGE" or _QUESTION.search(m)) and _notes_mention_subject(m):
         return "memory_question"
     if chat_intent == "GENERAL_KNOWLEDGE":
         return "general_knowledge"

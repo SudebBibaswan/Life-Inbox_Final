@@ -1,3 +1,4 @@
+import re
 from datetime import date, datetime
 from typing import List, Literal, Optional, Set
 
@@ -527,6 +528,11 @@ class Task(BaseModel):
     timing_timezone: Optional[str] = None
     snoozed_until: Optional[str] = None
     reminder_at: Optional[str] = None
+    due_end_on: Optional[str] = None
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
+    category: Optional[str] = None
+    description: Optional[str] = None
     status: TaskStatus
     source_item_ids: List[int]
     sources: List[dict] = []
@@ -628,6 +634,113 @@ class TaskReminderRequest(BaseModel):
     reminder_at: str = Field(min_length=8, max_length=32)
 
     _check_reminder = field_validator("reminder_at")(_require_iso_moment)
+
+
+def _blank_to_none(value):
+    return None if isinstance(value, str) and not value.strip() else value
+
+
+def _calendar_day(value: Optional[str]) -> Optional[str]:
+    value = _blank_to_none(value)
+    if value is None:
+        return None
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value.strip()):
+        raise ValueError("Use a date such as 2030-01-31")
+    try:
+        return date.fromisoformat(value.strip()).isoformat()
+    except ValueError as exc:
+        raise ValueError("That is not a real calendar date") from exc
+
+
+def _calendar_time(value: Optional[str]) -> Optional[str]:
+    value = _blank_to_none(value)
+    if value is None:
+        return None
+    if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", value.strip()):
+        raise ValueError("Use a 24-hour time such as 09:30")
+    return value.strip()
+
+
+def _calendar_text(value: Optional[str]) -> Optional[str]:
+    value = _blank_to_none(value)
+    return value.strip() if isinstance(value, str) else value
+
+
+def _calendar_title(value: str) -> str:
+    cleaned = value.strip()
+    if not cleaned:
+        raise ValueError("A task needs a title")
+    return cleaned
+
+
+def _calendar_reminder(value: Optional[str]) -> Optional[str]:
+    value = _blank_to_none(value)
+    return None if value is None else _require_iso_moment(value)
+
+
+class TaskCreateRequest(BaseModel):
+    """A task made from the Calendar (or any form): the same task the Tasks page lists."""
+
+    model_config = ConfigDict(extra="forbid")
+    text: str = Field(max_length=500)
+    priority: Priority = "Medium"
+    due_on: Optional[str] = None
+    due_end_on: Optional[str] = None
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
+    category: Optional[str] = Field(default=None, max_length=60)
+    description: Optional[str] = Field(default=None, max_length=4000)
+    reminder_at: Optional[str] = Field(default=None, max_length=32)
+
+    _title = field_validator("text")(_calendar_title)
+    _days = field_validator("due_on", "due_end_on")(_calendar_day)
+    _times = field_validator("start_time", "end_time")(_calendar_time)
+    _texts = field_validator("category", "description")(_calendar_text)
+    _remind = field_validator("reminder_at")(_calendar_reminder)
+
+    @model_validator(mode="after")
+    def _schedule_makes_sense(self):
+        from app.database import _check_schedule
+
+        _check_schedule(self.due_on, self.due_end_on, self.start_time, self.end_time)
+        return self
+
+
+class TaskUpdateRequest(BaseModel):
+    """Only the fields that are sent change; sending due_on as null takes the task off the calendar."""
+
+    model_config = ConfigDict(extra="forbid")
+    text: Optional[str] = Field(default=None, max_length=500)
+    priority: Optional[Priority] = None
+    due_on: Optional[str] = None
+    due_end_on: Optional[str] = None
+    start_time: Optional[str] = None
+    end_time: Optional[str] = None
+    category: Optional[str] = Field(default=None, max_length=60)
+    description: Optional[str] = Field(default=None, max_length=4000)
+    reminder_at: Optional[str] = Field(default=None, max_length=32)
+
+    @field_validator("text")
+    @classmethod
+    def _title(cls, value):
+        return None if value is None else _calendar_title(value)
+
+    _days = field_validator("due_on", "due_end_on")(_calendar_day)
+    _times = field_validator("start_time", "end_time")(_calendar_time)
+    _texts = field_validator("category", "description")(_calendar_text)
+    _remind = field_validator("reminder_at")(_calendar_reminder)
+
+    @model_validator(mode="after")
+    def _something_to_change(self):
+        sent = self.model_fields_set
+        if not sent:
+            raise ValueError("Nothing to change")
+        if ("text" in sent and self.text is None) or ("priority" in sent and self.priority is None):
+            raise ValueError("A task needs a title and a priority")
+        return self
+
+    def changes(self) -> dict:
+        return {name: getattr(self, name) for name in self.model_fields_set}
 
 
 def _require_iso_day(value: Optional[str]) -> Optional[str]:

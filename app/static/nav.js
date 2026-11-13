@@ -12,7 +12,7 @@
 
   // The page is drawn at 90% on large screens (CSS zoom); measured pixels have to be mapped back
   function zf() { const z = parseFloat(getComputedStyle(document.documentElement).zoom); return z > 0 ? z : 1; }
-  const VIEWS = ['home', 'capture', 'library', 'ask', 'organize', 'today', 'tasks', 'settings'];
+  const VIEWS = ['capture', 'library', 'ask', 'organize', 'today', 'tasks', 'overview', 'settings', 'calendar'];
   const views = document.querySelectorAll('.view');
   const links = document.querySelectorAll('#nav a');
 
@@ -48,10 +48,10 @@
 
   function currentView() {
     const name = location.hash.replace('#', '');
-    return VIEWS.includes(name) ? name : 'home';
+    return VIEWS.includes(name) ? name : 'capture';
   }
 
-  const TITLES = { home: 'Home', capture: 'Capture', library: 'Library', ask: 'Ask', organize: 'Organize', today: 'Today', tasks: 'Tasks', settings: 'Settings' };
+  const TITLES = { overview: 'Overview', capture: 'Home', library: 'Library', ask: 'Ask', organize: 'Organize', today: 'Today', tasks: 'Tasks', settings: 'Settings', calendar: 'Calendar' };
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let firstView = true;
 
@@ -75,6 +75,8 @@
       if (active) a.setAttribute('aria-current', 'page');
       else a.removeAttribute('aria-current');
     });
+    const calLink = document.getElementById('calendarIconLink');
+    if (calLink) { calLink.classList.toggle('is-active', name === 'calendar'); if (name === 'calendar') calLink.setAttribute('aria-current', 'page'); else calLink.removeAttribute('aria-current'); }
     moveNavIndicator();
     window.scrollTo({ top: 0, behavior: 'instant' });
     document.title = (TITLES[name] || 'Life Inbox') + ' \u00b7 Life Inbox';
@@ -96,6 +98,11 @@
   }
 
   window.addEventListener('hashchange', function () { show(currentView()); });
+  if (!location.hash) {
+    let saved = null;
+    try { saved = sessionStorage.getItem('lifeInboxView'); } catch (e) { /* ignore */ }
+    if (VIEWS.includes(saved)) history.replaceState(null, '', '#' + saved);
+  }
   show(currentView());
 
   // Capture type switcher
@@ -197,6 +204,9 @@
     badge.textContent = counts.open;
     badge.hidden = counts.open === 0;
   });
+  // app.js starts loading tasks before this script runs; if that finished first, its count
+  // event was missed and the badge stayed empty. Ask for the counts once more.
+  if (typeof refreshTaskCounts === 'function') refreshTaskCounts();
   window.addEventListener('popstate', function () { setTimeout(paintTaskTabs, 0); });
   paintTaskTabs();
 
@@ -243,7 +253,7 @@
   if ('ResizeObserver' in window) new ResizeObserver(measureScroll).observe(document.body);
   function onScroll() {
     const y = window.scrollY;
-    pill.classList.toggle('scrolled', y > 16);
+    // The navbar looks the same at the top and when scrolled: nothing about it changes with the scroll position.
     topFade.classList.toggle('on', y > 8);
     progress.classList.toggle('on', y > 8);
     progress.style.setProperty('--p', maxScroll > 0 ? Math.min(1, y / maxScroll).toFixed(4) : '0');
@@ -288,9 +298,10 @@
   (function () {
     const h1 = document.getElementById('t-capture');
     const root = document.documentElement;
-    if (!h1) return;
+    if (!h1 || h1.hasAttribute('data-swap')) return;
     if (!root.classList.contains('hero-intro')) return;
     h1.setAttribute('aria-label', h1.textContent.trim());
+    const originalHtml = h1.innerHTML;  // put back when typing is done, so "mind?" is one word again and its colour flows
     const chars = [];
     (function wrap(node) {
       Array.from(node.childNodes).forEach(function (child) {
@@ -330,7 +341,7 @@
     function step() {
       if (i >= chars.length) {
         h1.style.setProperty('--p', '130%');
-        setTimeout(function () { caret.classList.remove('show'); h1.classList.add('typed'); root.classList.remove('hero-intro'); }, 1500);
+        setTimeout(function () { caret.classList.remove('show'); h1.innerHTML = originalHtml; h1.classList.add('typed'); root.classList.remove('hero-intro'); }, 1500);
         setTimeout(function () { caret.remove(); }, 2200);
         return;
       }
@@ -345,11 +356,27 @@
   // Account popover
   const accountToggle = document.getElementById('accountToggle');
   const accountPop = document.getElementById('accountPop');
+  // The profile is a real popup: a centred dialog over a dimmed, blurred page. It lives on <body> (the top bar has a
+  // transform, which would make a "fixed" popup position itself against the bar instead of the screen).
+  const accountBackdrop = document.createElement('div');
+  accountBackdrop.className = 'account-backdrop';
+  accountBackdrop.hidden = true;
+  document.body.append(accountBackdrop, accountPop);
+  accountPop.setAttribute('role', 'dialog');
+  accountPop.setAttribute('aria-modal', 'true');
+  accountPop.setAttribute('aria-label', 'Your profile');
+  accountPop.tabIndex = -1;
   function setPop(open) {
     accountPop.hidden = !open;
+    accountBackdrop.hidden = !open;
     accountToggle.setAttribute('aria-expanded', open ? 'true' : 'false');
-    if (open) document.dispatchEvent(new CustomEvent('popup:open', {detail: 'account'}));  // one menu at a time
+    if (open) {
+      document.dispatchEvent(new CustomEvent('popup:open', {detail: 'account'}));  // one menu at a time
+      accountPop.scrollTop = 0;
+      accountPop.focus({preventScroll: true});
+    }
   }
+  document.getElementById('accountClose').addEventListener('click', function () { setPop(false); accountToggle.focus(); });
   document.addEventListener('popup:open', function (e) { if (e.detail !== 'account' && !accountPop.hidden) setPop(false); });
   accountToggle.addEventListener('click', function (e) { e.stopPropagation(); setPop(accountPop.hidden); });
   document.addEventListener('click', function (e) {

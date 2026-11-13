@@ -1,3 +1,52 @@
+// ---- Network: share duplicate reads and keep connections free for the page's own files ----
+// Browsers open only 6 connections per host. At startup the app asks for 20+ lists at once, which used to
+// starve the scripts, images and fonts that were still waiting (they loaded ~7 s late). So: at most 4
+// background reads run at a time, and the same read asked for again within 1.5 s shares one answer.
+(function () {
+  const nativeFetch = window.fetch.bind(window);
+  const MAX_READS = 4;
+  const SHARE_MS = 1500;
+  const shared = new Map();
+  const waiting = [];
+  let active = 0;
+
+  const methodOf = (input, init) => ((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+  const urlOf = input => (typeof input === 'string' ? input : (input && input.url) || '');
+
+  function limited(input, init) {
+    return new Promise((resolve, reject) => {
+      const start = () => {
+        active += 1;
+        nativeFetch(input, init).then(resolve, reject).finally(() => {
+          active -= 1;
+          const next = waiting.shift();
+          if (next) next();
+        });
+      };
+      if (active < MAX_READS) start(); else waiting.push(start);
+    });
+  }
+
+  window.fetch = function (input, init) {
+    const url = urlOf(input);
+    if (!url.includes('/api/')) return nativeFetch(input, init);
+    if (methodOf(input, init) !== 'GET') {
+      // a change: forget shared answers before and after it, so nothing stale is shown
+      shared.clear();
+      const done = nativeFetch(input, init);
+      done.then(() => shared.clear(), () => shared.clear());
+      return done;
+    }
+    if ((init && (init.signal || init.cache)) || (input && input.signal && input.signal.aborted)) return nativeFetch(input, init);
+    const hit = shared.get(url);
+    if (hit && Date.now() - hit.t < SHARE_MS) return hit.promise.then(r => r.clone());
+    const promise = limited(input, init);
+    shared.set(url, {t: Date.now(), promise});
+    promise.then(r => { if (!r.ok) shared.delete(url); }, () => shared.delete(url));
+    return promise.then(r => r.clone());
+  };
+})();
+
 let isSavingNote = false;
 let isAnalyzingInbox = false;
 const pendingNoteActions = new Set();
@@ -3552,7 +3601,7 @@ function renderTask(task) {
 
   if (task.status === 'open') {
     actions.append(actionButton('Focus on this', 'secondary', () => {
-      location.hash = '#home';
+      location.hash = '#overview';
       setTimeout(() => {
         const selector = document.getElementById('focusTaskSelect');
         if (selector) { selector.value = String(task.id); selector.scrollIntoView({behavior: 'smooth', block: 'center'}); }
@@ -4060,10 +4109,23 @@ async function renderSettings() {
       fetchJson('/api/auth/me', {}, 'Unable to load settings.'),
       fetchJson('/api/theme', {}, 'Unable to load appearance settings.'),
     ]);
+    const health = await fetchJson('/api/health', {}, 'Unable to load settings.').catch(() => ({}));
+    const DEMO_EMAIL = 'dev@life-inbox.test';
+    const inDemo = Boolean(me && me.email === DEMO_EMAIL);
+    const demoCard = !health.dev_login_enabled ? '' : `
+      <section class="panel set-card" id="demoAccountCard" aria-labelledby="demoAccountTitle">
+        <h2 id="demoAccountTitle">Demo account <small class="demo-badge">DEMO DATA</small></h2>
+        ${inDemo
+          ? settingsRow('You are in the demo account', 'A small sample workspace: notes in every topic, overdue, due-today and upcoming tasks, reminders, parked ideas, related notes and focus history. Nothing here is real.',
+              '<button type="button" class="secondary" id="demoReset">Reset demo data</button> <button type="button" class="secondary" id="demoLeave">Sign out of demo</button>')
+          : settingsRow('Sign in to the demo account', 'One click, no password. Opens a small sample workspace that shows every feature, ready for a demo. Your own notes stay in your account.',
+              '<button type="button" id="demoSignIn">Sign in to demo account</button>')}
+        <p class="status muted" id="demoAccountStatus" role="status" aria-live="polite"></p>
+      </section>`;
     const hidden = h => Object.entries(h || {}).map(([k, n]) => `${n} ${k}${n > 1 ? 's' : ''}`).join(', ');
     const aiProviderName = ({ollama: 'Phi-3 on this computer', openai: 'OpenAI', gemini: 'Gemini', claude: 'Claude'})[privacy.ai_provider] || 'AI model';
     const aiHint = privacy.ai_configured
-      ? `${aiProviderName} is connected${privacy.ai_provider_source === 'session' ? ' for this server session' : ''}. ${privacy.ai_enabled ? 'AI is on.' : 'AI is off; built-in behavior is being used.'}`
+      ? `${aiProviderName} is connected${privacy.ai_provider_source === 'session' ? ' with your own key (saved securely to your account)' : ''}. ${privacy.ai_enabled ? 'AI is on.' : 'AI is off; built-in behavior is being used.'}`
       : 'No model is connected, so built-in behavior is used.';
     const sent = privacy.last_sent.slice(0, 3).map(p => settingsRow(
       `${esc(FEATURE_NAMES[p.feature] || p.feature)} · ${esc(timeAgo(p.sent_at))}`,
@@ -4084,7 +4146,7 @@ async function renderSettings() {
         ${settingsRow('Gemini', 'Connect Google Gemini to try model-backed features.',
           `<button type="button" class="ai-connect-trigger" id="setGemini" aria-expanded="false" aria-controls="geminiConnectPanel"><span aria-hidden="true">✦</span> ${privacy.ai_provider === 'gemini' ? 'Gemini connected' : 'Connect Gemini'}</button>`)}
         <div class="gemini-connect-panel" id="geminiConnectPanel" hidden>
-          <p>Get an API key from <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>. Google AI Pro is a consumer subscription and does not include Gemini API access or quota; the API key's project must have Gemini API access. Connect checks it with one short request, which may use API quota. The key stays in this server's memory until it restarts; it isn't saved to your browser or database. When you use a text model feature, its redacted prompt is sent to Google Gemini. Voice transcription uses OpenAI. Image descriptions use OpenAI only when vision is enabled. Gemini currently handles text features only.</p>
+          <p>Get an API key from <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>. Google AI Pro is a consumer subscription and does not include Gemini API access or quota; the API key's project must have Gemini API access. Connect checks it with one short request, which may use API quota. The key is saved to your account, encrypted, so it keeps working after the server restarts. It is never shown again or saved in your browser; use Forget key to remove it. When you use a text model feature, its redacted prompt is sent to Google Gemini. Voice transcription uses OpenAI. Image descriptions use OpenAI only when vision is enabled. Gemini currently handles text features only.</p>
           <label class="gemini-key-label" for="geminiModel">Gemini model ID</label>
           <div class="gemini-connect-controls gemini-model-controls">
             <input type="text" id="geminiModel" maxlength="128" value="${esc(privacy.gemini_model || 'gemini-3.8-flash')}" spellcheck="false" placeholder="gemini-3.8-flash" aria-label="Gemini model ID">
@@ -4145,6 +4207,7 @@ async function renderSettings() {
         </div>
         <p class="appearance-theme-status" id="appearanceThemeStatus" role="status" aria-live="polite"></p>
       </section>
+      ${demoCard}
       <details class="panel set-card" id="dangerZone">
         <summary><b>Advanced account actions</b> <small>This is intentionally tucked away.</small></summary>
         <p class="hint">Permanently erase this account’s Library, Tasks, chats, saved places, and AI-derived index. Your sign-in remains.</p>
@@ -4154,6 +4217,46 @@ async function renderSettings() {
         <button type="button" class="secondary" id="loadCompactDemo">Load compact Ask demo</button>
         <button type="button" class="secondary" id="loadShowcaseDemo">Load feature showcase</button>
       </details>`;
+    // Demo account: one click into a small sample workspace (local developer sign-in only).
+    const demoStatus = text => { const el = body.querySelector('#demoAccountStatus'); if (el) el.textContent = text; };
+    const loadLiteDemo = async refresh => {
+      const r = await fetch(`/api/demo-workspace/${refresh ? 'refresh' : 'load'}?size=lite`, {method: 'POST', headers: {'X-Life-Inbox-Demo': '1'}});
+      if (r.status === 404) throw new Error('Sample data is turned off on this server. Start it with LIFE_INBOX_ENABLE_DEMO_TOOLS=1.');
+      if (!r.ok) throw new Error('Could not load the sample data.');
+      return r.json();
+    };
+    body.querySelector('#demoSignIn')?.addEventListener('click', async e => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      demoStatus('Opening the demo account…');
+      try {
+        const r = await fetch('/api/auth/dev-login', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({email: DEMO_EMAIL, display_name: 'Demo'})});
+        if (!r.ok) throw new Error('Could not open the demo account.');
+        const state = await fetch('/api/demo-workspace').then(x => (x.ok ? x.json() : null)).catch(() => null);
+        if (state && !state.loaded) { demoStatus('Adding the sample data…'); await loadLiteDemo(false); }
+        location.hash = '#overview';
+        location.reload();
+      } catch (error) {
+        demoStatus(error.message || 'Could not open the demo account.');
+        button.disabled = false;
+      }
+    });
+    body.querySelector('#demoReset')?.addEventListener('click', async e => {
+      const button = e.currentTarget;
+      button.disabled = true;
+      demoStatus('Resetting the sample data…');
+      try {
+        const counts = await loadLiteDemo(true);
+        demoStatus(`Fresh sample data: ${counts.items} notes, ${counts.tasks} tasks, ${counts.topics} topics.`);
+      } catch (error) {
+        demoStatus(error.message || 'Could not reset the sample data.');
+      } finally { button.disabled = false; }
+    });
+    body.querySelector('#demoLeave')?.addEventListener('click', async () => {
+      try { await fetch('/api/auth/logout', {method: 'POST'}); } catch { /* reload anyway */ }
+      location.hash = '#capture';
+      location.reload();
+    });
     body.querySelectorAll('input[name="appearanceTheme"]').forEach(control => control.addEventListener('change', async () => {
       if (!control.checked) return;
       const previous = appearance.theme;
@@ -4735,39 +4838,6 @@ async function loadNotes(
   }
 }
 
-async function refreshLibraryIntelligenceProgress() {
-  const root = document.getElementById('intelligenceProgress');
-  const text = document.getElementById('intelligenceProgressText');
-  const button = document.getElementById('intelligenceBackfillButton');
-  if (!root || !text || !button) return;
-  try {
-    const report = await fetchJson('/api/intelligence/status', undefined, 'Unable to check Library processing.');
-    const outstanding = Number(report.unprocessed || 0) + Number(report.failed || 0) + Number(report.stale || 0) + Number(report.classification_missing || 0);
-    root.hidden = Number(report.library_records || 0) === 0;
-    if (!outstanding) {
-      text.textContent = `Library understanding is up to date · ${report.library_records || 0} saved item${Number(report.library_records) === 1 ? '' : 's'}.`;
-      button.hidden = true;
-      return;
-    }
-    text.textContent = `${outstanding} Library item${outstanding === 1 ? '' : 's'} need${outstanding === 1 ? 's' : ''} understanding or a retry.`;
-    button.hidden = false;
-  } catch { root.hidden = true; }
-}
-
-async function backfillLibraryIntelligence() {
-  const button = document.getElementById('intelligenceBackfillButton');
-  const text = document.getElementById('intelligenceProgressText');
-  if (!button || !text) return;
-  button.disabled = true;
-  try {
-    const result = await fetchJson('/api/intelligence/backfill?limit=200', {method: 'POST'}, 'Unable to queue Library processing.');
-    text.textContent = result.queued_for_evaluation ? `Queued ${result.queued_for_evaluation} item${result.queued_for_evaluation === 1 ? '' : 's'} for understanding.` : 'No Library items need processing.';
-    setTimeout(refreshLibraryIntelligenceProgress, 1200);
-  } catch (error) {
-    text.textContent = error.message || 'Could not queue Library processing.';
-  } finally { button.disabled = false; }
-}
-
 // This card lists only the topics you made yourself. The built-in ones already show up as clusters.
 let topicCardHasMine = false;
 function syncTopicCard(hasSuggestions) {
@@ -4889,6 +4959,40 @@ async function loadDashboard() {
 // ---- Home: a joined view of the existing inbox and task records, without creating dashboard copies.
 let homeMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 let homeTasks = [];
+async function refreshLibraryIntelligenceProgress() {
+  const root = document.getElementById('intelligenceProgress');
+  const text = document.getElementById('intelligenceProgressText');
+  const button = document.getElementById('intelligenceBackfillButton');
+  if (!root || !text || !button) return;
+  try {
+    const report = await fetchJson('/api/intelligence/status', undefined, 'Unable to check Library processing.');
+    const outstanding = Number(report.unprocessed || 0) + Number(report.failed || 0) + Number(report.stale || 0) + Number(report.classification_missing || 0);
+    root.hidden = Number(report.library_records || 0) === 0;
+    if (!outstanding) {
+      text.textContent = `Library understanding is up to date · ${report.library_records || 0} saved item${Number(report.library_records) === 1 ? '' : 's'}.`;
+      button.hidden = true;
+      return;
+    }
+    text.textContent = `${outstanding} Library item${outstanding === 1 ? '' : 's'} need${outstanding === 1 ? 's' : ''} understanding or a retry.`;
+    button.hidden = false;
+  } catch { root.hidden = true; }
+}
+
+async function backfillLibraryIntelligence() {
+  const button = document.getElementById('intelligenceBackfillButton');
+  const text = document.getElementById('intelligenceProgressText');
+  if (!button || !text) return;
+  button.disabled = true;
+  try {
+    const result = await fetchJson('/api/intelligence/backfill?limit=200', {method: 'POST'}, 'Unable to queue Library processing.');
+    text.textContent = result.queued_for_evaluation ? `Queued ${result.queued_for_evaluation} item${result.queued_for_evaluation === 1 ? '' : 's'} for understanding.` : 'No Library items need processing.';
+    setTimeout(refreshLibraryIntelligenceProgress, 1200);
+  } catch (error) {
+    text.textContent = error.message || 'Could not queue Library processing.';
+  } finally { button.disabled = false; }
+}
+
+let homeSelectedDay = null; // set when a day is opened in the popup
 const HOME_MONTHS_AHEAD = 12;
 
 function homeDayKey(date) {
@@ -4922,6 +5026,35 @@ function formatSelectedDateShort(dateStr) {
   return dt.toLocaleDateString([], {month: 'long', day: 'numeric'});
 }
 
+// A task covers every day from its start to its end (a multi-day task is one task on several days).
+function homeTaskDays(task) {
+  if (!task.due_on) return [];
+  const first = new Date(`${String(task.due_on).slice(0, 10)}T12:00:00`);
+  const lastRaw = task.due_end_on ? new Date(`${String(task.due_end_on).slice(0, 10)}T12:00:00`) : first;
+  const last = lastRaw < first ? first : lastRaw;
+  const days = [];
+  for (let d = new Date(first), n = 0; d <= last && n < 62; d.setDate(d.getDate() + 1), n++) days.push(homeDayKey(d));
+  return days;
+}
+function homeTaskCoversDay(task, key) { return homeTaskDays(task).includes(key); }
+function homeTimeLabel(hhmm) {
+  if (!hhmm) return '';
+  const [h, m] = String(hhmm).split(':').map(Number);
+  return new Date(2000, 0, 1, h, m).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'});
+}
+function homeWhenLabel(task) {
+  if (!task.due_on) return 'No due date';
+  const short = {month: 'short', day: 'numeric'};
+  const a = new Date(`${String(task.due_on).slice(0, 10)}T12:00:00`);
+  let text = a.toLocaleDateString([], short);
+  if (task.due_end_on && task.due_end_on !== task.due_on) {
+    const b = new Date(`${String(task.due_end_on).slice(0, 10)}T12:00:00`);
+    text = a.getMonth() === b.getMonth() ? `${a.getDate()}–${b.getDate()} ${a.toLocaleDateString([], {month: 'short'})}` : `${text} – ${b.toLocaleDateString([], short)}`;
+  }
+  if (task.start_time) text += ` · ${homeTimeLabel(task.start_time)}`;
+  return text;
+}
+
 function renderHomeCalendar(tasks) {
   const grid = document.getElementById('homeCalendarGrid');
   if (!grid) return;
@@ -4930,8 +5063,7 @@ function renderHomeCalendar(tasks) {
   const selectedDate = getHomeDate();
   const monthTasks = new Map();
   tasks.filter(task => task.status === 'open' && task.due_on).forEach(task => {
-    const key = String(task.due_on).slice(0, 10);
-    monthTasks.set(key, [...(monthTasks.get(key) || []), task]);
+    homeTaskDays(task).forEach(key => monthTasks.set(key, [...(monthTasks.get(key) || []), task]));
   });
   const firstOffset = (new Date(year, month, 1).getDay() + 6) % 7;
   const days = new Date(year, month + 1, 0).getDate();
@@ -4942,25 +5074,98 @@ function renderHomeCalendar(tasks) {
     const intensity = due.length ? Math.min(4, due.length) : 0;
     const classes = ['home-cal-day', `heat-${intensity}`];
     if (+date === +today) classes.push('is-today');
-    if (key === selectedDate) classes.push('is-selected');
+    if (key === homeSelectedDay) classes.push('is-selected');
     const label = `${date.toLocaleDateString([], {month: 'long', day: 'numeric'})}: ${due.length} open ${due.length === 1 ? 'task' : 'tasks'} due`;
-    cells.push(`<button type="button" class="${classes.join(' ')}" data-date="${key}" aria-label="${esc(label)}" title="${esc(label)}" aria-pressed="${key === selectedDate ? 'true' : 'false'}"><span>${day}</span>${due.length ? `<i>${due.length}</i>` : ''}</button>`);
+    cells.push(`<button type="button" class="${classes.join(' ')}" data-date="${key}" aria-label="${esc(label)}" aria-pressed="${key === homeSelectedDay}"><span>${day}</span>${due.length ? `<i>${due.length}</i>` : ''}</button>`);
   }
   while (cells.length % 7) cells.push('<span class="home-cal-blank" aria-hidden="true"></span>');
   grid.innerHTML = cells.join('');
   document.getElementById('homeMonthLabel').textContent = homeMonth.toLocaleDateString([], {month: 'long', year: 'numeric'});
   const next = new Date(year, month + 1, 1);
   document.getElementById('homeMonthNext').disabled = next > new Date(today.getFullYear() + HOME_MONTHS_AHEAD, today.getMonth(), 1);
-  grid.querySelectorAll('[data-date]').forEach(button => button.addEventListener('click', () => {
-    const clickedDate = button.dataset.date;
-    const due = monthTasks.get(clickedDate) || [];
-    const label = new Date(`${clickedDate}T12:00:00`).toLocaleDateString([], {month: 'long', day: 'numeric'});
-    document.getElementById('homeCalendarHint').textContent = due.length
-      ? `${due.length} open ${due.length === 1 ? 'task' : 'tasks'} due ${label}: ${due.slice(0, 2).map(t => t.text).join(' · ')}`
-      : `No open tasks due ${label}.`;
-    setHomeDate(clickedDate);
-  }));
+  // Choosing a day highlights it and opens the day popup
+  grid.querySelectorAll('[data-date]').forEach(button => button.addEventListener('click', () => openDaySheet(button.dataset.date, button)));
 }
+
+// ---- Day popup: what is due on one calendar day (Esc, outside click, or the arrows step between days)
+let daySheetReturnFocus = null;
+let daySheetCloseTimer = null;
+function homeOpenTasksOn(key) {
+  return homeTasks.filter(t => t.status === 'open' && t.due_on && homeTaskCoversDay(t, key));
+}
+function shiftDayKey(key, delta) {
+  const d = new Date(`${key}T12:00:00`);
+  d.setDate(d.getDate() + delta);
+  return homeDayKey(d);
+}
+function relativeDayLabel(key) {
+  const today = new Date(); today.setHours(12, 0, 0, 0);
+  const diff = Math.round((new Date(`${key}T12:00:00`) - today) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Tomorrow';
+  if (diff === -1) return 'Yesterday';
+  return diff > 0 ? `In ${diff} days` : `${-diff} days ago`;
+}
+function syncCalendarSelection() {
+  const grid = document.getElementById('homeCalendarGrid');
+  if (!grid) return;
+  const [y, m] = homeSelectedDay.split('-').map(Number);
+  if (homeMonth.getFullYear() !== y || homeMonth.getMonth() !== m - 1) {
+    homeMonth = new Date(y, m - 1, 1);
+    renderHomeCalendar(homeTasks);
+    return;
+  }
+  grid.querySelectorAll('[data-date]').forEach(b => { const on = b.dataset.date === homeSelectedDay; b.classList.toggle('is-selected', on); b.setAttribute('aria-pressed', String(on)); });
+}
+function paintDaySheet(animate) {
+  const due = homeOpenTasksOn(homeSelectedDay);
+  const date = new Date(`${homeSelectedDay}T12:00:00`);
+  document.getElementById('daySheetKicker').textContent = relativeDayLabel(homeSelectedDay).toUpperCase();
+  document.getElementById('daySheetTitle').textContent = date.toLocaleDateString([], {weekday: 'long', day: 'numeric', month: 'long'});
+  document.getElementById('daySheetCount').textContent = due.length ? `${due.length} open ${due.length === 1 ? 'task' : 'tasks'} due` : 'Nothing due';
+  const body = document.getElementById('daySheetBody');
+  body.innerHTML = due.length
+    ? due.map(t => `<a class="daysheet-task" href="#tasks" data-task-ref="${Number(t.id)}"><span class="home-task-mark" aria-hidden="true"></span><span class="daysheet-task-text">${esc(t.text || 'Untitled task')}</span>${t.priority && t.priority !== 'Medium' ? `<span class="daysheet-pill">${esc(t.priority)}</span>` : ''}</a>`).join('')
+    : '<p class="daysheet-empty">A free day. Nothing is waiting for you here.</p>';
+  if (animate) { body.classList.remove('swap'); void body.offsetWidth; body.classList.add('swap'); }
+}
+function openDaySheet(key, trigger) {
+  const sheet = document.getElementById('daySheet');
+  if (!sheet) return;
+  homeSelectedDay = key;
+  syncCalendarSelection();
+  paintDaySheet(!sheet.hidden);
+  if (!sheet.hidden) return;
+  clearTimeout(daySheetCloseTimer);
+  daySheetReturnFocus = trigger || document.activeElement;
+  sheet.hidden = false;
+  void sheet.offsetWidth;
+  sheet.classList.add('is-open');
+  document.getElementById('daySheetClose').focus({preventScroll: true});
+}
+function closeDaySheet() {
+  const sheet = document.getElementById('daySheet');
+  if (!sheet || sheet.hidden) return;
+  sheet.classList.remove('is-open');
+  daySheetCloseTimer = setTimeout(() => { sheet.hidden = true; }, 320);
+  const back = document.querySelector(`.home-cal-day[data-date="${homeSelectedDay}"]`) || daySheetReturnFocus;
+  if (back && back.focus) back.focus({preventScroll: true});
+}
+document.getElementById('daySheetClose')?.addEventListener('click', closeDaySheet);
+document.getElementById('daySheet')?.addEventListener('click', event => {
+  if (event.target.id === 'daySheet') closeDaySheet();
+  else if (event.target.closest('.daysheet-task, .daysheet-open')) closeDaySheet();
+});
+document.getElementById('daySheetPrev')?.addEventListener('click', () => openDaySheet(shiftDayKey(homeSelectedDay, -1)));
+document.getElementById('daySheetNext')?.addEventListener('click', () => openDaySheet(shiftDayKey(homeSelectedDay, 1)));
+document.addEventListener('keydown', event => {
+  const sheet = document.getElementById('daySheet');
+  if (!sheet || sheet.hidden) return;
+  if (event.key === 'Escape') { event.preventDefault(); closeDaySheet(); }
+  else if (event.key === 'ArrowLeft') { event.preventDefault(); openDaySheet(shiftDayKey(homeSelectedDay, -1)); }
+  else if (event.key === 'ArrowRight') { event.preventDefault(); openDaySheet(shiftDayKey(homeSelectedDay, 1)); }
+});
+window.addEventListener('hashchange', closeDaySheet);
 
 function homeTaskRows(rootId, tasks, emptyText) {
   const root = document.getElementById(rootId);
@@ -4972,7 +5177,7 @@ function homeTaskRows(rootId, tasks, emptyText) {
   root.innerHTML = tasks.slice(0, 6).map(task => {
     const isDone = task.status === 'completed';
     const dueDate = task.due_on ? new Date(`${String(task.due_on).slice(0, 10)}T12:00:00`) : null;
-    const when = dueDate ? dueDate.toLocaleDateString([], {month: 'short', day: 'numeric'}) : 'No due date';
+    const when = homeWhenLabel(task);
     const isOverdue = !isDone && dueDate && dueDate < new Date(new Date().setHours(0, 0, 0, 0));
     const source = (task.source_item_ids || [])[0];
     const priority = task.priority ? `<span class="home-task-priority priority-${esc(task.priority.toLowerCase())}">${esc(task.priority)}</span>` : '';
@@ -5065,62 +5270,49 @@ function paintFocus() {
   const durationLabel = document.getElementById('focusDurationLabel');
   if (!timerEl || !durationLabel) return;
   const seconds = focusRemaining();
-  timerEl.textContent = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
-  durationLabel.textContent = `${Math.round(focusDuration / 60)} minutes`;
-  const active = Boolean(focusSession && (focusSession.status === 'running' || focusSession.status === 'paused'));
-  const running = Boolean(focusSession && focusSession.status === 'running');
-  const paused = Boolean(focusSession && focusSession.status === 'paused');
-  const card = document.querySelector('.focus-capsule-card');
-  if (card) {
-    card.classList.toggle('is-running', running);
-    card.classList.toggle('is-paused', paused);
+  // Digits and colon are separate so the colon can blink while a session runs (numbers only, no user text)
+  const timerText = `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+  if (timerEl.dataset.shown !== timerText) {
+    timerEl.dataset.shown = timerText;
+    timerEl.innerHTML = `<span>${timerText.slice(0, 2)}</span><i>:</i><span>${timerText.slice(3)}</span>`;
   }
-  const startBtn = document.getElementById('focusStart');
-  if (startBtn) {
-    startBtn.hidden = active;
-    if (!focusActionBusy) {
-      startBtn.disabled = false;
-      startBtn.textContent = 'Start';
+  document.getElementById('focusDurationLabel').textContent = `${Math.round(focusDuration / 60)} minutes`;
+  const active = focusSession && ['running', 'paused'].includes(focusSession.status);
+  // The ring drains as time passes: --frac is the share of the session still left
+  const ring = document.getElementById('focusRing');
+  if (ring) {
+    const state = active ? focusSession.status : (focusSession && focusSession.status === 'completed' ? 'completed' : 'idle');
+    const planned = active ? (Number(focusSession.planned_duration_seconds) || focusDuration) : focusDuration;
+    const frac = active ? Math.max(0, Math.min(1, seconds / planned)) : 1;
+    if (ring.dataset.state !== state) ring.dataset.state = state;
+    ring.style.setProperty('--frac', frac.toFixed(4));
+    document.getElementById('focusRingState').textContent = {idle: 'Ready', running: 'Focusing', paused: 'Paused', completed: 'Done'}[state];
+    if (!active && ring.dataset.minutes !== String(focusDuration)) {
+      // A new length was picked: give the number a small pop
+      if (ring.dataset.minutes) { ring.classList.remove('bump'); void ring.offsetWidth; ring.classList.add('bump'); }
+      ring.dataset.minutes = String(focusDuration);
     }
   }
-  const pauseBtn = document.getElementById('focusPause');
-  const resumeBtn = document.getElementById('focusResume');
-  const finishBtn = document.getElementById('focusFinish');
-  const cancelBtn = document.getElementById('focusCancel');
-  const completeTaskBtn = document.getElementById('focusCompleteTask');
-  if (pauseBtn) pauseBtn.hidden = !running;
-  if (resumeBtn) resumeBtn.hidden = !paused;
-  if (finishBtn) finishBtn.hidden = !active;
-  if (cancelBtn) cancelBtn.hidden = !active;
-  if (completeTaskBtn) completeTaskBtn.hidden = !(focusSession && focusSession.status === 'completed' && focusSession.task_id);
-  const minusBtn = document.getElementById('focusMinus');
-  const plusBtn = document.getElementById('focusPlus');
-  const durationCtrls = document.getElementById('focusDurationControls');
-  const presetsEl = document.getElementById('focusPresets');
-  const taskSelect = document.getElementById('focusTaskSelect');
-  if (minusBtn) minusBtn.disabled = active;
-  if (plusBtn) plusBtn.disabled = active;
-  if (durationCtrls) durationCtrls.hidden = active;
-  if (presetsEl) presetsEl.hidden = active;
-  if (taskSelect) taskSelect.disabled = active;
-
-  document.querySelectorAll('#focusPresets button[data-focus-minutes]').forEach(btn => {
-    const isMatch = !active && Number(btn.dataset.focusMinutes) * 60 === focusDuration;
-    btn.classList.toggle('is-active', isMatch);
-    btn.setAttribute('aria-pressed', isMatch ? 'true' : 'false');
-  });
-
-  const statusEl = document.getElementById('focusStatus');
-  if (statusEl) {
-    if (focusSession && focusSession.status === 'completed') {
-      const mins = Math.max(1, Math.round((focusSession.elapsed_seconds || 0) / 60));
-      statusEl.textContent = `Focus session complete! You dedicated ${mins} ${mins === 1 ? 'minute' : 'minutes'}${focusSession.task_title ? ` to ${focusSession.task_title}` : ''}. Take a 5-minute break, or start another session.`;
-    } else if (active) {
-      statusEl.textContent = `${paused ? 'Paused' : 'Focusing'}${focusSession.task_title ? ` · ${focusSession.task_title}` : ' · General focus'}`;
-    } else if (statusEl.textContent && (statusEl.textContent.startsWith('Focusing') || statusEl.textContent.startsWith('Paused'))) {
-      statusEl.textContent = '';
-    }
-  }
+  document.getElementById('focusStart').hidden = Boolean(active);
+  document.getElementById('focusPause').hidden = !active || focusSession.status !== 'running';
+  document.getElementById('focusResume').hidden = !active || focusSession.status !== 'paused';
+  document.getElementById('focusFinish').hidden = !active;
+  document.getElementById('focusCancel').hidden = !active;
+  document.getElementById('focusCompleteTask').hidden = !(focusSession && focusSession.status === 'completed' && focusSession.task_id);
+  document.getElementById('focusMinus').disabled = Boolean(active);
+  document.getElementById('focusPlus').disabled = Boolean(active);
+  document.getElementById('focusDurationControls').hidden = Boolean(active);
+  document.getElementById('focusPresets').hidden = Boolean(active);
+  // The length picker is a segmented control: a thumb slides under the chosen preset (none for a custom length)
+  const presetRow = document.getElementById('focusPresets');
+  const presetButtons = [...presetRow.querySelectorAll('[data-focus-minutes]')];
+  const chosen = presetButtons.findIndex(b => Number(b.dataset.focusMinutes) * 60 === focusDuration);
+  presetRow.style.setProperty('--idx', String(Math.max(chosen, 0)));
+  presetRow.classList.toggle('has-thumb', chosen >= 0);
+  presetButtons.forEach((b, i) => { b.classList.toggle('is-on', i === chosen); b.setAttribute('aria-pressed', i === chosen ? 'true' : 'false'); });
+  document.getElementById('focusTaskSelect').disabled = Boolean(active);
+  if (focusSession && focusSession.status === 'completed') document.getElementById('focusStatus').textContent = `Focus session complete! You dedicated ${Math.round(focusSession.elapsed_seconds / 60)} minutes${focusSession.task_title ? ` to ${focusSession.task_title}` : ''}. Take a 5-minute break, or start another session.`;
+  else if (active) document.getElementById('focusStatus').textContent = `${focusSession.status === 'paused' ? 'Paused' : 'Focusing'}${focusSession.task_title ? ` · ${focusSession.task_title}` : ' · General focus'}`;
 }
 
 async function syncFocus(targetDate = null, signal = null, opts = {}) {
@@ -5145,16 +5337,12 @@ async function syncFocus(targetDate = null, signal = null, opts = {}) {
       tasks.push({id: focusSession.task_id, text: focusSession.task_title || 'Current task', due_on: focusSession.task_due_on});
     }
     const select = document.getElementById('focusTaskSelect');
-    if (select) {
-      const selected = focusSession?.task_id || select.value;
-      select.innerHTML = '<option value="">General focus</option>' + tasks.map(t => `<option value="${Number(t.id)}">${esc(t.text)}${t.due_on ? ` · due ${esc(t.due_on)}` : ''}</option>`).join('');
-      const hasTasks = tasks.length > 0;
-      const chooser = document.getElementById('focusTaskChooser');
-      const gen = document.getElementById('focusGeneral');
-      if (chooser) chooser.hidden = !hasTasks;
-      if (gen) gen.hidden = hasTasks;
-      if (selected && [...select.options].some(o => o.value === String(selected))) select.value = String(selected);
-    }
+    const selected = focusSession?.task_id || select.value;
+    select.innerHTML = '<option value="">General focus</option>' + tasks.map(t => `<option value="${Number(t.id)}" data-text="${esc(t.text)}" data-due="${esc(t.due_on || '')}">${esc(t.text)}${t.due_on ? ` · ${esc(homeWhenLabel(t))}` : ''}</option>`).join('');
+    const hasTasks = tasks.length > 0;
+    document.getElementById('focusTaskChooser').hidden = !hasTasks;
+    document.getElementById('focusGeneral').hidden = hasTasks;
+    if (selected) select.value = String(selected);
     const recent = data.recent ? ` · Last: ${Math.max(1, Math.round((data.recent.elapsed_seconds || 0) / 60))} min${data.recent.task_title ? ` on ${data.recent.task_title}` : ''}` : '';
     const historyDay = targetDate ? formatSelectedDateShort(targetDate) : 'today';
     const historyEl = document.getElementById('focusHistory');
@@ -5330,83 +5518,39 @@ let homeLoadKey = null;
 let homeLoadController = null;
 let homeLoadSequence = 0;
 
-function applyHomeSummary(data, selectedDate) {
-  const banner = document.getElementById('homeDateFocusBanner');
-  const label = document.getElementById('homeDateFocusLabel');
-  const dateFocus = selectedDate && data.date_focus;
-  if (banner) banner.hidden = !dateFocus;
-  if (dateFocus && label) label.textContent = dateFocus.formatted_date || formatSelectedDateLong(selectedDate);
-  document.getElementById('homeDate').textContent = new Date().toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric'}).toUpperCase();
+function applyHomeSummary(data) {
+  // The Overview page shows the whole inbox; picking a calendar day opens a popup instead of filtering the page.
+  document.getElementById('homeDate').textContent = new Date().toLocaleDateString([], {weekday: 'long', month: 'long', day: 'numeric'});
   const authName = document.getElementById('authUser')?.textContent;
   document.getElementById('homeName').textContent = authName && authName !== 'Checking session…' && authName !== 'Not signed in' ? authName.split(' ')[0] : 'at a glance';
-  if (dateFocus) {
-    document.getElementById('homeStat1Label').textContent = 'Tasks due';
-    document.getElementById('homeItemCount').textContent = Number(dateFocus.tasks_due_count || 0).toLocaleString();
-    document.getElementById('homeStat1Foot').textContent = `${dateFocus.tasks_pending_count || 0} pending · ${dateFocus.tasks_completed_due_count || 0} done`;
-    document.getElementById('homeStat2Label').textContent = 'Pending';
-    document.getElementById('homeOpenCount').textContent = Number(dateFocus.tasks_pending_count || 0).toLocaleString();
-    document.getElementById('homeStat2Foot').textContent = dateFocus.overdue_count ? `${dateFocus.overdue_count} overdue from earlier` : 'none overdue';
-    document.getElementById('homeStat3Label').textContent = 'Completed';
-    document.getElementById('homeDoneCount').textContent = Number(dateFocus.tasks_completed_on_date_count || 0).toLocaleString();
-    document.getElementById('homeStat3Foot').textContent = 'completed on this day';
-    document.getElementById('homeFocusKicker').textContent = 'DATE FOCUS';
-    document.getElementById('homeFocusTitle').textContent = `Focus for ${formatSelectedDateShort(selectedDate)}`;
-    document.getElementById('homeUpcomingKicker').textContent = 'NEEDS ATTENTION';
-    document.getElementById('homeUpcomingTitle').textContent = 'Overdue from earlier';
-    renderHomeRecent(dateFocus.captured_count ? dateFocus.captured_on_date : []);
-    if (!dateFocus.captured_count) document.getElementById('homeRecent').innerHTML = '<p class="home-empty">No items captured on this day.</p>';
-  } else {
-    document.getElementById('homeStat1Label').textContent = 'Saved items';
-    document.getElementById('homeItemCount').textContent = Number(data.item_count || 0).toLocaleString();
-    document.getElementById('homeStat1Foot').innerHTML = 'in your Library <i>↗</i>';
-    document.getElementById('homeStat2Label').textContent = 'Open tasks';
-    document.getElementById('homeStat3Label').textContent = 'Completed';
-    document.getElementById('homeFocusKicker').textContent = 'START HERE';
-    document.getElementById('homeFocusTitle').textContent = 'Today’s focus';
-    document.getElementById('homeUpcomingKicker').textContent = 'ON THE HORIZON';
-    document.getElementById('homeUpcomingTitle').textContent = 'Coming up';
-    renderHomeRecent(data.recently_captured || []);
-  }
+  document.getElementById('homeItemCount').textContent = Number(data.item_count || 0).toLocaleString();
+  renderHomeRecent(data.recently_captured || []);
   const topics = document.getElementById('homeTopics');
-  topics.innerHTML = (data.topics || []).map(topic => `<a class="home-topic" href="#organize"><span class="home-topic-dot" aria-hidden="true"></span>${esc(topic.name)}</a>`).join('') || '<p class="home-empty">Create a topic in Organize to group related notes.</p>';
+  topics.innerHTML = (data.topics || []).slice(0, 6).map(topic => `<a class="home-topic" href="#organize"><span class="home-topic-dot" aria-hidden="true"></span>${esc(topic.name)}</a>`).join('') || '<p class="home-empty">Create a topic in Organize to group related notes.</p>';
 }
 
-function applyHomeWorkload(workload, summary, selectedDate) {
+function applyHomeWorkload(workload, summary) {
   const tasks = workload.tasks || [];
   const attention = workload.attention || {};
   const briefing = workload.briefing || {};
   homeTasks = tasks;
   renderHomeCalendar(tasks);
-  if (selectedDate && summary?.date_focus) {
-    const dateFocus = summary.date_focus;
-    const due = tasks.filter(task => task.due_on === selectedDate).sort((a, b) => {
-      const state = Number(a.status !== 'open') - Number(b.status !== 'open');
-      const rank = {High: 0, Medium: 1, Low: 2};
-      return state || (rank[a.priority] ?? 9) - (rank[b.priority] ?? 9) || Number(a.id) - Number(b.id);
-    });
-    const overdue = tasks.filter(task => task.status === 'open' && task.due_on && task.due_on < selectedDate)
-      .sort((a, b) => String(a.due_on).localeCompare(String(b.due_on)) || Number(a.id) - Number(b.id));
-    const pendingDue = due.filter(task => task.status === 'open').length;
-    const completedDue = due.filter(task => task.status === 'completed').length;
-    document.getElementById('homeItemCount').textContent = due.length.toLocaleString();
-    document.getElementById('homeStat1Foot').textContent = `${pendingDue} pending · ${completedDue} done`;
-    document.getElementById('homeStat2Foot').textContent = overdue.length ? `${overdue.length} overdue from earlier` : 'none overdue';
-    document.getElementById('homeUpcomingKicker').textContent = overdue.length ? 'NEEDS ATTENTION' : 'SCHEDULED';
-    document.getElementById('homeUpcomingTitle').textContent = overdue.length ? 'Overdue from earlier' : 'Other tasks';
-    homeTaskRows('homeFocus', due, 'No tasks scheduled for this day. Enjoy the breathing space.');
-    homeTaskRows('homeUpcoming', overdue, 'No tasks scheduled for this day. Enjoy the breathing space.');
-    document.getElementById('homeOpenCount').textContent = pendingDue.toLocaleString();
-    document.getElementById('homeDoneCount').textContent = Number(dateFocus.tasks_completed_on_date_count || 0).toLocaleString();
-  } else {
-    document.getElementById('homeOpenCount').textContent = tasks.filter(task => task.status === 'open').length.toLocaleString();
-    document.getElementById('homeDoneCount').textContent = tasks.filter(task => task.status === 'completed').length.toLocaleString();
-    homeTaskRows('homeFocus', briefing.focus || [], 'No tasks need your attention today. Enjoy the space.');
-    homeTaskRows('homeUpcoming', attention.upcoming || [], 'Nothing scheduled ahead yet.');
-    document.getElementById('homeStat2Foot').innerHTML = 'ready when you are <i>↗</i>';
-    document.getElementById('homeStat3Foot').innerHTML = 'tasks finished <i>↗</i>';
+  document.getElementById('homeOpenCount').textContent = tasks.filter(task => task.status === 'open').length.toLocaleString();
+  document.getElementById('homeDoneCount').textContent = tasks.filter(task => task.status === 'completed').length.toLocaleString();
+  // Nothing due or overdue? Then focus on the open tasks that have no date yet (highest priority first),
+  // so the card is useful instead of empty. Tasks already shown under "Coming up" are left out.
+  let focusTasks = briefing.focus || [];
+  if (!focusTasks.length) {
+    const upcomingIds = new Set((attention.upcoming || []).map(task => task.id));
+    const rank = {High: 0, Medium: 1, Low: 2};
+    focusTasks = tasks
+      .filter(task => task.status === 'open' && !task.due_on && !upcomingIds.has(task.id))
+      .sort((a, b) => (rank[a.priority] ?? 3) - (rank[b.priority] ?? 3) || String(b.created_at || '').localeCompare(String(a.created_at || '')));
   }
+  homeTaskRows('homeFocus', focusTasks, 'No tasks need your attention today. Enjoy the space.');
+  homeTaskRows('homeUpcoming', attention.upcoming || [], 'Nothing scheduled ahead yet.');
   renderHomeInsight(summary || {}, briefing, null);
-  syncFocus(selectedDate, homeLoadController?.signal);
+  syncFocus(null, homeLoadController?.signal);
 }
 
 function loadHomeDashboard({force = false} = {}) {
@@ -5583,34 +5727,11 @@ document.getElementById('homeDashboard')?.addEventListener('click', async event 
     if (window.paintTaskTabs) window.paintTaskTabs();
   }
 });
-
-document.getElementById('homeStat2')?.addEventListener('click', () => {
-  const taskFilter = document.getElementById('taskStatusFilter');
-  if (taskFilter) taskFilter.value = 'open';
-  updateUrl({task_status: 'open'});
-  if (window.paintTaskTabs) window.paintTaskTabs();
-  loadTasks({quiet: true});
-});
-document.getElementById('homeStat3')?.addEventListener('click', () => {
-  const taskFilter = document.getElementById('taskStatusFilter');
-  if (taskFilter) taskFilter.value = 'completed';
-  updateUrl({task_status: 'completed'});
-  if (window.paintTaskTabs) window.paintTaskTabs();
-  loadTasks({quiet: true});
-});
-document.getElementById('homeUpcomingLink')?.addEventListener('click', () => {
-  const taskFilter = document.getElementById('taskStatusFilter');
-  if (taskFilter) taskFilter.value = 'all';
-  updateUrl({task_status: 'all'});
-  if (window.paintTaskTabs) window.paintTaskTabs();
-  loadTasks({quiet: true});
-});
-
-window.addEventListener('popstate', () => {
-  if (location.hash === '#home' || !location.hash) loadHomeDashboard();
-  else homeLoadController?.abort();
-});
+window.addEventListener('hashchange', () => { if (location.hash === '#overview') loadHomeDashboard({force: true}); });
 window.addEventListener('hashchange', () => {
+  // The dashboard now lives at #overview. Only cancel its load when leaving it; cancelling here on
+  // #overview aborted the load the handler above had just started, so the page stayed on "—".
+  if (location.hash === '#overview') return;
   if (location.hash === '#home' || !location.hash) loadHomeDashboard();
   else homeLoadController?.abort();
 });
@@ -5657,7 +5778,7 @@ window.addEventListener('hashchange', async () => {
     setTimeout(() => task.classList.remove('is-focused-target'), 2000);
   }, 100);
 });
-document.addEventListener('auth:user', () => { if (location.hash === '#home' || !location.hash) loadHomeDashboard(); });
+document.addEventListener('auth:user', () => { if (location.hash === '#overview') loadHomeDashboard(); });
 
 // ---- Ask's opening screen: "Hi <name>", and questions worth asking, made from what you saved.
 // Only questions it answers well are offered: your plan for today (or what is due this week), how you
@@ -6120,9 +6241,29 @@ function showChatsPanel(open) {
   document.getElementById('askChatsToggle')?.setAttribute('aria-expanded', String(open));
 }
 
+// Wide screens: the chats sidebar can be folded away and brought back; the choice is remembered.
+function setAskSidebar(open, remember) {
+  const view = document.getElementById('view-ask');
+  if (!view) return;
+  view.classList.toggle('ask-side-closed', !open);
+  const openBtn = document.getElementById('askSideOpen');
+  openBtn.setAttribute('aria-hidden', String(open));
+  openBtn.tabIndex = open ? -1 : 0;
+  document.getElementById('askSideOpen').setAttribute('aria-expanded', String(open));
+  document.getElementById('askSideClose').setAttribute('aria-expanded', String(open));
+  if (remember) { try { localStorage.setItem('lifeInboxAskSide', open ? 'open' : 'closed'); } catch { /* a nicety */ } }
+  if (!open && document.activeElement === document.getElementById('askSideClose')) document.getElementById('askSideOpen').focus();
+  if (open && document.activeElement === document.getElementById('askSideOpen')) document.getElementById('askSideClose').focus();
+}
+
 (function wireChatSidebar() {
   const list = document.getElementById('chatList');
   if (!list) return;
+  let savedSide = 'open';
+  try { savedSide = localStorage.getItem('lifeInboxAskSide') || 'open'; } catch { /* default */ }
+  setAskSidebar(savedSide !== 'closed', false);
+  document.getElementById('askSideClose').addEventListener('click', () => setAskSidebar(false, true));
+  document.getElementById('askSideOpen').addEventListener('click', () => setAskSidebar(true, true));
   document.getElementById('askSideNew').addEventListener('click', startNewChat);
   document.getElementById('askChatsToggle')?.addEventListener('click', () => {
     showChatsPanel(!document.getElementById('view-ask').classList.contains('show-chats'));
@@ -7037,6 +7178,7 @@ async function loadAuthUser() {
     document.getElementById('authEmail').textContent = user.email;
     paintAvatars();
     document.getElementById('accountToggle').title = `${user.display_name} · ${user.email}`;
+    window.lifeInboxAuthState = {user};  // scripts that load later read this (they may miss the event)
     document.dispatchEvent(new CustomEvent('auth:user', {detail: user}));
     loadDemoWorkspace();
   } catch {
@@ -7046,6 +7188,7 @@ async function loadAuthUser() {
     document.getElementById('authEmail').textContent = '';
     paintAvatars();
     document.getElementById('accountToggle').title = 'Account';
+    window.lifeInboxAuthState = {user: null};
     document.dispatchEvent(new CustomEvent('auth:anonymous'));
   }
 }
@@ -7110,7 +7253,7 @@ async function devLogin(event) {
       },
       'Unable to sign in.'
     );
-    location.hash = '#home';
+    location.hash = '#capture';
     setStatus('authStatus', `Signed in as ${user.email}`);
     await loadAuthUser();
     await loadLatestAnalysis();
@@ -7142,15 +7285,18 @@ async function logoutSession() {
 syncControlsFromUrl();
 paintSmartChips();
 loadAuthUser();
-loadNotes();
-refreshLibraryIntelligenceProgress();
-loadLatestAnalysis();
 loadTasks();
-loadTopics();
 loadDashboard();
-loadAttention();
-loadPinnedStrip();
-loadConnections();
+// Everything else waits until the first paint is done, so the screen shows up immediately.
+(window.requestIdleCallback || (fn => setTimeout(fn, 150)))(() => {
+  loadNotes();
+  refreshLibraryIntelligenceProgress();
+  loadLatestAnalysis();
+  loadTopics();
+  loadAttention();
+  loadPinnedStrip();
+  loadConnections();
+}, {timeout: 700});
 
 window.addEventListener('popstate', () => {
   syncControlsFromUrl();
@@ -8072,3 +8218,40 @@ if (document.readyState === 'loading') {
 }
 window.addEventListener('hashchange', () => setTimeout(() => { wireIntelligentCapture(); wireSavedPlaces(); }, 100));
 
+
+
+// ---- One set of tasks, many screens (Overview, Tasks, Organize, Calendar, other tabs) ----
+// Any change to a task, a proposal, a focus session or an analysis announces itself. Other screens and other
+// tabs hear it and re-read; a screen that is not on show re-reads when it is opened.
+(function wireTaskSync() {
+  const KEY = 'lifeInboxTasksSync';
+  let timer = 0;
+  function announce() {
+    document.dispatchEvent(new CustomEvent('tasks:changed', {detail: {source: 'app'}}));
+    try { localStorage.setItem(KEY, String(Date.now())); } catch { /* other tabs refresh when they next look */ }
+  }
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = function (input, init) {
+    const request = nativeFetch(input, init);
+    try {
+      const url = String((input && input.url) || input);
+      const method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      if (method !== 'GET' && /\/api\/(tasks|proposals|analyze|focus)(\/|\?|$)/.test(url)) request.then(r => { if (r.ok) announce(); }, () => {});
+    } catch { /* never get in the way of a request */ }
+    return request;
+  };
+  function refreshVisible() {
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if (document.hidden) return;
+      const view = location.hash;
+      if (view === '#overview') loadHomeDashboard({force: true});
+      else if (view === '#tasks') loadTasks({quiet: true});
+      else refreshTaskCounts();
+    }, 350);
+  }
+  // another tab, or the Calendar, changed something
+  window.addEventListener('storage', e => { if (e.key === KEY) refreshVisible(); });
+  document.addEventListener('tasks:changed', e => { if (e.detail && e.detail.source && e.detail.source !== 'app') refreshVisible(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshVisible(); });
+})();

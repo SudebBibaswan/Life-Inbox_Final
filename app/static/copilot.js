@@ -51,6 +51,8 @@
     orb.classList.add('is-hidden');
     orb.setAttribute('aria-expanded', 'true');
     greet();
+    input.placeholder = PLACEHOLDERS[Math.floor(Math.random() * PLACEHOLDERS.length)];
+    if (!panel.classList.contains('has-turns')) paintQuick();
     if (listen) startListening(); else input.focus({preventScroll: true});
   }
   function close() {
@@ -60,7 +62,12 @@
     panel.classList.add('is-leaving');
     orb.classList.remove('is-hidden');
     orb.setAttribute('aria-expanded', 'false');
-    closing = setTimeout(() => { panel.hidden = true; panel.classList.remove('is-leaving'); }, 260);
+    closing = setTimeout(() => {
+      panel.hidden = true;
+      panel.classList.remove('is-leaving');
+      // The quick bar starts clean next time; the full view keeps its conversation
+      if (!panel.classList.contains('is-expanded')) { log.innerHTML = ''; panel.classList.remove('has-turns'); hello.hidden = false; }
+    }, 260);
   }
   const isOpen = () => !panel.hidden && panel.classList.contains('is-open');
   orb.addEventListener('click', () => open());
@@ -115,6 +122,7 @@
     setListening(true);
     try {
       session = await V.start({
+        silenceMs: 1500,  // you pause, it understands: no Done button needed
         onLevel: level => bars.forEach((b, i) => { b.style.transform = `scaleY(${(0.22 + level * [0.55, 0.85, 1, 0.85, 0.55][i] * 0.78).toFixed(3)})`; }),
         onTime: (ms, heardAny) => { paintClock(ms); if (!heardAny && ms > 8000) heard.textContent = 'Can’t hear you. Check your mic.'; else if (V.mode() === 'server') heard.textContent = 'Listening…'; },
         onWords: (finalText, interim) => { heard.innerHTML = finalText || interim ? `${safe(finalText)}<span class="cop-interim">${safe(interim)}</span>` : 'Listening…'; },
@@ -144,6 +152,52 @@
   document.getElementById('copDone').addEventListener('click', () => stopListening(false));
   document.getElementById('copCancel').addEventListener('click', () => { stopListening(true); heard.textContent = ''; });
 
+  // ---- The quick bar: small by default (one line to write or say), the full conversation one tap away ----
+  const quick = document.getElementById('copQuick');
+  const expandBtn = document.getElementById('copExpand');
+  const PLACEHOLDERS = ['Write or say anything…', 'Remind me at 5pm to call Papa', 'Add a task for tomorrow', 'What is due today?', 'Open my Goa notes'];
+  const setExpanded = on => {
+    panel.classList.toggle('is-expanded', on);
+    expandBtn.setAttribute('aria-pressed', String(on));
+    expandBtn.setAttribute('aria-label', on ? 'Back to the quick bar' : 'Show the full conversation');
+    if (on) scrollDown();
+  };
+  expandBtn.addEventListener('click', () => setExpanded(!panel.classList.contains('is-expanded')));
+
+  // Suggestions that come from your own day, not a fixed list
+  async function paintQuick() {
+    const chips = [];
+    try {
+      const w = await fetch('/api/home/workload').then(r => (r.ok ? r.json() : null));
+      const c = (w && w.briefing && w.briefing.counts) || {};
+      const next = ((w && w.briefing && w.briefing.focus) || [])[0];
+      if (c.overdue) chips.push(`Reschedule my ${c.overdue} overdue ${c.overdue === 1 ? 'task' : 'tasks'}`);
+      if (c.today) chips.push('What is due today?');
+      else if (next) chips.push(`I finished ${next.text}`.slice(0, 60));
+      chips.push('Plan my day');
+    } catch { /* the fixed suggestions below are enough */ }
+    if (chips.length < 2) chips.push('Remind me at 5pm to call Papa');
+    quick.innerHTML = chips.slice(0, 3).map(c => `<button type="button" class="ghost cop-chip">${safe(c)}</button>`).join('');
+  }
+  quick.addEventListener('click', event => {
+    const chip = event.target.closest('.cop-chip');
+    if (chip) send(chip.textContent.trim(), {spoken: false});
+  });
+
+  // Typing means you want to type: stop listening
+  input.addEventListener('input', () => { if (listening) stopListening(true); });
+  // Up arrow brings back what you last said, to fix it or send it again
+  let lastSent = read('lifeInboxCopilotLast') || '';
+  input.addEventListener('keydown', event => {
+    if (event.key === 'ArrowUp' && !input.value && lastSent) { event.preventDefault(); input.value = lastSent; input.setSelectionRange(lastSent.length, lastSent.length); }
+  });
+  // Outside click puts the quick bar away (never while it is listening or working, never in the full view)
+  document.addEventListener('pointerdown', event => {
+    if (!isOpen() || panel.classList.contains('is-expanded') || listening || busy) return;
+    if (panel.contains(event.target) || orb.contains(event.target) || event.target.closest('.note-sheet, .pick-layer')) return;
+    close();
+  }, true);
+
   // ---- Sending, and showing what happened ----
   form.addEventListener('submit', event => {
     event.preventDefault();
@@ -170,6 +224,8 @@
     if (busy) return;
     busy = true;
     hello.hidden = true;
+    panel.classList.add('has-turns');
+    lastSent = text; store('lifeInboxCopilotLast', text);
     const you = document.createElement('div');
     you.className = 'cop-turn cop-you';
     you.textContent = text;
@@ -197,6 +253,7 @@
     } finally {
       busy = false;
       scrollDown();
+      if (!spoken) input.focus({preventScroll: true});
     }
   }
 

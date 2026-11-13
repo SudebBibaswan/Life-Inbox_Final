@@ -51,32 +51,92 @@
     return el;
   }
 
-  function createCosmicConstellationSvg() {
-    const svg = makeSvgEl('svg', {
-      class: 'cosmic-constellations',
+  // One shooting star every ~6.5 seconds, always the same path, left to right: it slips out from under the
+  // top bar, crosses diagonally behind the word "mind?" in the Capture headline (it is behind the text,
+  // so the letters stay on top), and carries on to the right. CSS shows it on the Capture page only.
+  function createCosmicMeteor() {
+    const meteor = document.createElement('div');
+    meteor.className = 'cosmic-meteor';
+    meteor.setAttribute('aria-hidden', 'true');
+    const dx = 600;   // travel in px; the slope (0.4) is what lines it up with the headline
+    const dy = 240;
+    meteor.style.setProperty('--sx', 'calc(50% - 10px)');
+    meteor.style.setProperty('--sy', '68px');
+    meteor.style.setProperty('--dx', `${dx}px`);
+    meteor.style.setProperty('--dy', `${dy}px`);
+    meteor.style.setProperty('--ang', `${(Math.atan2(dy, dx) * 180 / Math.PI).toFixed(1)}deg`);
+    return meteor;
+  }
+
+  function createCutieCloudsSvg() {
+    const NS = (tag, attrs) => makeSvgEl(tag, attrs);
+    const svg = NS('svg', {
+      class: 'cutie-clouds',
       viewBox: '0 0 1200 800',
       preserveAspectRatio: 'xMidYMid slice',
       'aria-hidden': 'true'
     });
-    const pathAttrs = {
-      fill: 'none',
-      stroke: 'rgba(197, 182, 255, 0.22)',
-      'stroke-width': '1',
-      'stroke-dasharray': '3 5'
-    };
-    // Delicate upper-right celestial constellation
-    svg.appendChild(makeSvgEl('path', Object.assign({ d: 'M890 120 L955 155 L1035 128 L1095 192 L1018 242 L955 155' }, pathAttrs)));
-    // Quiet lower-left constellation
-    svg.appendChild(makeSvgEl('path', Object.assign({ d: 'M120 620 L195 575 L270 612 L335 552' }, pathAttrs)));
+    // A soft pink outline and a gentle shadow for each cloud, so overlapping clouds stay separate
+    const defs = NS('defs');
+    const fx = NS('filter', { id: 'clFx', x: '-25%', y: '-35%', width: '150%', height: '180%' });
+    [
+      ['feMorphology', { in: 'SourceAlpha', operator: 'dilate', radius: '0.9', result: 'grow' }],
+      ['feFlood', { 'flood-color': '#e9c4d6', result: 'ink' }],
+      ['feComposite', { in: 'ink', in2: 'grow', operator: 'in', result: 'outline' }],
+      ['feGaussianBlur', { in: 'SourceAlpha', stdDeviation: '4', result: 'blur' }],
+      ['feOffset', { in: 'blur', dy: '6', result: 'blurDown' }],
+      ['feFlood', { 'flood-color': '#a8467a', 'flood-opacity': '0.14', result: 'tint' }],
+      ['feComposite', { in: 'tint', in2: 'blurDown', operator: 'in', result: 'shadow' }]
+    ].forEach(([tag, attrs]) => fx.appendChild(NS(tag, attrs)));
+    const merge = NS('feMerge');
+    ['shadow', 'outline', 'SourceGraphic'].forEach(n => merge.appendChild(NS('feMergeNode', { in: n })));
+    fx.appendChild(merge);
+    defs.appendChild(fx);
+    svg.appendChild(defs);
 
-    const stars = [
-      [890, 120, 2.2], [955, 155, 2.8], [1035, 128, 2.1], [1095, 192, 2.5], [1018, 242, 2.0],
-      [120, 620, 2.0], [195, 575, 2.6], [270, 612, 2.1], [335, 552, 2.5]
+    // One close cluster on the right: [centre x, centre y, width, face]. Back clouds first.
+    const clouds = [
+      [982, 214, 66, 'sleepy'],
+      [1090, 128, 46, ''],
+      [1036, 176, 112, 'smile']
     ];
-    for (const [cx, cy, r] of stars) {
-      svg.appendChild(makeSvgEl('circle', { cx, cy, r: r * 2.5, fill: 'rgba(147, 126, 249, 0.24)' }));
-      svg.appendChild(makeSvgEl('circle', { cx, cy, r, fill: '#f3f0ff' }));
-    }
+    clouds.forEach(([cx, cy, w, face], i) => {
+      const grad = NS('linearGradient', { id: `clg${i}`, gradientUnits: 'userSpaceOnUse', x1: 0, y1: cy - w * 0.3, x2: 0, y2: cy + w * 0.3 });
+      [['0', '#ffffff'], ['0.55', '#ffffff'], ['1', '#fdeaf3']].forEach(([o, c]) => grad.appendChild(NS('stop', { offset: o, 'stop-color': c })));
+      defs.appendChild(grad);
+      const fill = `url(#clg${i})`;
+      const g = NS('g', { class: 'cl', filter: 'url(#clFx)', fill });
+      // a rounded base with four bumps of different sizes, so it looks puffy and a little uneven
+      g.appendChild(NS('rect', { x: cx - w * 0.47, y: cy, width: w * 0.94, height: w * 0.26, rx: w * 0.13 }));
+      g.appendChild(NS('circle', { cx: cx - w * 0.26, cy: cy + w * 0.03, r: w * 0.17 }));
+      g.appendChild(NS('circle', { cx: cx - w * 0.06, cy: cy - w * 0.12, r: w * 0.24 }));
+      g.appendChild(NS('circle', { cx: cx + w * 0.18, cy: cy - w * 0.04, r: w * 0.2 }));
+      g.appendChild(NS('circle', { cx: cx + w * 0.34, cy: cy + w * 0.06, r: w * 0.13 }));
+      if (face) {
+        const fx0 = cx - w * 0.02;
+        const ey = cy + w * 0.1;
+        const dx = w * 0.15;
+        if (face === 'sleepy') {
+          g.appendChild(NS('path', { class: 'cl-face', d: `M${fx0 - dx - w * 0.04} ${ey} q${w * 0.04} ${w * 0.035} ${w * 0.08} 0 M${fx0 + dx - w * 0.04} ${ey} q${w * 0.04} ${w * 0.035} ${w * 0.08} 0` }));
+        } else {
+          [-dx, dx].forEach(off => {
+            g.appendChild(NS('circle', { class: 'cl-eye', cx: fx0 + off, cy: ey, r: w * 0.036 }));
+            g.appendChild(NS('circle', { class: 'cl-shine', cx: fx0 + off - w * 0.011, cy: ey - w * 0.013, r: w * 0.012 }));
+          });
+        }
+        g.appendChild(NS('path', { class: 'cl-face', d: `M${fx0 - w * 0.05} ${ey + w * 0.05} q${w * 0.05} ${w * 0.055} ${w * 0.1} 0` }));
+        [-1, 1].forEach(side => g.appendChild(NS('ellipse', { class: 'cl-blush', cx: fx0 + side * (dx + w * 0.08), cy: ey + w * 0.05, rx: w * 0.055, ry: w * 0.032 })));
+      }
+      svg.appendChild(g);
+    });
+
+    // two tiny sparkles around the big cloud
+    const sparkle = (x, y, r) => NS('path', {
+      class: 'cl-sparkle',
+      d: `M${x} ${y - r} L${x + r * 0.28} ${y - r * 0.28} L${x + r} ${y} L${x + r * 0.28} ${y + r * 0.28} L${x} ${y + r} L${x - r * 0.28} ${y + r * 0.28} L${x - r} ${y} L${x - r * 0.28} ${y - r * 0.28} Z`
+    });
+    svg.appendChild(sparkle(1052, 116, 6));
+    svg.appendChild(sparkle(1028, 248, 5));
     return svg;
   }
 
@@ -109,8 +169,8 @@
     const img = document.createElement('img');
     img.src = src;
     img.alt = alt || '';
-    img.loading = 'lazy';
-    img.decoding = 'async';
+    img.loading = 'eager';
+    img.decoding = 'sync';
     wrap.appendChild(img);
     return wrap;
   }
@@ -133,20 +193,14 @@
         '<div class="cosmic-stars cosmic-stars-far"></div>' +
         '<div class="cosmic-stars cosmic-stars-mid"></div>' +
         '<div class="cosmic-stars cosmic-stars-near"></div>';
-      layer.appendChild(createCosmicConstellationSvg());
-      if (!prefersReducedMotion()) {
-        const m1 = document.createElement('div');
-        m1.className = 'cosmic-shooting-star m1';
-        const m2 = document.createElement('div');
-        m2.className = 'cosmic-shooting-star m2';
-        layer.append(m1, m2);
-      }
+      if (!prefersReducedMotion()) layer.appendChild(createCosmicMeteor());
     } else if (theme === 'cutie') {
       layer.className = 'theme-atmo-layer cutie-sky';
       layer.innerHTML =
         '<div class="cutie-pastel-sparkles"></div>' +
         '<div class="cutie-cloud c1"></div>' +
         '<div class="cutie-cloud c2"></div>';
+      layer.appendChild(createCutieCloudsSvg());
     }
 
     document.body.prepend(layer);
@@ -474,6 +528,22 @@
   document.addEventListener('appearance:changed', () => {
     applyThemeDecorations(true);
   });
+
+  // The Capture decorations (clouds, shooting star) belong to the top of the front page:
+  // as soon as the page is scrolled they fade away, and they return at the top.
+  (function hideDecorOnScroll() {
+    const root = document.documentElement;
+    let ticking = false;
+    function sync() {
+      ticking = false;
+      root.classList.toggle('decor-scrolled', (window.scrollY || root.scrollTop || 0) > 24);
+    }
+    window.addEventListener('scroll', () => {
+      if (!ticking) { ticking = true; requestAnimationFrame(sync); }
+    }, { passive: true });
+    window.addEventListener('hashchange', sync);
+    sync();
+  })();
 
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', () => {

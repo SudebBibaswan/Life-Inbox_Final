@@ -16,7 +16,9 @@ target_metadata = Base.metadata
 
 
 def database_url() -> str:
-    return os.getenv("DATABASE_URL", config.get_main_option("sqlalchemy.url"))
+    from app.config import normalize_database_url
+
+    return normalize_database_url(os.getenv("DATABASE_URL", config.get_main_option("sqlalchemy.url")))
 
 
 def include_object(object_, name, type_, reflected, compare_to) -> bool:

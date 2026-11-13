@@ -93,3 +93,24 @@ def test_demo_workspace_stays_with_its_owner(demo_app):
         assert client_b.delete("/api/demo-workspace", headers=headers).json()["removed"] is False
 
     assert client_a.get("/api/demo-workspace").json()["loaded"] is True
+
+
+def test_lite_demo_is_small_but_still_shows_every_feature(demo_app):
+    _main, _database, client = demo_app
+    _login(client, "lite-owner@example.com")
+    personal = client.post("/api/items", json={"raw_text": "My personal note must remain"}).json()
+    headers = {"X-Life-Inbox-Demo": "1"}
+
+    loaded = client.post("/api/demo-workspace/load?size=lite", headers=headers).json()
+    assert loaded["items"] <= 30 and loaded["tasks"] <= 15
+    assert loaded["topics"] >= 8 and loaded["parked"] >= 1 and loaded["relations"] >= 1 and loaded["focus_sessions"] >= 1
+
+    counts = client.get("/api/briefing").json()["counts"]
+    assert counts["overdue"] >= 1 and counts["today"] >= 1 and counts["upcoming"] >= 1 and counts["unscheduled"] >= 1
+    statuses = {task["status"] for task in client.get("/api/tasks?status=all").json()}
+    assert {"open", "completed"} <= statuses
+
+    # Switching back to the full showcase replaces only demo rows.
+    full = client.post("/api/demo-workspace/refresh?size=full", headers=headers).json()
+    assert full["items"] >= 55 and full["tasks"] == 30
+    assert client.get(f"/api/items/{personal['id']}").status_code == 200

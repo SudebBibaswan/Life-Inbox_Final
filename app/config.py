@@ -38,16 +38,25 @@ class AppConfig:
         return self.database_url.startswith("postgresql")
 
 
+def normalize_database_url(url: str) -> str:
+    """Hosts such as Render give "postgres://" or "postgresql://"; this app uses the psycopg 3 driver."""
+    url = (url or "").strip()
+    for prefix in ("postgres://", "postgresql://"):
+        if url.startswith(prefix):
+            return "postgresql+psycopg://" + url[len(prefix):]
+    return url
+
+
 def _truthy(name: str, default: str = "") -> bool:
     return os.getenv(name, default).strip().lower() in {"1", "true", "yes"}
 
 
 def load_config(*, strict: Optional[bool] = None) -> AppConfig:
     environment = os.getenv("LIFE_INBOX_ENV", "local").strip() or "local"
-    database_url = os.getenv(
+    database_url = normalize_database_url(os.getenv(
         "DATABASE_URL",
         "sqlite:///./data/life_inbox.db",
-    ).strip()
+    ))
     upload_dir = os.getenv("LIFE_INBOX_UPLOAD_DIR", "./data/uploads").strip()
     session_secret = os.getenv("LIFE_INBOX_SESSION_SECRET", "").strip()
     auth_mode = os.getenv("LIFE_INBOX_AUTH_MODE", "dev").strip() or "dev"

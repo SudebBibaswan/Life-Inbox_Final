@@ -1,8 +1,9 @@
 """One door to a language model, so no feature cares which one answers.
 
-OpenAI, Gemini, and Claude are optional. A Gemini key added in Settings is held only
-in this process's memory and scoped to the signed-in owner. Environment keys remain
-available for local/server configuration. With no provider, features use local rules.
+OpenAI, Gemini, and Claude are optional. A Gemini key added in Settings is scoped to the
+signed-in owner, kept in memory and saved encrypted in the database, so it survives restarts
+and works on every server instance. Environment keys remain available as a server-wide
+fallback. With no provider, features use local rules.
 
 Text sent to a model has already gone through app.privacy.prepare.
 """
@@ -27,6 +28,9 @@ CLAUDE_SYSTEM = "You are a precise assistant inside a personal notes app. Follow
 _CLAUDE_ENV_DROP = ("CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT")
 _GEMINI_KEYS_BY_OWNER: dict[int, str] = {}
 _GEMINI_MODELS_BY_OWNER: dict[int, str] = {}
+# owner -> (checked_at, key or None, model or None): the database copy of a Settings key
+_GEMINI_STORED: dict[int, tuple[float, Optional[str], Optional[str]]] = {}
+_GEMINI_STORED_TTL = 30.0
 _OLLAMA_PROBE: tuple[float, bool] = (0.0, False)
 _OLLAMA_EMBED_PROBE: tuple[float, bool] = (0.0, False)
 _EMBEDDING_CACHE: OrderedDict[tuple[int | None, str, str], list[float]] = OrderedDict()
@@ -104,16 +108,42 @@ def _current_owner_id() -> Optional[int]:
         return None
 
 
+def _stored_gemini(owner_id: Optional[int]) -> tuple[Optional[str], Optional[str]]:
+    """This owner's saved Settings key from the database (briefly cached). Only the signed-in
+    owner's own row is ever read."""
+    if owner_id is None or owner_id != _current_owner_id():
+        return None, None
+    now = time.monotonic()
+    cached = _GEMINI_STORED.get(owner_id)
+    if cached and now - cached[0] < _GEMINI_STORED_TTL:
+        return cached[1], cached[2]
+    key = model = None
+    try:
+        from app.database import load_ai_key
+
+        found = load_ai_key("gemini")
+        if found:
+            key, model = found
+    except Exception:
+        key = model = None
+    _GEMINI_STORED[owner_id] = (now, key, model)
+    return key, model
+
+
 def gemini_key(owner_id: Optional[int] = None) -> str:
-    """Return this owner's session key, falling back to the server environment."""
+    """Return this owner's own key (memory, then the saved copy), falling back to the server environment."""
     owner_id = _current_owner_id() if owner_id is None else owner_id
     if owner_id is not None and owner_id in _GEMINI_KEYS_BY_OWNER:
         return _GEMINI_KEYS_BY_OWNER[owner_id]
+    stored, _model = _stored_gemini(owner_id)
+    if stored:
+        return stored
     return os.getenv("GEMINI_API_KEY", "").strip()
 
 
 def set_gemini_key(owner_id: int, key: str) -> None:
     _GEMINI_KEYS_BY_OWNER[owner_id] = key
+    _GEMINI_STORED.pop(owner_id, None)
 
 
 def set_gemini_model(owner_id: int, model: str) -> None:
@@ -134,11 +164,15 @@ def normalize_gemini_model(model: Optional[str]) -> str:
 def clear_gemini_key(owner_id: int) -> None:
     _GEMINI_KEYS_BY_OWNER.pop(owner_id, None)
     _GEMINI_MODELS_BY_OWNER.pop(owner_id, None)
+    _GEMINI_STORED[owner_id] = (time.monotonic(), None, None)
 
 
 def has_session_gemini_key(owner_id: Optional[int] = None) -> bool:
+    """True when this owner connected their own key in Settings (in memory or saved)."""
     owner_id = _current_owner_id() if owner_id is None else owner_id
-    return owner_id is not None and owner_id in _GEMINI_KEYS_BY_OWNER
+    if owner_id is None:
+        return False
+    return owner_id in _GEMINI_KEYS_BY_OWNER or bool(_stored_gemini(owner_id)[0])
 
 
 def provider() -> Optional[str]:
@@ -176,6 +210,10 @@ def model_name(which: Optional[str] = None) -> str:
         owner_id = _current_owner_id()
         if owner_id is not None and owner_id in _GEMINI_MODELS_BY_OWNER:
             return _GEMINI_MODELS_BY_OWNER[owner_id]
+        if owner_id is not None and owner_id not in _GEMINI_KEYS_BY_OWNER:
+            stored_key, stored_model = _stored_gemini(owner_id)
+            if stored_key and stored_model:
+                return stored_model
         return os.getenv("GEMINI_MODEL", "gemini-3.8-flash").strip() or "gemini-3.8-flash"
     if which == "claude":
         return os.getenv("LIFE_INBOX_CLAUDE_MODEL", "haiku").strip() or "haiku"

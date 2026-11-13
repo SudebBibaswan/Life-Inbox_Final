@@ -1,0 +1,47 @@
+# Render Blueprint: one web service (built from the Dockerfile) and one PostgreSQL database.
+# In Render: New + -> Blueprint -> pick this repository -> fill in the values marked "sync: false".
+# Secrets are never written here; Render generates the session secret and asks you for the Gemini key.
+services:
+  - type: web
+    name: life-inbox
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT                      # the Dockerfile serves on 8000
+        value: "8000"
+      - key: DATABASE_URL              # Render's postgresql:// URL is converted to the psycopg driver by the app
+        fromDatabase:
+          name: life-inbox-db
+          property: connectionString
+      - key: LIFE_INBOX_ENV
+        value: beta
+      - key: LIFE_INBOX_AUTH_MODE      # real email + password accounts
+        value: password
+      - key: LIFE_INBOX_ALLOW_DEV_LOGIN  # no one-click demo login on the public site
+        value: "0"
+      - key: LIFE_INBOX_SESSION_SECRET  # signs sign-in cookies and protects saved Gemini keys; keep it stable
+        generateValue: true
+      - key: LIFE_INBOX_UPLOAD_DIR
+        value: /data/uploads
+      - key: LIFE_INBOX_TIMEZONE
+        value: Asia/Kolkata
+      - key: LIFE_INBOX_DISABLE_OLLAMA  # no local model on the server
+        value: "1"
+      # Gemini for everyone (optional): people can also connect their own key in Settings,
+      # which is saved encrypted to their account and survives restarts.
+      - key: LIFE_INBOX_LLM
+        value: gemini
+      - key: GEMINI_MODEL
+        value: gemini-3.1-flash-lite
+      - key: GEMINI_API_KEY
+        sync: false                    # Render asks for it; leave empty to rely on per-user keys only
+      - key: LIFE_INBOX_PUBLIC_URL     # e.g. https://life-inbox.onrender.com (only needed for Google sign-in)
+        sync: false
+
+databases:
+  - name: life-inbox-db
+    plan: free
+    databaseName: lifeinbox
+    user: lifeinbox

@@ -131,7 +131,7 @@ def test_login_is_rate_limited(env):
         client.post(
             "/api/auth/login", json={"email": "ada@example.com", "password": f"bad-guess-{i}"}
         ).status_code
-        for i in range(12)
+        for i in range(25)
     ]
     assert 429 in statuses
     assert statuses[0] == 401
@@ -180,3 +180,41 @@ def test_strict_config_rejects_dev_login_in_any_auth_mode(monkeypatch, dev_login
     else:
         # An empty value is not truthy, so dev login is off and config is valid.
         assert load_config().auth_mode == "password"
+
+
+def test_local_successful_sign_ins_never_lock_you_out(env):
+    """On your own laptop only failed attempts count, and a success clears them."""
+    client = env()
+    assert _register(client).status_code == 200
+    for _ in range(30):
+        ok = client.post("/api/auth/login", json={"email": "ada@example.com", "password": PASSWORD})
+        assert ok.status_code == 200, ok.text
+    for i in range(5):
+        assert client.post("/api/auth/login", json={"email": "ada@example.com", "password": f"typo-{i}-xxxxx"}).status_code == 401
+    assert client.post("/api/auth/login", json={"email": "ada@example.com", "password": PASSWORD}).status_code == 200
+
+
+def test_local_lockout_says_how_long_to_wait(env):
+    client = env()
+    _register(client)
+    last = None
+    for i in range(25):
+        last = client.post("/api/auth/login", json={"email": "ada@example.com", "password": f"bad-{i}-xxxxxx"})
+        if last.status_code == 429:
+            break
+    assert last.status_code == 429
+    assert "seconds" in last.json()["detail"] and int(last.headers["Retry-After"]) > 0
+
+
+def test_deployed_servers_keep_counting_every_attempt(env, monkeypatch):
+    client = env()
+    _register(client)
+    import app.auth as auth
+
+    monkeypatch.setattr(auth, "_local_auth", lambda: False)
+    auth.auth_limiter.reset()
+    statuses = [
+        client.post("/api/auth/login", json={"email": "ada@example.com", "password": PASSWORD}).status_code
+        for _ in range(12)
+    ]
+    assert statuses[0] == 200 and 429 in statuses

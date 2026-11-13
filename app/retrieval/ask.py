@@ -706,7 +706,7 @@ def _entity_definition_payload(question: str, ranked: list[RankedPassage], citat
     if (query_plan or {}).get("intent") != "entity_definition":
         return None
     query = str((query_plan or {}).get("search_query") or question)
-    match = re.search(r"\b(?:what(?:'s| is)|tell me about)\s+([A-Z][A-Za-z0-9_-]{1,80})\b", query, re.I)
+    match = re.search(r"\b(?:what(?:'s| is)|tell me about|explain|describe)\s+([A-Z][A-Za-z0-9_-]{1,80})\b", query, re.I)
     if not match:
         return None
     entity = match.group(1)
@@ -732,12 +732,23 @@ def _entity_definition_payload(question: str, ranked: list[RankedPassage], citat
     return None
 
 
+def _with_follow_on_sentences(sentences: list[str], start: int, limit: int = 600) -> str:
+    """The defining sentence plus the ones right after it in the same note, which keep
+    describing the same thing ("It will deliver...", "My goal is..."). Original words only."""
+    parts = [sentences[start]]
+    for sentence in sentences[start + 1:start + 5]:
+        if len(" ".join(parts + [sentence])) > limit:
+            break
+        parts.append(sentence)
+    return " ".join(parts)
+
+
 def _library_entity_definition(question: str, query_plan: Optional[dict]) -> Optional[dict]:
     """Find an explicit definition in raw saved text, including unprocessed notes."""
     if (query_plan or {}).get("intent") != "entity_definition":
         return None
     query = str((query_plan or {}).get("search_query") or question)
-    match = re.search(r"\b(?:what(?:'s| is)|tell me about)\s+([A-Z][A-Za-z0-9_-]{1,80})\b", query, re.I)
+    match = re.search(r"\b(?:what(?:'s| is)|tell me about|explain|describe)\s+([A-Z][A-Za-z0-9_-]{1,80})\b", query, re.I)
     if not match:
         return None
     entity = match.group(1)
@@ -746,10 +757,25 @@ def _library_entity_definition(question: str, query_plan: Optional[dict]) -> Opt
         from app.database import list_items_from_db
         for item in list_items_from_db(limit=None):
             text = str(item.get("raw_text") or item.get("extracted_text") or "")
-            for sentence in re.split(r"(?<=[.!?])\s+|;\s+", text):
-                clean = " ".join(sentence.split())
+            sentences = [" ".join(s.split()) for s in re.split(r"(?<=[.!?])\s+", text) if s.strip()]
+            for index, clean in enumerate(sentences):
                 if definition.search(clean):
-                    return {"question": question, "answer": clean, "confidence": "high", "citations": [],
+                    answer = _with_follow_on_sentences(sentences, index)
+                    citation = {
+                        "id": _citation_id(int(item["id"]), 1),
+                        "item_id": item["id"],
+                        "item_type": item.get("item_type"),
+                        "title": item.get("title"),
+                        "excerpt": text[:320],
+                        "source_kind": "text",
+                        "preview_url": None,
+                        "created_at": item.get("created_at"),
+                        "page": None,
+                        "score": 1.0,
+                        "classification": None,
+                        "extraction": None,
+                    }
+                    return {"question": question, "answer": answer, "confidence": "high", "citations": [citation],
                             "answer_kind": "grounded_summary", "mode": "extractive_fallback",
                             "decision_route": "deterministic_library_entity_definition"}
     except Exception:
@@ -1480,7 +1506,7 @@ def build_grounded_answer(
                     "today": str(today_in_configured_tz()),
                 },
                 model_name="rules",
-                prompt_version="ask-deterministic-v1",
+                prompt_version="ask-deterministic-v2",
                 source_version=deterministic_source_version,
             )
             deterministic_cache = AICacheService.get(
@@ -1489,7 +1515,7 @@ def build_grounded_answer(
                 cache_key=deterministic_cache_key,
                 source_version=deterministic_source_version,
                 model_name="rules",
-                prompt_version="ask-deterministic-v1",
+                prompt_version="ask-deterministic-v2",
             )
             if deterministic_cache and isinstance(deterministic_cache.get("payload"), dict):
                 cached_payload = dict(deterministic_cache["payload"])
@@ -1587,7 +1613,7 @@ def build_grounded_answer(
                 cache_key=deterministic_cache_key,
                 response_payload=payload,
                 model_name="rules",
-                prompt_version="ask-deterministic-v1",
+                prompt_version="ask-deterministic-v2",
                 source_version=deterministic_source_version,
                 request_type="sync",
             )

@@ -233,17 +233,66 @@ class AttemptLimiter:
         if len(self._hits) > 10_000:
             self._hits = {k: v for k, v in self._hits.items() if v and now - v[-1] < self.window_seconds}
 
+    def blocked(self, key: str) -> Optional[int]:
+        """Seconds to wait if this key is over the limit, without counting a new attempt."""
+        now = time.monotonic()
+        recent = [t for t in self._hits.get(key, []) if now - t < self.window_seconds]
+        self._hits[key] = recent
+        if len(recent) >= self.max_attempts:
+            return int(self.window_seconds - (now - recent[0])) + 1
+        return None
+
+    def record(self, key: str) -> None:
+        self._hits.setdefault(key, []).append(time.monotonic())
+
+    def forget(self, key: str) -> None:
+        self._hits.pop(key, None)
+
     def reset(self) -> None:
         self._hits.clear()
 
 
 auth_limiter = AttemptLimiter()
+# On your own laptop (local mode) only *failed* sign-ins count, with a little more room, and a
+# successful sign-in clears them. Deployed servers keep the strict limiter above (every attempt counts).
+local_auth_limiter = AttemptLimiter(max_attempts=20, window_seconds=120)
+
+
+def _auth_keys(request: Request, email: str) -> tuple[str, str]:
+    host = request.client.host if request.client else "unknown"
+    return f"ip:{host}", f"email:{email.strip().lower()}"
+
+
+def _local_auth() -> bool:
+    return load_config(strict=False).environment == "local"
 
 
 def enforce_auth_rate_limit(request: Request, email: str) -> None:
-    host = request.client.host if request.client else "unknown"
-    auth_limiter.check(f"ip:{host}")
-    auth_limiter.check(f"email:{email.strip().lower()}")
+    keys = _auth_keys(request, email)
+    if not _local_auth():
+        for key in keys:
+            auth_limiter.check(key)
+        return
+    for key in keys:
+        wait = local_auth_limiter.blocked(key)
+        if wait is not None:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Too many failed attempts. Try again in {wait} seconds.",
+                headers={"Retry-After": str(wait)},
+            )
+
+
+def note_auth_result(request: Request, email: str, succeeded: bool) -> None:
+    """Local mode only: count a failed attempt, or clear this email's failures after a success."""
+    if not _local_auth():
+        return
+    ip_key, email_key = _auth_keys(request, email)
+    if succeeded:
+        local_auth_limiter.forget(email_key)
+    else:
+        local_auth_limiter.record(ip_key)
+        local_auth_limiter.record(email_key)
 
 
 # Expensive calls (model, transcription, outbound fetch, large uploads), counted per signed-in
