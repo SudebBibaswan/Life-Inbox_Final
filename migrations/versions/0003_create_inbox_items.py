@@ -75,8 +75,9 @@ def _copy_legacy_notes(bind) -> None:
             JOIN inbox_items ON inbox_items.id = notes.id
             WHERE inbox_items.item_type != 'text'
                OR inbox_items.raw_text != notes.text
-               OR inbox_items.created_at != notes.created_at
-               OR inbox_items.updated_at IS NOT notes.updated_at
+               OR inbox_items.created_at != notes.created_at  
+               OR (inbox_items.updated_at IS NULL) != (notes.updated_at IS NULL)    
+               OR inbox_items.updated_at != notes.updated_at
             LIMIT 1
             """
         )
