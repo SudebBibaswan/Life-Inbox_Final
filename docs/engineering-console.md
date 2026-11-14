@@ -1,4 +1,4 @@
-# Engineering Console — essential operational view
+# Observability — protected engineering console
 
 The initial scope is intentionally small: Overview, Live Traffic, API Explorer,
 Performance, Errors & Logs, Request Traces, Database, Jobs, AI Usage, and safe
@@ -32,7 +32,7 @@ $env:LIFE_INBOX_ENGINEERING_USER_IDS="YOUR_NUMERIC_USER_ID"
 ```
 
 Comma-separate IDs for multiple operators. Sign in, open the account dropdown,
-and choose **Engineering Console**. The URL is `/engineering`. Every console API
+and choose **Observability**. The URL is `/engineering`. Every console API
 enforces the same session and operator grant. Disabled is the default. Revocation
 requires removing the ID from the server environment and restarting.
 

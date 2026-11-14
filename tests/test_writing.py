@@ -46,8 +46,8 @@ def test_model_learns_names_and_what_comes_next():
 
 def test_writing_help_is_per_person(client):
     client.post("/api/auth/dev-login", json={"email": "alice-wr@example.com"})
-    for _ in range(2):
-        client.post("/api/items", json={"raw_text": "Call Papa about the zamindari papers."})
+    client.post("/api/items", json={"raw_text": "Call Papa about the zamindari papers."})
+    client.post("/api/items", json={"raw_text": "Please call Papa about the property papers tonight."})
     alice = client.get("/api/writing").json()
     assert alice["suggest"] is True and alice["autocorrect"] is True
     assert ["Papa", 2] in alice["next"]["call"]
@@ -66,6 +66,18 @@ def test_writing_help_is_per_person(client):
     bob = client.get("/api/writing").json()
     assert bob["words"] == [] and bob["next"] == {} and bob["autocorrect"] is True and bob["kept"] == []
     assert "zamindari" not in str(bob).lower()
+
+
+def test_writing_sample_is_bounded_and_uses_recent_items(client):
+    """Settings must not read an unbounded inbox just to offer writing help."""
+    client.post("/api/auth/dev-login", json={"email": "writing-sample@example.com"})
+    for number in range(3):
+        response = client.post("/api/items", json={"raw_text": f"recent sample {number} " + "x" * 100})
+        assert response.status_code == 200
+
+    model = client.get("/api/writing").json()
+    assert "recent" in dict(model["words"])
+    assert "x" not in dict(model["words"])
 
 
 def test_you_set_the_name_ask_greets_you_with(client):

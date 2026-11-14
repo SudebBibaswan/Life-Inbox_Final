@@ -5200,6 +5200,38 @@ function homeTaskRows(rootId, tasks, emptyText) {
   }).join('');
 }
 
+function briefingRecordLink(record) {
+  const taskId = Number(record?.source_task_id || record?.target_task_id || 0);
+  const itemId = Number(record?.source_item_id || record?.target_item_id || 0);
+  const label = record?.context_project_name || record?.source_item_title || record?.source_label || record?.target_label || 'Open recorded context';
+  if (taskId) return `<a href="#tasks" data-task-ref="${taskId}" class="home-briefing-record">${esc(label)}</a>`;
+  if (itemId) return `<a href="#library" data-item-id="${itemId}" class="home-briefing-record">${esc(label)}</a>`;
+  return `<span class="home-briefing-record">${esc(label)}</span>`;
+}
+
+function renderHomeDailyBriefing(briefing) {
+  const root = document.getElementById('homeDailyBriefing');
+  if (!root) return;
+  if (!briefing || typeof briefing !== 'object') {
+    root.innerHTML = '<p class="home-empty">Your daily briefing is unavailable. Refresh to try again.</p>';
+    return;
+  }
+  const counts = briefing.counts || {};
+  const chips = [
+    [counts.overdue, 'overdue'], [counts.today, 'today'], [counts.upcoming, 'upcoming'],
+  ].filter(([count]) => Number(count) > 0).map(([count, label]) => `<a href="#tasks" class="home-briefing-chip">${Number(count)} ${esc(label)}</a>`);
+  const relationships = briefing.relationships || {};
+  const groups = [
+    ['Blockers & dependencies', relationships.blockers],
+    ['Follow-ups', relationships.follow_ups],
+    ['Commitments', relationships.pending_commitments],
+  ].filter(([, records]) => Array.isArray(records) && records.length);
+  const focus = briefing.focus_suggestion;
+  const focusHtml = focus ? `<a class="home-briefing-focus" href="#tasks" data-task-ref="${Number(focus.task_id)}"><span>${esc(focus.label || 'Suggested focus')}</span><b>${esc(focus.text || 'Open task')}</b><small>${esc(focus.explanation || focus.reason || '')}</small></a>` : '';
+  const relationHtml = groups.map(([title, records]) => `<div class="home-briefing-group"><span>${esc(title)}</span>${records.slice(0, 2).map(briefingRecordLink).join('')}</div>`).join('');
+  root.innerHTML = `<p class="home-briefing-summary">${esc(briefing.summary || 'No dated open tasks or recorded follow-ups today.')}</p>${chips.length ? `<div class="home-briefing-chips">${chips.join('')}</div>` : ''}${focusHtml}${relationHtml || (!focus ? '<p class="home-empty">Add dates, commitments, or dependencies to see a more detailed briefing.</p>' : '')}`;
+}
+
 function renderParkingPreview(summary) {
   const root = document.getElementById('homeParkingItems');
   if (!root) return;
@@ -5551,6 +5583,7 @@ function applyHomeWorkload(workload, summary) {
   }
   homeTaskRows('homeFocus', focusTasks, 'No tasks need your attention today. Enjoy the space.');
   homeTaskRows('homeUpcoming', attention.upcoming || [], 'Nothing scheduled ahead yet.');
+  renderHomeDailyBriefing(briefing);
   renderHomeInsight(summary || {}, briefing, null);
   syncFocus(null, homeLoadController?.signal);
 }
@@ -5610,6 +5643,13 @@ function loadHomeDashboard({force = false} = {}) {
 }
 
 document.getElementById('homeDateFocusClear')?.addEventListener('click', () => setHomeDate(null));
+document.getElementById('homeBriefingRefresh')?.addEventListener('click', async event => {
+  const button = event.currentTarget;
+  button.disabled = true;
+  button.textContent = 'Refreshing…';
+  try { await loadHomeDashboard({force: true}); }
+  finally { button.disabled = false; button.textContent = 'Refresh'; }
+});
 document.getElementById('homeMonthPrev')?.addEventListener('click', () => { homeMonth = new Date(homeMonth.getFullYear(), homeMonth.getMonth() - 1, 1); renderHomeCalendar(homeTasks); });
 document.getElementById('homeMonthNext')?.addEventListener('click', () => { homeMonth = new Date(homeMonth.getFullYear(), homeMonth.getMonth() + 1, 1); renderHomeCalendar(homeTasks); });
 document.getElementById('homeCaptureForm')?.addEventListener('submit', async event => {

@@ -2579,6 +2579,19 @@ button.home-task-mark.is-checked { background: var(--accent-strong); }
 .home-insight-text { margin: 0 0 12px; color: var(--ink); font-size: 12px; line-height: 1.7; }
 .home-insight-source { display: flex; justify-content: space-between; gap: 10px; padding-top: 11px; border-top: 1px solid var(--border); color: var(--accent-strong); font-size: 10px; text-decoration: none; }
 .home-insight-source span { flex: none; }
+.home-daily-briefing-card { background: color-mix(in srgb, var(--accent-strong) 5%, var(--surface)); }
+.home-briefing-refresh { border: 0; background: transparent; cursor: pointer; font: inherit; }
+.home-briefing-refresh:disabled { opacity: .55; cursor: wait; }
+.home-briefing-summary { margin: 0; color: var(--ink); font-size: 13px; line-height: 1.55; }
+.home-briefing-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.home-briefing-chip { padding: 4px 8px; border-radius: 999px; background: var(--surface-2); color: var(--muted); font-size: 10px; text-decoration: none; }
+.home-briefing-chip:hover, .home-briefing-record:hover { color: var(--accent-strong); }
+.home-briefing-focus { display: grid; gap: 2px; margin-top: 12px; padding: 9px 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent-strong) 9%, var(--surface)); color: var(--ink); text-decoration: none; }
+.home-briefing-focus span, .home-briefing-group > span { color: var(--muted); font-size: 9px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; }
+.home-briefing-focus b { font-size: 12px; font-weight: 560; }
+.home-briefing-focus small { color: var(--muted); font-size: 10px; line-height: 1.45; }
+.home-briefing-group { display: grid; gap: 4px; margin-top: 11px; padding-top: 10px; border-top: 1px solid var(--border); }
+.home-briefing-record { overflow: hidden; color: var(--ink); font-size: 11px; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
 
 @media (max-width: 1100px) {
   .home-layout { grid-template-columns: minmax(200px, 230px) minmax(0, 1fr); gap: 14px; }

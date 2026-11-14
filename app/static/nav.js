@@ -377,6 +377,10 @@
     }
   }
   document.getElementById('accountClose').addEventListener('click', function () { setPop(false); accountToggle.focus(); });
+  // Settings is linked from inside this dialog.  Hiding only the dialog leaves its
+  // full-screen backdrop in place, which makes the newly opened Settings page
+  // appear frozen because the backdrop receives every click.
+  document.getElementById('openSettingsButton').addEventListener('click', function () { setPop(false); });
   document.addEventListener('popup:open', function (e) { if (e.detail !== 'account' && !accountPop.hidden) setPop(false); });
   accountToggle.addEventListener('click', function (e) { e.stopPropagation(); setPop(accountPop.hidden); });
   document.addEventListener('click', function (e) {

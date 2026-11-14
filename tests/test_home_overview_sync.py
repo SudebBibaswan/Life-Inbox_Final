@@ -70,6 +70,27 @@ def test_a_quiet_week_has_no_busiest_day(env):
     assert briefing["busiest_day"] is None and "Busiest" not in briefing["summary"]
 
 
+def test_daily_briefing_is_data_backed_and_excludes_completed_tasks(env):
+    overdue = _make(env, "Finish proposal", -1, priority="High")
+    _make(env, "Prepare agenda", 0)
+    completed = _make(env, "Already done", 0)
+    assert env.post(f"/api/tasks/{completed['id']}/complete").status_code == 200
+
+    briefing = env.get("/api/home/workload").json()["briefing"]
+    assert briefing["counts"]["overdue"] == 1
+    assert briefing["counts"]["today"] == 1
+    assert "Already done" not in briefing["summary"]
+    assert briefing["focus_suggestion"]["task_id"] == overdue["id"]
+    assert briefing["focus_suggestion"]["kind"] == "deterministic_suggestion"
+
+
+def test_empty_daily_briefing_has_no_invented_focus_or_relationships(env):
+    briefing = env.get("/api/home/workload").json()["briefing"]
+    assert briefing["focus_suggestion"] is None
+    assert briefing["relationships"] == {"pending_commitments": [], "follow_ups": [], "blockers": []}
+    assert briefing["summary"] == "No dated open tasks or recorded follow-ups today."
+
+
 def test_overview_never_shows_another_persons_tasks(env):
     def login(email):
         assert env.post("/api/auth/dev-login", json={"email": email}).status_code == 200

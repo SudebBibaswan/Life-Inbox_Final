@@ -2500,6 +2500,34 @@ def list_items_from_db(
         return [_item_to_dict(item) for item in items]
 
 
+def list_writing_texts_from_db(*, limit: int = 200, chars_per_item: int = 4_000) -> list[str]:
+    """Return a bounded, owner-scoped text sample for writing suggestions.
+
+    Settings loads this model on navigation.  Selecting full item records here
+    made that navigation read and tokenize an entire inbox (including large PDF
+    extractions).  The recent sample keeps suggestions personal without letting
+    a large library stall the request.
+    """
+    owner_id = require_owner_id()
+    safe_limit = max(1, min(int(limit), 500))
+    safe_chars = max(1, min(int(chars_per_item), 20_000))
+    text_value = func.substr(
+        # Text captures keep an empty extracted_text; treat it as absent so the
+        # original note is still useful for suggestions.
+        func.coalesce(func.nullif(InboxItemRecord.extracted_text, ""), InboxItemRecord.raw_text, ""),
+        1,
+        safe_chars,
+    )
+    with SessionLocal() as session:
+        rows = session.scalars(
+            select(text_value)
+            .where(InboxItemRecord.owner_user_id == owner_id)
+            .order_by(InboxItemRecord.created_at.desc(), InboxItemRecord.id.desc())
+            .limit(safe_limit)
+        ).all()
+    return [str(row or "") for row in rows]
+
+
 def count_items_from_db(item_type: Optional[str] = None) -> int:
     """Count the current owner's Library records without loading their contents."""
     owner_id = require_owner_id()
@@ -3990,8 +4018,20 @@ def get_attention_board(task_records: Optional[list[dict]] = None) -> dict:
     return board
 
 
-def get_daily_briefing(board: Optional[dict] = None) -> dict:
+def get_daily_briefing(board: Optional[dict] = None, *, relationships: Optional[dict] = None) -> dict:
+    """Return a deterministic, evidence-backed daily briefing for the current owner.
+
+    Task dates and relationship records are facts stored by Life Inbox.  We deliberately
+    do not ask a model to produce this summary: that keeps the Home request quick and
+    prevents the briefing from making up a commitment or blocker.
+    """
     board = board if board is not None else get_attention_board()
+    if relationships is None:
+        # Kept as a local import so the database module does not create a module-load
+        # cycle with the relationship service.
+        from app.services.relationships import get_attention_relationships
+        relationships = get_attention_relationships()
+    relationships = relationships or {}
     priority_rank = {"High": 0, "Medium": 1, "Low": 2}
     focus = sorted(
         board["overdue"] + board["today"],
@@ -4036,6 +4076,33 @@ def get_daily_briefing(board: Optional[dict] = None) -> dict:
                 busiest = {"date": top_day.isoformat(), "count": top_count, "label": f"{top_day:%a} {top_day.day} {top_day:%b}"}
     except (KeyError, TypeError, ValueError):
         busiest = None
+    commitment_records = list(relationships.get("pending_commitments") or [])[:3]
+    follow_up_records = list(relationships.get("follow_ups") or [])[:3]
+    blocker_records = list(relationships.get("waiting_or_blocked") or [])[:3]
+    summary_parts = []
+    if board["overdue"]:
+        summary_parts.append(f"{len(board['overdue'])} overdue {('task' if len(board['overdue']) == 1 else 'tasks')}")
+    if board["today"]:
+        summary_parts.append(f"{len(board['today'])} due today")
+    if board["upcoming"]:
+        summary_parts.append(f"{len(board['upcoming'])} upcoming")
+    if blocker_records:
+        summary_parts.append(f"{len(blocker_records)} recorded {('blocker' if len(blocker_records) == 1 else 'blockers')}")
+    elif follow_up_records:
+        summary_parts.append(f"{len(follow_up_records)} pending {('follow-up' if len(follow_up_records) == 1 else 'follow-ups')}")
+    elif commitment_records:
+        summary_parts.append(f"{len(commitment_records)} pending {('commitment' if len(commitment_records) == 1 else 'commitments')}")
+    summary = ", ".join(summary_parts).capitalize() + "." if summary_parts else "No dated open tasks or recorded follow-ups today."
+    if busiest:
+        summary += f" Busiest day ahead: {busiest['label']} with {busiest['count']} tasks."
+    focus_suggestion = suggestions[0] if suggestions else None
+    if focus_suggestion:
+        focus_suggestion = {
+            **focus_suggestion,
+            "kind": "deterministic_suggestion",
+            "label": "Suggested focus",
+            "explanation": f"Start with this task because it is {focus_suggestion['reason']}.",
+        }
     return {
         "reference_date": board["reference_date"],
         "counts": {
@@ -4048,12 +4115,14 @@ def get_daily_briefing(board: Optional[dict] = None) -> dict:
         },
         "focus": focus[:10],
         "priority_suggestions": suggestions,
+        "focus_suggestion": focus_suggestion,
+        "relationships": {
+            "pending_commitments": commitment_records,
+            "follow_ups": follow_up_records,
+            "blockers": blocker_records,
+        },
         "busiest_day": busiest,
-        "summary": (
-            f"{len(board['overdue'])} overdue, {len(board['today'])} due today, "
-            f"{len(board['upcoming'])} upcoming."
-            + (f" Busiest day ahead: {busiest['label']} with {busiest['count']} tasks." if busiest else "")
-        ),
+        "summary": summary,
     }
 
 

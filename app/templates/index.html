@@ -162,7 +162,7 @@
             </div>
             <div class="account-actions">
               <a id="openSettingsButton" class="ghost acct-link" data-icon="sliders" href="#settings" onclick="document.getElementById('accountPop').hidden = true">Settings</a>
-              <a id="engineeringConsoleLink" class="ghost acct-link" href="/engineering" hidden>Engineering Console</a>
+    <a id="engineeringConsoleLink" class="ghost acct-link" href="/engineering" hidden>Observability</a>
               <button type="button" id="openAuthButton" class="ghost" data-icon="user" hidden>Sign in or create account</button>
               <button type="button" id="signOutButton" class="ghost" data-icon="logout" hidden>Sign out</button>
             </div>
@@ -215,6 +215,10 @@
               <a class="home-stat" href="#tasks"><span class="hs-ic hue-pink" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.3 2.4 2.4 4.6-5"/></svg></span><span class="home-stat-label">Completed</span><strong id="homeDoneCount">—</strong><span class="home-stat-foot">tasks finished <i>↗</i></span></a>
             </section>
             <div class="home-content-grid">
+              <section class="home-card home-daily-briefing-card" aria-labelledby="dailyBriefingTitle">
+                <div class="home-card-head"><span class="hc-ic hue-sky" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M6 6l1.6 1.6M16.4 16.4 18 18M18 6l-1.6 1.6M7.6 16.4 6 18"/><circle cx="12" cy="12" r="4.2"/></svg></span><div class="hc-title"><p class="home-kicker">DAILY BRIEFING</p><h2 id="dailyBriefingTitle">Your day, in context</h2></div><button id="homeBriefingRefresh" type="button" class="home-small-link home-briefing-refresh" aria-label="Refresh daily briefing">Refresh</button></div>
+                <div id="homeDailyBriefing" class="home-daily-briefing" aria-live="polite"><p class="home-empty">Loading your daily briefing…</p></div>
+              </section>
               <section class="home-card home-task-card">
                 <div class="home-card-head"><span class="hc-ic hue-violet" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="0.6"/></svg></span><div class="hc-title"><p class="home-kicker">START HERE</p><h2>Today’s focus</h2></div><a href="#today" class="home-small-link">View Today ↗</a></div>
                 <div id="homeFocus" class="home-task-list"><p class="home-empty">Loading your focus…</p></div>

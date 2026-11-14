@@ -90,6 +90,7 @@ from app.database import (
     OwnerRequiredError,
     require_owner_id,
     list_items_from_db,
+    list_writing_texts_from_db,
     list_notes_from_db,
     list_relations_from_db,
     list_tasks_from_db,
@@ -2399,8 +2400,7 @@ def _writing_settings() -> dict:
 def writing_help():
     from app.writing import build_word_model
 
-    texts = [i.get("extracted_text") or i.get("raw_text") or "" for i in list_items_from_db(limit=None)]
-    model = build_word_model(texts)
+    model = build_word_model(list_writing_texts_from_db())
     settings = _writing_settings()
     # the words they put back after a correction are never corrected again
     return {**model, **settings, "keep": model["keep"] + settings["kept"]}
@@ -2692,9 +2692,12 @@ def home_summary(date: Optional[str] = Query(None, alias="date")):
 def home_workload():
     """Load Home task fields once and derive attention and briefing from that same snapshot."""
     try:
+        from app.services.relationships import get_attention_relationships
+
         tasks = list_home_tasks()
         board = get_attention_board(task_records=tasks)
-        return {"tasks": tasks, "attention": board, "briefing": get_daily_briefing(board)}
+        relationships = get_attention_relationships()
+        return {"tasks": tasks, "attention": board, "briefing": get_daily_briefing(board, relationships=relationships)}
     except Exception as exc:
         logger.exception("Failed to load Home task workload")
         raise HTTPException(status_code=500, detail="Unable to load Home tasks. Please try again.") from exc
@@ -2725,7 +2728,9 @@ def home_heads_up():
 @app.get("/api/briefing")
 def daily_briefing():
     try:
-        return get_daily_briefing()
+        from app.services.relationships import get_attention_relationships
+
+        return get_daily_briefing(relationships=get_attention_relationships())
     except Exception as exc:
         logger.exception("Failed to load daily briefing")
         raise HTTPException(

@@ -1,23 +1,16 @@
-# Run these commands in Windows PowerShell from the life-inbox folder.
-# Stop a running server first with Ctrl+C.
-
-py -3.12 --version
-
-# Only run these two commands if .venv is missing or reports a broken Python path.
-Remove-Item -LiteralPath .venv -Recurse -Force -ErrorAction SilentlyContinue
-py -3.12 -m venv .venv
-
-.\.venv\Scripts\Activate.ps1
-python --version
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-
-# Keep the SQLite database schema aligned with the current code.
-python -m alembic upgrade head
-python -m alembic current
+# Run Life Inbox locally
+# Open PowerShell in the life-inbox folder, then paste this whole block.
 
 $env:LIFE_INBOX_ENV = "local"
 $env:LIFE_INBOX_ALLOW_DEV_LOGIN = "true"
-# Ollama is detected automatically and uses the local phi3 model by default.
-# Gemini remains available as a fallback when its key is configured.
-python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+
+# Keeps the database schema up to date. It is safe to run every time.
+& .\.venv\Scripts\python.exe -m alembic upgrade head
+
+# Open http://127.0.0.1:8000 in your browser after this starts.
+# Do not use --reload here: it caused restart loops while the environment was being repaired.
+& .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+
+# If PowerShell says .venv\Scripts\python.exe is missing, run this repair once:
+# py -3.12 -m venv .venv
+# & .\.venv\Scripts\python.exe -m pip install -r requirements.txt
