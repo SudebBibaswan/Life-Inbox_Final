@@ -11,11 +11,11 @@ from zoneinfo import ZoneInfo
 
 
 def configured_timezone() -> ZoneInfo:
-    name = os.getenv("LIFE_INBOX_TIMEZONE", "UTC").strip() or "UTC"
+    name = os.getenv("LIFE_INBOX_TIMEZONE", "Asia/Kolkata").strip() or "Asia/Kolkata"
     try:
         return ZoneInfo(name)
     except Exception:
-        return ZoneInfo("UTC")
+        return ZoneInfo("Asia/Kolkata")
 
 
 def today_in_configured_tz() -> date:
@@ -30,6 +30,10 @@ class ParsedTiming:
     needs_confirmation: bool
     normalized_iso: Optional[str]
     note: Optional[str] = None
+    clarification_prompt: Optional[str] = None
+    is_ambiguous: bool = False
+    is_impossible: bool = False
+    error_message: Optional[str] = None
 
 
 _ISO = re.compile(r"\b(20\d{2})-(\d{2})-(\d{2})\b")
@@ -37,6 +41,12 @@ _MDY = re.compile(
     r"\b(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
     r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|"
     r"dec(?:ember)?)\s+(\d{1,2})(?:,?\s*(20\d{2}))?\b",
+    re.I,
+)
+# "15 March", "3rd Nov 2026": day first, the way most people outside the US write it.
+_DMY = re.compile(
+    r"\b(\d{1,2})(?:st|nd|rd|th)?\s+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+    r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b(?:,?\s*(20\d{2}))?",
     re.I,
 )
 _IN_DAYS = re.compile(r"\bin\s+(\d+)\s+days?\b", re.I)
@@ -100,6 +110,34 @@ def parse_timing_phrase(
 
     ref = reference or today_in_configured_tz()
     lower = original.lower()
+
+    # Universal Date & Time Validation check
+    from app.services.date_validation import DateValidationService
+    val = DateValidationService.validate_date_time_expression(original, reference_date=ref)
+    if not val.is_valid and (val.has_date or val.has_time):
+        return ParsedTiming(
+            original_phrase=original,
+            due_date=None,
+            confidence="none",
+            needs_confirmation=True,
+            normalized_iso=None,
+            note=val.error_message,
+            clarification_prompt=val.clarification_prompt or val.error_message,
+            is_ambiguous=True,
+            is_impossible=True,
+            error_message=val.error_message,
+        )
+    if val.is_valid and val.has_date and val.resolved_date:
+        return ParsedTiming(
+            original_phrase=original,
+            due_date=val.resolved_date,
+            confidence=val.confidence,
+            needs_confirmation=val.confidence != "high" or val.is_ambiguous,
+            normalized_iso=val.resolved_date.isoformat(),
+            clarification_prompt=val.clarification_prompt,
+            is_ambiguous=val.is_ambiguous,
+            note=val.normalized_phrase,
+        )
 
     if "asap" in lower or "urgent" in lower:
         return ParsedTiming(
@@ -166,10 +204,14 @@ def parse_timing_phrase(
         )
 
     mdy = _MDY.search(original)
-    if mdy:
-        month = _MONTHS[mdy.group(1).lower()]
-        day = int(mdy.group(2))
-        year = int(mdy.group(3)) if mdy.group(3) else ref.year
+    dmy = None if mdy else _DMY.search(original)
+    if mdy or dmy:
+        month_name, day_text, year_text = (
+            (mdy.group(1), mdy.group(2), mdy.group(3)) if mdy else (dmy.group(2), dmy.group(1), dmy.group(3))
+        )
+        month = _MONTHS[month_name.lower()]
+        day = int(day_text)
+        year = int(year_text) if year_text else ref.year
         try:
             due = date(year, month, day)
         except ValueError:
@@ -181,9 +223,9 @@ def parse_timing_phrase(
                 normalized_iso=None,
                 note="Could not parse calendar date.",
             )
-        if mdy.group(3) is None and due < ref:
+        if year_text is None and due < ref:
             due = date(year + 1, month, day)
-        confidence = "high" if mdy.group(3) else "medium"
+        confidence = "high" if year_text else "medium"
         return ParsedTiming(
             original_phrase=original,
             due_date=due,
@@ -209,6 +251,63 @@ def parse_timing_phrase(
             needs_confirmation=True,
             normalized_iso=due.isoformat(),
             note="Weekday timing is ambiguous; confirm the intended date.",
+            clarification_prompt=f"Do you mean {due.strftime('%A, %d %B')}?",
+            is_ambiguous=True,
+        )
+
+    if "next month" in lower or "sometime next month" in lower:
+        year = ref.year + (1 if ref.month == 12 else 0)
+        month = 1 if ref.month == 12 else ref.month + 1
+        due = date(year, month, 1)
+        return ParsedTiming(
+            original_phrase=original,
+            due_date=due,
+            confidence="low",
+            needs_confirmation=True,
+            normalized_iso=due.isoformat(),
+            note="Relative month timing is ambiguous; confirm the exact date.",
+            clarification_prompt=f"Do you mean sometime in {due.strftime('%B %Y')}?",
+            is_ambiguous=True,
+        )
+
+    if "end of the month" in lower or "end of month" in lower:
+        import calendar
+        last_day = calendar.monthrange(ref.year, ref.month)[1]
+        due = date(ref.year, ref.month, last_day)
+        return ParsedTiming(
+            original_phrase=original,
+            due_date=due,
+            confidence="medium",
+            needs_confirmation=True,
+            normalized_iso=due.isoformat(),
+            note="End of month normalized to last day; confirm.",
+            clarification_prompt=f"Do you mean {due.strftime('%A, %d %B')}?",
+            is_ambiguous=True,
+        )
+
+    if "in two weeks" in lower or "in 2 weeks" in lower:
+        due = ref + timedelta(weeks=2)
+        return ParsedTiming(
+            original_phrase=original,
+            due_date=due,
+            confidence="medium",
+            needs_confirmation=True,
+            normalized_iso=due.isoformat(),
+            note="Two weeks from now; confirm.",
+            clarification_prompt=f"Do you mean {due.strftime('%A, %d %B')}?",
+            is_ambiguous=True,
+        )
+
+    if "meeting" in lower or "after" in lower:
+        return ParsedTiming(
+            original_phrase=original,
+            due_date=None,
+            confidence="low",
+            needs_confirmation=True,
+            normalized_iso=None,
+            note="Event-relative timing cannot be resolved automatically without a specific date.",
+            clarification_prompt="What date or time will that event conclude?",
+            is_ambiguous=True,
         )
 
     return ParsedTiming(
@@ -218,6 +317,7 @@ def parse_timing_phrase(
         needs_confirmation=True,
         normalized_iso=None,
         note="Could not confidently normalize this timing phrase.",
+        is_ambiguous=True,
     )
 
 

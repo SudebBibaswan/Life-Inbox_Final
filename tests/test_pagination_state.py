@@ -147,6 +147,27 @@ console.log(JSON.stringify({{ok: true}}));
     assert result["ok"] is True
 
 
+def test_new_filter_supersedes_in_flight_request():
+    # W8: a filter clicked while an older search is loading must win; the older
+    # response is recognised as stale and never shown.
+    result = run_helper(
+        f"""
+const assert = require('assert');
+const P = require({json.dumps(str(HELPER))});
+const state = P.createState(100);
+const first = P.beginReload(state);
+assert.equal(P.beginListRequest(state), false);
+const second = P.beginReload(state);
+assert.notEqual(first, second);
+assert.equal(P.isCurrentRequest(state, first), false);
+assert.equal(P.isCurrentRequest(state, second), true);
+assert.equal(P.currentRequestToken(state), second);
+console.log(JSON.stringify({{ok: true}}));
+"""
+    )
+    assert result["ok"] is True
+
+
 def test_reload_resets_offset_from_beginning():
     result = run_helper(
         f"""

@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <!-- Original Life Inbox Cutie Patootie Companion: Teddy with a Book -->
+  <ellipse cx="60" cy="109" rx="30" ry="6" fill="#D8E5F8" fill-opacity="0.5"/>
+  <circle cx="34" cy="28" r="13" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <circle cx="34" cy="29" r="6.8" fill="#FCD5E5"/>
+  <circle cx="86" cy="28" r="13" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <circle cx="86" cy="29" r="6.8" fill="#FCD5E5"/>
+  <!-- Torso -->
+  <ellipse cx="60" cy="80" rx="23" ry="22" fill="#DFA783" stroke="#6B4C5B" stroke-width="2.6"/>
+  <!-- Head -->
+  <ellipse cx="60" cy="45" rx="27" ry="23" fill="#E4B08D" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="60" cy="52" rx="11.5" ry="9" fill="#FFF5EE"/>
+  <ellipse cx="60" cy="49" rx="4.2" ry="3" fill="#6B4C5B"/>
+  <path d="M60 52V55M56 55C57.2 57 59 57 60 55.4C61 57 62.8 57 64 55" stroke="#6B4C5B" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="48" cy="43" r="3" fill="#4A3342"/>
+  <circle cx="49" cy="42" r="1" fill="#FFFFFF"/>
+  <circle cx="72" cy="43" r="3" fill="#4A3342"/>
+  <circle cx="73" cy="42" r="1" fill="#FFFFFF"/>
+  <ellipse cx="41" cy="50" rx="4.3" ry="2.5" fill="#FF9EBB" fill-opacity="0.68"/>
+  <ellipse cx="79" cy="50" rx="4.3" ry="2.5" fill="#FF9EBB" fill-opacity="0.68"/>
+  <!-- Open Storybook -->
+  <path d="M29 74C29 70.5 32 68 35.5 68.5L60 72.5L84.5 68.5C88 68 91 70.5 91 74V97C91 100 88.5 102.5 85.2 102L60 98L34.8 102C31.5 102.5 29 100 29 97V74Z" fill="#BAE6FD" stroke="#6B4C5B" stroke-width="2.5" stroke-linejoin="round"/>
+  <path d="M33 73L60 76.5L87 73V95L60 98.5L33 95V73Z" fill="#FFFDF8" stroke="#6B4C5B" stroke-width="2"/>
+  <path d="M60 76.5V98.5" stroke="#6B4C5B" stroke-width="2"/>
+  <path d="M39 81H53M39 87H51M67 81H81M67 87H79" stroke="#C4B5FD" stroke-width="2.2" stroke-linecap="round"/>
+  <!-- Little Paws Holding Book -->
+  <circle cx="31" cy="84" r="6.5" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.4"/>
+  <circle cx="89" cy="84" r="6.5" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.4"/>
+</svg>

@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.retrieval.timeparse import parse_time_window
+from tests.analysis_helpers import analyze_and_add
 
 _MODULES = ("app.main", "app.database", "app.auth", "app.config", "app.integrations.calendar")
 
@@ -108,7 +109,7 @@ def test_topic_suggestions_need_a_word_in_several_items(env):
 def test_a_reminder_can_be_set_and_cleared(env):
     client, _ = env
     client.post("/api/items", json={"raw_text": "Call CA tomorrow about the advance tax calculation."})
-    client.post("/api/analyze")
+    analyze_and_add(client)
     task = client.get("/api/tasks").json()[0]
     when = "2030-01-02T09:30:00"
     assert client.post(f"/api/tasks/{task['id']}/reminder", json={"reminder_at": when}).json()["reminder_at"] == when
@@ -197,7 +198,7 @@ def test_bulk_task_actions_change_many_tasks_and_skip_unknown_ids(env):
     client, _ = env
     client.post("/api/items", json={"raw_text": "Call the dentist tomorrow. Pay the electricity bill Friday."})
     client.post("/api/items", json={"raw_text": "Email Priya the budget. Book flights for March."})
-    client.post("/api/analyze")
+    analyze_and_add(client)
     ids = [t["id"] for t in client.get("/api/tasks").json()]
     assert len(ids) >= 2
 
@@ -219,7 +220,7 @@ def test_bulk_task_actions_change_many_tasks_and_skip_unknown_ids(env):
 def test_reminder_and_snooze_reject_text_that_is_not_a_date(env):
     client, _ = env
     client.post("/api/items", json={"raw_text": "Call the dentist tomorrow."})
-    client.post("/api/analyze")
+    analyze_and_add(client)
     task_id = client.get("/api/tasks").json()[0]["id"]
     assert client.post(f"/api/tasks/{task_id}/reminder", json={"reminder_at": "garbage-text"}).status_code == 422
     assert client.post(f"/api/tasks/{task_id}/snooze", json={"until": "not-a-date!!"}).status_code == 422
@@ -257,9 +258,9 @@ def test_expensive_endpoints_are_limited_per_owner_outside_local_mode(env, monke
     monkeypatch.setattr(auth, "_cost_limits_enabled", lambda: True)
     monkeypatch.setattr(auth, "cost_limiter", auth.AttemptLimiter(max_attempts=2, window_seconds=600))
     client.post("/api/items", json={"raw_text": "Call the dentist tomorrow."})
-    assert client.post("/api/analyze").status_code == 200
-    assert client.post("/api/analyze").status_code == 200
-    third = client.post("/api/analyze")
+    assert analyze_and_add(client).status_code == 200
+    assert analyze_and_add(client).status_code == 200
+    third = analyze_and_add(client)
     assert third.status_code == 429
     assert "Retry-After" in third.headers
     # A different expensive bucket has its own allowance.
@@ -302,3 +303,189 @@ def test_page_links_to_versioned_assets_so_browsers_never_keep_old_ones(env):
     assert "/static/styles.css?v=" in html
     assert "/static/app.js?v=" in html
     assert client.get("/static/styles.css?v=anything").status_code == 200
+
+
+def test_a_topic_you_add_is_used_when_the_inbox_is_organized(env):
+    client, _ = env
+    client.post("/api/items", json={"raw_text": "Renew car insurance by Nov 15"})
+    client.post("/api/items", json={"raw_text": "Compare two insurance quotes before paying"})
+    client.post("/api/items", json={"raw_text": "Buy groceries for the weekend"})
+    assert client.post("/api/topics", json={"name": "Insurance"}).status_code in (200, 201)
+
+    result = analyze_and_add(client).json()
+    buckets = {b["name"]: b for b in result["buckets"]}
+    assert "Insurance" in buckets
+    texts = " ".join(n["title"].lower() for n in buckets["Insurance"]["notes"])
+    assert "car insurance" in texts and "insurance quotes" in texts
+    assert "groceries" not in texts
+
+
+def test_custom_topic_matching_is_whole_word_and_handles_phrases_and_plurals():
+    from app.organizer import bucket_for_text, custom_topic_for_text
+
+    assert custom_topic_for_text("Pay the home loan EMI", ("Home loan",)) == "Home loan"
+    assert custom_topic_for_text("Two insurance quotes", ("Quote",)) == "Quote"
+    assert custom_topic_for_text("Travelling to Goa", ("Goa trip",)) is None
+    assert custom_topic_for_text("artistic hobby", ("Art",)) is None
+    # without a matching topic, the built-in buckets still decide
+    assert bucket_for_text("Book a hotel in Jaipur", ("Insurance",)) == "Travel"
+
+
+def test_library_items_can_be_sorted_by_date(env):
+    client, database = env
+    first = client.post("/api/items", json={"raw_text": "First"}).json()
+    second = client.post("/api/items", json={"raw_text": "Second"}).json()
+    third = client.post("/api/items", json={"raw_text": "Third"}).json()
+    _age(database, first["id"], 3)
+    _age(database, second["id"], 2)
+    client.put(f"/api/items/{first['id']}", json={"raw_text": "First, edited just now"})
+
+    ids = lambda sort: [i["id"] for i in client.get(f"/api/items?sort={sort}").json()]
+    assert ids("oldest") == [first["id"], second["id"], third["id"]]
+    assert ids("newest") == [third["id"], second["id"], first["id"]]
+    assert ids("edited")[0] == first["id"]
+    assert client.get("/api/items").json()[0]["id"] == first["id"]  # default unchanged
+    assert client.get("/api/items?sort=random").status_code == 422
+
+    client.post(f"/api/items/{second['id']}/pin")
+    assert ids("newest")[0] == second["id"]  # pinned still lead
+
+
+def test_items_can_be_filtered_to_one_local_day_and_counted_per_day(env):
+    client, database = env
+    a = client.post("/api/items", json={"raw_text": "Late on the 29th in India"}).json()
+    b = client.post("/api/items", json={"raw_text": "Morning of the 30th in India"}).json()
+    c = client.post("/api/items", json={"raw_text": "Another day"}).json()
+    stamps = {a["id"]: "2026-10-29T17:00:00+00:00",   # 22:30 IST on the 29th
+              b["id"]: "2026-10-29T20:00:00+00:00",   # 01:30 IST on the 30th
+              c["id"]: "2026-10-12T08:00:00+00:00"}
+    with database.SessionLocal() as session:
+        for item_id, stamp in stamps.items():
+            session.get(database.InboxItemRecord, item_id).created_at = stamp
+        session.commit()
+
+    # The 30th in India (UTC+5:30) runs from 18:30 UTC on the 29th to 18:30 UTC on the 30th
+    day = client.get("/api/items?created_after=2026-10-29T18:30:00.000Z&created_before=2026-10-30T18:30:00.000Z").json()
+    assert [i["id"] for i in day] == [b["id"]]
+    assert client.get("/api/items?created_after=2026-10-29T25:00:00Z").status_code == 422
+
+    counts = client.get("/api/items/calendar?month=2026-10&tz_offset=-330").json()["days"]
+    assert counts == {"2026-10-29": 1, "2026-10-30": 1, "2026-10-12": 1}
+    assert client.get("/api/items/calendar?month=2026-13").status_code == 422
+
+
+def test_topics_flag_the_ones_you_made_and_removed_ones_disappear(env):
+    client, _ = env
+    topics = client.get("/api/topics").json()
+    assert topics and not any(t["is_custom"] for t in topics)
+
+    created = client.post("/api/topics", json={"name": "Insurance"}).json()
+    assert created["is_custom"] is True
+    listed = {t["name"]: t for t in client.get("/api/topics").json()}
+    assert listed["Insurance"]["is_custom"] is True
+    assert listed["Work"]["is_custom"] is False
+    assert client.post("/api/topics", json={"name": "work"}).status_code == 409  # same name, different case
+
+    assert client.patch(f"/api/topics/{created['id']}", json={"archived": True}).status_code == 200
+    assert "Insurance" not in [t["name"] for t in client.get("/api/topics").json()]
+
+
+def test_topic_suggestions_use_the_model_when_a_key_is_set_and_fall_back_when_it_fails(env, monkeypatch):
+    client, _ = env
+    for i in range(4):
+        client.post("/api/items", json={"raw_text": f"Plan the Goa trip, day {i}"})
+    ids = [n["id"] for n in client.get("/api/items?limit=50").json()]
+
+    import app.main as main
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    calls = []
+
+    def fake(notes, existing, limit=4):
+        calls.append(len(notes))
+        return [{"name": "Trips", "item_ids": ids[:3]}]
+
+    monkeypatch.setattr(main, "suggest_topics_with_openai", fake)
+    got = client.get("/api/topics/suggestions").json()
+    assert got == [{"name": "Trips", "item_count": 3, "item_ids": ids[:3]}]
+
+    monkeypatch.setattr(main, "suggest_topics_with_openai", lambda *a, **k: None)
+    assert isinstance(client.get("/api/topics/suggestions").json(), list)  # local fallback, no crash
+
+
+def test_ai_topic_suggestions_are_validated_and_cached(monkeypatch):
+    import json
+    import app.organizer as organizer
+
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    organizer._SUGGESTION_CACHE.clear()
+    notes = [{"id": i, "text": f"trip {i}"} for i in range(1, 6)]
+    calls = []
+
+    class FakeResponse:
+        output_text = json.dumps({"suggestions": [
+            {"name": "Trips", "note_ids": [1, 2, 3, 99]},   # 99 is not a real note
+            {"name": "Work", "note_ids": [1, 2, 3]},         # already a topic
+            {"name": "Tiny", "note_ids": [1, 2]},            # fewer than 3 notes
+        ]})
+
+    class FakeClient:
+        class responses:
+            @staticmethod
+            def create(**kwargs):
+                calls.append(1)
+                return FakeResponse()
+
+    import openai
+    monkeypatch.setattr(openai, "OpenAI", lambda: FakeClient())
+    got = organizer.suggest_topics_with_openai(notes, ["Work"])
+    assert got == [{"name": "Trips", "item_ids": [1, 2, 3]}]
+    organizer.suggest_topics_with_openai(notes, ["Work"])
+    assert len(calls) == 1  # second call came from the cache
+    organizer._SUGGESTION_CACHE.clear()
+
+
+_LONG_TEXT = (
+    "The quarterly review covered three things. Revenue grew twelve percent compared with the last quarter, "
+    "mostly because the renewals team closed the large contracts early. Hiring slowed down on purpose, and the "
+    "team agreed to wait until the budget review on 15 November before opening new roles. The biggest risk is "
+    "the vendor migration, which depends on a security audit that has not been scheduled yet. Everyone should send "
+    "their migration estimates to Priya before Friday so the plan can be finalised."
+)
+
+
+def test_summary_is_made_kept_apart_and_cleared_when_the_text_changes(env):
+    client, _ = env
+    short = client.post("/api/items", json={"raw_text": "Buy milk"}).json()
+    assert client.post(f"/api/items/{short['id']}/summary").status_code == 422  # already short
+
+    note = client.post("/api/items", json={"raw_text": _LONG_TEXT}).json()
+    done = client.post(f"/api/items/{note['id']}/summary")
+    assert done.status_code == 200
+    body = done.json()
+    bullets = [line for line in body["ai_description"].splitlines() if line.startswith("- ")]
+    assert 1 <= len(bullets) <= 4
+    assert body["raw_text"] == _LONG_TEXT          # the original is untouched
+    assert body["updated_at"] == note["updated_at"]  # a summary is not an edit
+
+    edited = client.put(f"/api/items/{note['id']}", json={"raw_text": _LONG_TEXT + " One more thing to add."}).json()
+    assert edited["ai_description"] is None        # the old summary no longer matches
+
+    client.post(f"/api/items/{note['id']}/summary")
+    cleared = client.delete(f"/api/items/{note['id']}/summary").json()
+    assert cleared["ai_description"] is None
+    assert client.post("/api/items/99999/summary").status_code == 404
+
+
+def test_summary_uses_the_model_when_available_and_falls_back_when_it_fails(env, monkeypatch):
+    client, _ = env
+    import app.organizer as organizer
+    note = client.post("/api/items", json={"raw_text": _LONG_TEXT}).json()
+
+    monkeypatch.setattr(organizer, "summarize_with_openai", lambda text, title=None: "- Revenue grew 12%.\n- Hiring waits for 15 November.")
+    got = client.post(f"/api/items/{note['id']}/summary").json()
+    assert got["ai_description"].startswith("- Revenue grew 12%.")
+
+    monkeypatch.setattr(organizer, "summarize_with_openai", lambda text, title=None: None)
+    fallback = client.post(f"/api/items/{note['id']}/summary").json()
+    assert fallback["ai_description"].startswith("- ")
+

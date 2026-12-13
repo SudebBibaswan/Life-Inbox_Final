@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <!-- Original Life Inbox Cutie Patootie Companion: Waving Teddy -->
+  <ellipse cx="60" cy="108" rx="28" ry="6" fill="#E8C6D8" fill-opacity="0.45"/>
+  <!-- Left & Right Ears -->
+  <circle cx="33" cy="30" r="14" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <circle cx="33" cy="31" r="7.5" fill="#FCD5E5"/>
+  <circle cx="87" cy="30" r="14" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <circle cx="87" cy="31" r="7.5" fill="#FCD5E5"/>
+  <!-- Torso -->
+  <ellipse cx="60" cy="83" rx="24" ry="23" fill="#DFA783" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="60" cy="85" rx="14.5" ry="15" fill="#FFF3EB"/>
+  <!-- Waving Left Arm (viewer left) -->
+  <g transform="rotate(-26 32 68)">
+    <rect x="19" y="45" width="16" height="27" rx="8" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+    <circle cx="27" cy="51" r="4.5" fill="#FCD5E5"/>
+  </g>
+  <!-- Right Arm -->
+  <g transform="rotate(24 85 77)">
+    <rect x="78" y="69" width="15" height="24" rx="7.5" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  </g>
+  <!-- Feet -->
+  <ellipse cx="44" cy="103" rx="10" ry="7.5" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="44" cy="103.5" rx="5.5" ry="4" fill="#FCD5E5"/>
+  <ellipse cx="76" cy="103" rx="10" ry="7.5" fill="#D89F7A" stroke="#6B4C5B" stroke-width="2.6"/>
+  <ellipse cx="76" cy="103.5" rx="5.5" ry="4" fill="#FCD5E5"/>
+  <!-- Head -->
+  <ellipse cx="60" cy="48" rx="28" ry="24" fill="#E4B08D" stroke="#6B4C5B" stroke-width="2.6"/>
+  <!-- Snout -->
+  <ellipse cx="60" cy="55" rx="12" ry="9.5" fill="#FFF5EE"/>
+  <ellipse cx="60" cy="52" rx="4.5" ry="3.2" fill="#6B4C5B"/>
+  <path d="M60 55.2V58.5M55.5 58.2C56.8 60.5 59 60.5 60 58.8C61 60.5 63.2 60.5 64.5 58.2" stroke="#6B4C5B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Eyes & Rosy Cheeks -->
+  <circle cx="47.5" cy="45.5" r="3.2" fill="#4A3342"/>
+  <circle cx="48.5" cy="44.3" r="1.1" fill="#FFFFFF"/>
+  <circle cx="72.5" cy="45.5" r="3.2" fill="#4A3342"/>
+  <circle cx="73.5" cy="44.3" r="1.1" fill="#FFFFFF"/>
+  <ellipse cx="40.5" cy="53" rx="4.5" ry="2.7" fill="#FF9EBB" fill-opacity="0.68"/>
+  <ellipse cx="79.5" cy="53" rx="4.5" ry="2.7" fill="#FF9EBB" fill-opacity="0.68"/>
+  <!-- Pastel Lavender Bowtie -->
+  <path d="M60 71L49 65.5V76.5L60 71Z" fill="#C9B3FF" stroke="#6B4C5B" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M60 71L71 65.5V76.5L60 71Z" fill="#C9B3FF" stroke="#6B4C5B" stroke-width="2" stroke-linejoin="round"/>
+  <circle cx="60" cy="71" r="3.4" fill="#FFAFCC" stroke="#6B4C5B" stroke-width="2"/>
+  <!-- Sparkle wave accent -->
+  <path d="M18 33L19.5 36.5L23 38L19.5 39.5L18 43L16.5 39.5L13 38L16.5 36.5L18 33Z" fill="#FFD166"/>
+</svg>

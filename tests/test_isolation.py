@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from tests.image_fixtures import make_png_bytes
 from tests.pdf_fixtures import make_text_pdf
 from tests.voice_fixtures import make_wav_bytes
+from tests.analysis_helpers import analyze_and_add
 
 
 SENTINEL_A = "USER_A_PRIVATE_ALPHA_9917"
@@ -71,8 +72,12 @@ def _seed_user(client: TestClient, sentinel: str, token: str) -> dict:
         f"SECRET PROJECT {token} launches Friday.",
     ]
     note_ids = [
-        client.post("/api/items", json={"raw_text": text}).json()["id"]
-        for text in texts
+        client.post(
+            "/api/items",
+            params={"save_anyway": "true"} if idx == 1 else None,
+            json={"raw_text": text},
+        ).json()["id"]
+        for idx, text in enumerate(texts)
     ]
     topic = client.post("/api/topics", json={"name": f"Topic {sentinel}"}).json()
     pdf = client.post(
@@ -94,7 +99,7 @@ def _seed_user(client: TestClient, sentinel: str, token: str) -> dict:
         files={"file": (f"{sentinel}.wav", make_wav_bytes(), "audio/wav")},
     ).json()
 
-    analysis = client.post("/api/analyze")
+    analysis = analyze_and_add(client)
     assert analysis.status_code == 200, analysis.text
 
     insight = client.patch(
@@ -185,6 +190,10 @@ COLLECTION_ROUTES = [
     "/api/analyze/latest",
     "/api/attention",
     "/api/briefing",
+    "/api/home/summary",
+    "/api/home/workload",
+    "/api/home/heads-up",
+    "/api/theme",
     "/api/auth/me",
 ]
 
@@ -196,6 +205,12 @@ def test_collections_never_include_the_other_users_data(two_users):
             response = client.get(route)
             assert response.status_code == 200, (route, response.text)
             _assert_no_leak(response, other.leak, route)
+
+        selected = "cosmic" if viewer is two_users.a else "cutie"
+        changed = client.put("/api/theme", json={"theme": selected, "mode": "dark"})
+        assert changed.status_code == 200, changed.text
+        assert client.get("/api/theme").json()["theme"] == selected
+        assert other.client.get("/api/theme").json()["theme"] != selected
 
         own_ids = set(viewer.seed["item_ids"])
         assert client.get("/api/search", params={"q": other.token}).json() == []
@@ -293,6 +308,8 @@ def _foreign_id_requests(other_seed: dict, viewer_seed: dict):
         ("DELETE", f"/api/notes/{item}", None),
         ("POST", f"/api/items/{item}/pin", None),
         ("POST", f"/api/items/{item}/unpin", None),
+        ("POST", f"/api/items/{item}/summary", None),
+        ("DELETE", f"/api/items/{item}/summary", None),
         ("POST", f"/api/items/{item}/keep", None),
         ("DELETE", f"/api/tasks/{task}/reminder", None),
         ("GET", f"/api/items/{pdf}", None),
@@ -390,7 +407,7 @@ def test_relation_refresh_never_links_owners(two_users):
     a_relations_before = a.client.get("/api/relations", params={"include_dismissed": True}).json()
 
     # Both inboxes hold near-identical text; B re-analyzing must not touch A.
-    assert b.client.post("/api/analyze").status_code == 200
+    assert analyze_and_add(b.client).status_code == 200
     assert _cross_owner_relation_count(database) == 0
     assert (
         a.client.get("/api/relations", params={"include_dismissed": True}).json()
@@ -434,7 +451,7 @@ def test_relation_refresh_never_links_owners(two_users):
         for cross_id in cross_ids:
             assert viewer.client.post(f"/api/relations/{cross_id}/dismiss").status_code == 404
 
-    assert a.client.post("/api/analyze").status_code == 200
+    assert analyze_and_add(a.client).status_code == 200
     assert _cross_owner_relation_count(database) == 0
 
     a_after = a.client.get("/api/relations", params={"include_dismissed": True}).json()
@@ -462,7 +479,7 @@ def test_analysis_runs_are_independent(app_env):
         assert b_dashboard[section] == [], section
     assert all(topic["item_count"] == 0 for topic in b_dashboard["topics"])
 
-    b_run = b_client.post("/api/analyze")
+    b_run = analyze_and_add(b_client)
     assert b_run.status_code == 200
     _assert_no_leak(b_run, LEAK_A, "B analyze")
     assert b_run.json()["analysis_run_id"] != a_seed["analysis_run_id"]
@@ -570,8 +587,40 @@ def test_non_local_without_session_fails_closed(app_env, monkeypatch):
         ("GET", "/api/analyze/latest", None),
         ("GET", "/api/attention", None),
         ("GET", "/api/briefing", None),
+        ("GET", "/api/home/summary", None),
+        ("GET", "/api/home/workload", None),
+        ("GET", "/api/home/heads-up", None),
+        ("GET", "/api/theme", None),
+        ("PUT", "/api/theme", {"theme": "cosmic", "mode": "dark"}),
         ("POST", "/api/calendar/preview", {"task_id": 1}),
+        ("POST", "/api/assistant", {"message": "What is private?"}),
+        ("POST", "/api/assistant/confirm", {"proposal": {"type": "save_note", "text": "anonymous write"}}),
+        ("GET", "/api/preferences", None),
+        ("GET", "/api/heads-up", None),
+        ("GET", "/api/graph", None),
+        ("GET", "/api/reminders", None),
+        ("GET", "/api/privacy", None),
+        ("PUT", "/api/privacy", {"ai_enabled": False}),
+        ("GET", "/api/notifications", None),
+        ("GET", "/api/quality", None),
+        ("PUT", "/api/notifications", {"email": True}),
+        ("POST", "/api/items/1/back-on", None),
+        ("POST", "/api/items/1/transcribe", None),
         ("GET", "/api/auth/me", None),
+        ("PUT", "/api/auth/me", {"display_name": "Anonymous"}),
+        ("GET", "/api/overview", None),
+        ("GET", "/api/writing", None),
+        ("POST", "/api/copilot", {"message": "open my goa notes"}),
+        ("POST", "/api/copilot/undo", {"tasks": [1]}),
+        ("GET", "/api/copilot/voice", None),
+        ("PUT", "/api/writing", {"autocorrect": False}),
+        ("GET", "/api/alerts", None),
+        ("POST", "/api/alerts/read", {"all": True}),
+        ("GET", "/api/chats", None),
+        ("POST", "/api/chats", {"title": "anonymous"}),
+        ("GET", "/api/chats/1", None),
+        ("POST", "/api/chats/1/messages", {"role": "user", "text": "anonymous write"}),
+        ("DELETE", "/api/chats/1", None),
     ]:
         response = anon.request(method, path, json=body)
         assert response.status_code == 401, (method, path, response.text)
@@ -705,8 +754,32 @@ def test_bulk_task_actions_cannot_touch_the_other_users_tasks(two_users):
         assert all(t["status"] != "dismissed" for t in still)
 
 
+def test_delete_all_tasks_only_deletes_the_current_users_tasks(two_users):
+    mine_before = two_users.a.client.get("/api/tasks?status=all").json()
+    theirs_before = two_users.b.client.get("/api/tasks?status=all").json()
+
+    response = two_users.a.client.delete("/api/tasks")
+
+    assert response.status_code == 200
+    assert response.json() == {"deleted": len(mine_before)}
+    assert two_users.a.client.get("/api/tasks?status=all").json() == []
+    assert two_users.b.client.get("/api/tasks?status=all").json() == theirs_before
+
+
 def test_import_only_dedupes_against_your_own_notes(two_users):
     for viewer, other in _directions(two_users):
         theirs = other.client.get("/api/items").json()[0]["raw_text"]
         result = viewer.client.post("/api/import", json={"texts": [theirs]}).json()
         assert result["imported"] == 1 and result["duplicates"] == 0
+
+
+def test_calendar_counts_only_the_viewers_items(two_users):
+    from datetime import datetime, timezone
+    # Items are stamped in UTC, so use the UTC month (the local month differs near midnight on the 1st).
+    month = datetime.now(timezone.utc).strftime("%Y-%m")
+    for viewer, other in _directions(two_users):
+        mine = viewer.client.get(f"/api/items/calendar?month={month}").json()["days"]
+        theirs = other.client.get(f"/api/items/calendar?month={month}").json()["days"]
+        mine_total = sum(mine.values())
+        assert mine_total == len(viewer.client.get("/api/items?limit=500").json())
+        assert mine_total != 0 or sum(theirs.values()) != 0

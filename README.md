@@ -225,6 +225,17 @@ Start the server again. Type an email and click **Sign in**. A second person use
 
 **Secrets.** Never commit an API key. Never put one in source code. Never paste one into a coding-agent conversation. Put secrets in environment variables only, in the terminal that starts the app.
 
+**Try Gemini in the app.** Start Life Inbox, open **Settings → Privacy and AI → Connect Gemini**, get an API key from [Google AI Studio](https://aistudio.google.com/app/apikey), enter a model ID, and paste the key. Gemini's `generateContent` endpoint takes the model ID in the URL path; the app sends prompt and generation settings in the request body. Google AI Pro is a consumer subscription and does not include Gemini API usage; the key's AI Studio project needs Gemini API access and quota. The app checks the key, then keeps it in server memory until the server restarts. Use **Organize**, **Ask**, Copilot, or a note summary to try Gemini-backed features. The shared AI switch must be on. The app sends the redacted text prompt for the feature you use; Gemini does not currently handle voice transcription or image descriptions.
+
+You can also configure Gemini from the same PowerShell terminal that starts the server:
+
+```powershell
+$env:GEMINI_API_KEY="your-key"
+$env:LIFE_INBOX_LLM="gemini"
+```
+
+Environment variables take precedence only while the terminal is open. `LIFE_INBOX_LLM` selects Gemini when both Gemini and OpenAI keys are set. The app does not load `.env` files automatically.
+
 On your own laptop, with the app open only at `127.0.0.1`, you may leave `LIFE_INBOX_SESSION_SECRET` unset. The app uses a built-in local value. If another person can open the app, or you deploy it, set a long private `LIFE_INBOX_SESSION_SECRET` in the environment and do not commit it.
 
 ### 8. Create the database tables
@@ -271,6 +282,16 @@ python -m pytest
 ```
 
 Expected: a summary line that says `passed` and does not say `failed`. The tests use temporary databases and do not call OpenAI. You can leave the server running in the first terminal.
+
+## Always see the newest version (one command)
+
+On macOS or Linux, run the app like this and leave the window open:
+
+```bash
+./scripts/run-latest.sh
+```
+
+It pulls the latest code, installs anything new, applies database changes and starts the app at <http://127.0.0.1:8000>. While it runs it checks GitHub every 20 seconds. When a teammate pushes, it pulls the change and the app reloads by itself, so a browser refresh is enough to see the update. If you have local edits that would be overwritten, it waits and tells you instead of touching them.
 
 ## Getting a teammate’s latest changes
 
@@ -324,7 +345,13 @@ A key adds three calls:
 
 If a live call fails, organization and Ask fall back to the no-key behavior.
 
-Image text recognition is separate from the API key. It needs the Tesseract program and the `pytesseract` package, which are not in `requirements.txt`. Without them, the image still uploads and the description stays local. Image “vision” does not call a model, even when a key is set.
+**Trying it on your own laptop without a key:** if Claude Code is installed and signed in (`claude`, then `/login` once), start Uvicorn with `LIFE_INBOX_LLM=claude`. Organization, Ask and the assistant then use the small Haiku model through it (`LIFE_INBOX_CLAUDE_MODEL`, default `haiku`), sending only the prompt: no tools, no project files. An `OPENAI_API_KEY`, when set, takes precedence. Voice transcription and image vision still need OpenAI.
+
+After every capture the app organizes quietly in the background, so a new note lands in its topic without pressing Analyze. With a model, only new or edited notes are sent.
+
+Image and scanned-PDF text recognition is separate from the API key. It needs the Tesseract program on your computer (on a Mac: `brew install tesseract`); the `pytesseract` package is already in `requirements.txt`. Without Tesseract, an image still uploads and says OCR isn't set up, and a scanned PDF explains why it can't be read yet. Image “vision” (a model describing the picture) is off unless you set `LIFE_INBOX_ENABLE_VISION=1` together with a key.
+
+The Copilot (the round button bottom-right, or ⌘J) understands speech best when Whisper runs on your computer: `pip install -r requirements-voice.txt`. The first spoken command downloads the Whisper "small" model (about 480 MB) once; after that, speech is turned into text in about a second and never leaves the machine. Set `LIFE_INBOX_WHISPER_MODEL=base` for a smaller, quicker, less accurate model. Without it, the Copilot uses OpenAI Whisper when a key is set, or the browser's own speech recognition (which Brave does not offer), and typing always works.
 
 Optional, in the same terminal as Uvicorn:
 
@@ -344,6 +371,8 @@ $env:OPENAI_MODEL="gpt-5-mini"
 $env:OPENAI_TRANSCRIPTION_MODEL="whisper-1"
 ```
 
+**Optional embedding retrieval.** To improve search for paraphrases that are not in the built-in synonym list, set `LIFE_INBOX_ENABLE_EMBEDDINGS=1` in the same terminal as Uvicorn, with `OPENAI_API_KEY` configured and the app's AI switch on. Search first narrows results locally, then sends the question and up to 32 candidate titles/excerpts to OpenAI's embedding endpoint for ranking. This is opt-in because those snippets leave the machine; embeddings are not stored. Unset the flag to use local keyword/TF-IDF/synonym search only.
+
 ## What you are starting from
 
 You can capture text, URLs, PDFs, images, and voice. **Analyze Entire Inbox with AI** groups items and creates tasks that stay in the database. You can add topics yourself. Search and filters narrow the saved list. **Ask** answers from your items and shows sources. Attention groups open tasks by time. Reminders stay in the app. Calendar preview asks you to confirm; the default confirmation is a mock receipt on this computer, not a Google Calendar write.
@@ -355,6 +384,11 @@ Deeper behavior, routes, and tables are in `docs/architecture.md`. A longer brow
 While the server is stopped, `python -m scripts.seed_demo_notes` can insert sample notes. With no API key it uses a built-in list.
 
 ## Repository layout
+
+The optional developer-only [Engineering Console](docs/engineering-console.md)
+shows real request traffic, latency, errors, API contracts, database timings, job
+status and AI usage. It is disabled by default and requires an explicit operator
+grant on a password or Google account. Passwordless Dev Login cannot access it.
 
 ```text
 life-inbox/

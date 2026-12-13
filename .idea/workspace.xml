@@ -1,0 +1,179 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project version="4">
+  <component name="AutoImportSettings">
+    <option name="autoReloadType" value="SELECTIVE" />
+  </component>
+  <component name="ChangeListManager">
+    <list default="true" id="28316077-6ad2-46e7-aec8-9ca6aad98103" name="Changes" comment="">
+      <change beforePath="$PROJECT_DIR$/.gitignore" beforeDir="false" afterPath="$PROJECT_DIR$/.gitignore" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/RUN.txt" beforeDir="false" afterPath="$PROJECT_DIR$/RUN.txt" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/assistant.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/assistant.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/assistant_insight.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/assistant_insight.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/attention/headsup.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/attention/headsup.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/attention/overview.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/attention/overview.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/copilot.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/copilot.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/database.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/database.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/demo_workspace.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/demo_workspace.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/engineering/api.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/engineering/api.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/engineering/telemetry.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/engineering/telemetry.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/llm.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/llm.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/main.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/main.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/organizer.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/organizer.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/prompts.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/prompts.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/retrieval/ask.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/retrieval/ask.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/retrieval/documents.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/retrieval/documents.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/retrieval/meaning.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/retrieval/meaning.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/retrieval/search.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/retrieval/search.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/safety.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/safety.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/schemas.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/schemas.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/services/__init__.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/__init__.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/services/citations.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/citations.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/services/duplicate.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/duplicate.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/services/intelligent_capture.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/intelligent_capture.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/services/jobs.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/jobs.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/services/search.py" beforeDir="false" afterPath="$PROJECT_DIR$/app/services/search.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/static/app.js" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/app.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/static/delight.js" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/delight.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/static/engineering.css" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/engineering.css" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/static/engineering.js" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/engineering.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/static/nav.js" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/nav.js" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/static/styles.css" beforeDir="false" afterPath="$PROJECT_DIR$/app/static/styles.css" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/app/templates/index.html" beforeDir="false" afterPath="$PROJECT_DIR$/app/templates/index.html" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/test_api.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_api.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/test_assistant.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_assistant.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/test_isolation.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_isolation.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/test_migrations.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_migrations.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/test_privacy_notifications.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_privacy_notifications.py" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/tests/test_retrieval.py" beforeDir="false" afterPath="$PROJECT_DIR$/tests/test_retrieval.py" afterDir="false" />
+    </list>
+    <option name="SHOW_DIALOG" value="false" />
+    <option name="HIGHLIGHT_CONFLICTS" value="true" />
+    <option name="HIGHLIGHT_NON_ACTIVE_CHANGELIST" value="false" />
+    <option name="LAST_RESOLUTION" value="IGNORE" />
+  </component>
+  <component name="Git.Settings">
+    <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
+  </component>
+  <component name="McpProjectServerCommands">
+    <commands />
+    <urls />
+  </component>
+  <component name="NextEditCompletionFeaturesState">
+    <decayedCancelled>
+      <entry key="MS100" value="1.4012436342750667" />
+      <entry key="MS500" value="3.835011296469598" />
+      <entry key="S2" value="8.967159348280529" />
+      <entry key="S5" value="12.152609525536928" />
+      <entry key="S10" value="15.1879813490116" />
+      <entry key="S30" value="23.130296797057454" />
+      <entry key="S60" value="29.29106511165153" />
+      <entry key="M2" value="54.55676475095313" />
+      <entry key="M5" value="159.4600883626256" />
+      <entry key="M10" value="297.3235451212793" />
+      <entry key="M15" value="420.7889022186882" />
+      <entry key="M30" value="791.2048408514981" />
+      <entry key="H1" value="1343.0425272039417" />
+      <entry key="H2" value="1874.0700842764693" />
+      <entry key="H4" value="2252.0471715659705" />
+      <entry key="D1" value="2646.709208486595" />
+      <entry key="W1" value="2723.013793450369" />
+    </decayedCancelled>
+    <decayedSelected>
+      <entry key="MS100" value="0.0" />
+      <entry key="MS500" value="0.0" />
+      <entry key="S2" value="0.0" />
+      <entry key="S5" value="0.0" />
+      <entry key="S10" value="0.0" />
+      <entry key="S30" value="0.0" />
+      <entry key="S60" value="0.0" />
+      <entry key="M2" value="0.0" />
+      <entry key="M5" value="0.0" />
+      <entry key="M10" value="0.0" />
+      <entry key="M15" value="0.0" />
+      <entry key="M30" value="0.0" />
+      <entry key="H1" value="0.0" />
+      <entry key="H2" value="0.0" />
+      <entry key="H4" value="0.0" />
+      <entry key="D1" value="0.0" />
+      <entry key="W1" value="0.0" />
+    </decayedSelected>
+    <decayedShown>
+      <entry key="MS100" value="1.3558604300356318" />
+      <entry key="MS500" value="3.811994956987432" />
+      <entry key="S2" value="8.953913885574103" />
+      <entry key="S5" value="12.145429127256348" />
+      <entry key="S10" value="15.18350394782718" />
+      <entry key="S30" value="23.128037905334207" />
+      <entry key="S60" value="29.289619050072186" />
+      <entry key="M2" value="54.55530181103282" />
+      <entry key="M5" value="159.45825145240752" />
+      <entry key="M10" value="297.3218022772975" />
+      <entry key="M15" value="420.78724365006656" />
+      <entry key="M30" value="791.2032573878848" />
+      <entry key="H1" value="1343.0411676104397" />
+      <entry key="H2" value="1874.0691293234318" />
+      <entry key="H4" value="2252.046595757309" />
+      <entry key="D1" value="2646.709095358311" />
+      <entry key="W1" value="2723.0137768145073" />
+    </decayedShown>
+  </component>
+  <component name="ProjectColorInfo">{
+  &quot;associatedIndex&quot;: 0,
+  &quot;fromUser&quot;: false
+}</component>
+  <component name="ProjectId" id="3KoRdvRxWf4GxmJXZoZ0yU638Uv" />
+  <component name="ProjectViewState">
+    <option name="hideEmptyMiddlePackages" value="true" />
+    <option name="showLibraryContents" value="true" />
+  </component>
+  <component name="PropertiesComponent">{
+  &quot;keyToString&quot;: {
+    &quot;ModuleVcsDetector.initialDetectionPerformed&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.MCP Project settings loaded&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.ShowReadmeOnStart&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.git.unshallow&quot;: &quot;true&quot;,
+    &quot;RunOnceActivity.typescript.service.memoryLimit.init&quot;: &quot;true&quot;,
+    &quot;codeWithMe.voiceChat.enabledByDefault&quot;: &quot;false&quot;,
+    &quot;com.intellij.ml.llm.matterhorn.ej.ui.settings.DefaultModelSelectionForGA.v1&quot;: &quot;true&quot;,
+    &quot;git-widget-placeholder&quot;: &quot;feature/premium-ui-and-auth-REPLICA&quot;,
+    &quot;ignore.virus.scanning.warn.message&quot;: &quot;true&quot;,
+    &quot;junie.onboarding.icon.badge.shown&quot;: &quot;true&quot;,
+    &quot;kotlin-language-version-configured&quot;: &quot;true&quot;,
+    &quot;last_opened_file_path&quot;: &quot;C:/Users/Asus/OneDrive/Desktop/MU/Term 1/Applied AI - Tarun Malhotra Sir/Life-Inbox-V1/life-inbox&quot;,
+    &quot;node.js.detected.package.eslint&quot;: &quot;true&quot;,
+    &quot;node.js.detected.package.tslint&quot;: &quot;true&quot;,
+    &quot;node.js.selected.package.eslint&quot;: &quot;(autodetect)&quot;,
+    &quot;node.js.selected.package.tslint&quot;: &quot;(autodetect)&quot;,
+    &quot;nodejs_package_manager_path&quot;: &quot;npm&quot;,
+    &quot;to.speed.mode.migration.done&quot;: &quot;true&quot;
+  }
+}</component>
+  <component name="RecentsManager">
+    <key name="CopyFile.RECENT_KEYS">
+      <recent name="C:\Users\Asus\OneDrive\Desktop\MU\Term 1\Applied AI - Tarun Malhotra Sir\Life-Inbox-V1\life-inbox" />
+      <recent name="C:\Users\Asus\OneDrive\Desktop\Life-Inbox-V1\life-inbox" />
+    </key>
+  </component>
+  <component name="SharedIndexes">
+    <attachedChunks>
+      <set>
+        <option value="bundled-jdk-30f59d01ecdd-a203e0a19954-intellij.indexing.shared.core-IU-262.10968.63" />
+        <option value="bundled-js-predefined-d6986cc7102b-4abd2a77f808-JavaScript-IU-262.10968.63" />
+      </set>
+    </attachedChunks>
+  </component>
+  <component name="TaskManager">
+    <task active="true" id="Default" summary="Default task">
+      <changelist id="28316077-6ad2-46e7-aec8-9ca6aad98103" name="Changes" comment="" />
+      <created>1792222024410</created>
+      <option name="number" value="Default" />
+      <option name="presentableId" value="Default" />
+      <updated>1792222024410</updated>
+    </task>
+    <servers />
+  </component>
+  <component name="TypeScriptGeneratedFilesManager">
+    <option name="version" value="3" />
+  </component>
+</project>

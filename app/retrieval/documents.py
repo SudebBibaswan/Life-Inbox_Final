@@ -18,6 +18,10 @@ class TextPassage:
     source_kind: str
     preview_url: Optional[str] = None
     created_at: Optional[str] = None
+    page: Optional[int] = None
+    classification: Optional[dict] = None
+    extraction: Optional[dict] = None
+    source_text: Optional[str] = None
 
 
 def _tokenize(text: str) -> list[str]:
@@ -70,6 +74,29 @@ def load_passages(
         elif item.get("item_type") == "url" and item.get("source_url"):
             preview_url = item["source_url"]
 
+        pages = (item.get("capture_meta") or {}).get("pages") if item.get("item_type") == "pdf" else None
+        if pages:
+            # A PDF is searched page by page, so an answer can point at the page it came from.
+            for page in pages:
+                label = "scanned page (OCR)" if page.get("source") == "ocr" else "page text"
+                for chunk in _split_passages(page["text"]):
+                    passages.append(
+                        TextPassage(
+                            item_id=item["id"],
+                            item_type="pdf",
+                            title=title,
+                            passage=chunk,
+                            source_kind=f"{label}, page {page['page']}",
+                            preview_url=f"/api/items/{item['id']}/file#page={page['page']}",
+                            created_at=item.get("created_at"),
+                            page=page["page"],
+                            classification=item.get("classification"),
+                            extraction=item.get("extraction"),
+                            source_text=page["text"],
+                        )
+                    )
+            continue
+
         fields: list[tuple[str, str, str]] = []
         if item.get("raw_text"):
             fields.append(("original", item["raw_text"], "original text"))
@@ -91,8 +118,45 @@ def load_passages(
                         source_kind=label,
                         preview_url=preview_url,
                         created_at=item.get("created_at"),
+                        classification=item.get("classification"),
+                        extraction=item.get("extraction"),
+                        source_text=body,
                     )
                 )
+
+        for upd in item.get("updates") or []:
+            upd_text = (upd.get("content") or "").strip()
+            if upd_text:
+                created_date = (upd.get("created_at") or "")[:10]
+                utype = (upd.get("update_type") or "update").lower()
+                if utype == "correction":
+                    base_kind = "note correction"
+                    title_suffix = "Correction"
+                elif utype == "conflict_resolution":
+                    base_kind = "conflict resolution"
+                    title_suffix = "Resolution"
+                elif utype == "status_update":
+                    base_kind = "status update"
+                    title_suffix = "Status Update"
+                else:
+                    base_kind = "note update"
+                    title_suffix = "Update"
+                upd_label = f"{base_kind} ({created_date})" if created_date else base_kind
+                for chunk in _split_passages(upd_text):
+                    passages.append(
+                        TextPassage(
+                            item_id=item["id"],
+                            item_type=item["item_type"],
+                            title=f"{title} ({title_suffix})",
+                            passage=chunk,
+                            source_kind=upd_label,
+                            preview_url=preview_url,
+                            created_at=upd.get("created_at") or item.get("created_at"),
+                            classification=item.get("classification"),
+                            extraction=item.get("extraction"),
+                            source_text=upd_text,
+                        )
+                    )
     return passages
 
 
@@ -105,4 +169,5 @@ def passages_to_dict(passage: TextPassage) -> dict:
         "source_kind": passage.source_kind,
         "preview_url": passage.preview_url,
         "created_at": passage.created_at,
+        "page": passage.page,
     }

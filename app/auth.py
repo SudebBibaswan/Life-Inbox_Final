@@ -17,6 +17,7 @@ import requests
 from fastapi import Cookie, HTTPException, Request, Response
 
 from app.config import load_config
+from app.engineering.telemetry import observed
 from app.database import (
     create_password_user,
     ensure_user,
@@ -194,6 +195,7 @@ def register_user(email: str, password: str, display_name: Optional[str]) -> dic
     return user
 
 
+@observed("security.password_login")
 def login_user(email: str, password: str) -> dict:
     cleaned = email.strip().lower()
     found = get_password_hash_by_email(cleaned)
